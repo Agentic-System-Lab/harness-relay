@@ -127,7 +127,6 @@ function IsometricTowerStack({
           <g
             key={fl.floor}
             className={`vo-tower-slab${isHovered ? ' is-hovered' : ''}${hasNeeds ? ' is-needs-user' : hasWorking ? ' is-working' : ''}`}
-            transform={`translate(0, ${liftY})`}
             role="button"
             tabIndex={0}
             aria-label={`${o.enterFloor(fl.floor)} (${o.zoneCount(fl.sliced.summary.totalRooms)})`}
@@ -143,112 +142,116 @@ function IsometricTowerStack({
               }
             }}
           >
-            {/* Soft drop shadow beneath slab */}
-            <polygon
-              points={`${cx},${baseCy - slabHalfH + 16} ${cx + slabHalfW},${baseCy + 16} ${cx},${baseCy + slabHalfH + 16} ${cx - slabHalfW},${baseCy + 16}`}
-              fill="var(--vo-floor-shadow)"
-            />
-            {/* Front-left & front-right beveled slab edges */}
-            <polygon
-              points={`${leftPt} ${botPt} ${botBot} ${leftBot}`}
-              fill="var(--vo-slab-left)"
-              stroke="var(--vo-ink)"
-              strokeWidth="1.35"
-              strokeLinejoin="round"
-            />
-            <polygon
-              points={`${rightPt} ${botPt} ${botBot} ${rightBot}`}
-              fill="var(--vo-slab-right)"
-              stroke="var(--vo-ink)"
-              strokeWidth="1.35"
-              strokeLinejoin="round"
-            />
-            {/* Honey-oak slab top */}
-            <polygon
-              className="vo-tower-slab-top"
-              points={`${topPt} ${rightPt} ${botPt} ${leftPt}`}
-              fill="var(--vo-floor-base)"
-              stroke={isHovered ? 'var(--info)' : hasNeeds ? 'var(--vo-warn-pill-bg)' : 'var(--vo-ink)'}
-              strokeWidth={isHovered || hasNeeds ? 2 : 1.35}
-              strokeLinejoin="round"
-            />
-
-            {/* Subtle cutaway back-wall rim for architectural depth */}
-            <polyline
-              points={`${leftPt} ${topPt} ${rightPt}`}
-              fill="none"
-              stroke="var(--vo-wall-top)"
-              strokeWidth="3.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              opacity="0.72"
-            />
-
-            {/* Central Break Lounge tile in the middle of every floor */}
-            {showLounge && (
-              <g pointerEvents="none">
-                <polygon
-                  points={`${cx},${baseCy - 12} ${cx + 22},${baseCy} ${cx},${baseCy + 12} ${cx - 22},${baseCy}`}
-                  fill="var(--vo-rug)"
-                  stroke="var(--vo-sofa)"
-                  strokeWidth="1.3"
-                />
-                <circle cx={cx} cy={baseCy} r="3.4" fill="var(--vo-sofa)" />
-              </g>
-            )}
-
-            {/* Mini room status dots distributed around the slab */}
-            <g pointerEvents="none">
-              {sampleDots.map((st, di) => {
-                const off = dotOffsets[di]!;
-                const r = st === 'needs-user' || st === 'working' ? 3.5 : 2.5;
-                return (
-                  <circle
-                    key={di}
-                    cx={cx + off.dx}
-                    cy={baseCy + off.dy}
-                    r={r}
-                    fill={stateDotFill(st)}
-                    opacity={st === 'idle' ? 0.55 : 0.95}
-                  />
-                );
-              })}
-            </g>
-
-            {/* Left floor tag pill (1F, 2F, ...) */}
-            <g transform={`translate(${cx - slabHalfW - 28}, ${baseCy + 3})`}>
-              <rect
-                x="-22"
-                y="-11"
-                width="44"
-                height="22"
-                rx="11"
-                fill={isHovered ? 'var(--text)' : 'var(--vo-plate-bg)'}
-                stroke={hasNeeds ? 'var(--vo-warn-pill-bg)' : isHovered ? 'var(--text)' : 'var(--vo-plate-border)'}
-                strokeWidth={hasNeeds || isHovered ? 1.5 : 1.1}
+            {/* Stationary transparent hit polygon prevents hover-lift oscillation along the bottom rim */}
+            <polygon points={`${topPt} ${rightPt} ${rightBot} ${botBot} ${leftBot} ${leftPt}`} fill="transparent" />
+            <g className="vo-tower-slab-visual" transform={`translate(0, ${liftY})`}>
+              {/* Soft drop shadow beneath slab */}
+              <polygon
+                points={`${cx},${baseCy - slabHalfH + 16} ${cx + slabHalfW},${baseCy + 16} ${cx},${baseCy + slabHalfH + 16} ${cx - slabHalfW},${baseCy + 16}`}
+                fill="var(--vo-floor-shadow)"
               />
-              <text
-                x="0"
-                y="4"
-                textAnchor="middle"
-                fontSize="11"
-                fontWeight="700"
-                fill={isHovered ? 'var(--bg)' : 'var(--vo-arch-title)'}
-                fontFamily="var(--mono)"
-              >
-                {o.floorLabel(fl.floor)}
-              </text>
-            </g>
+              {/* Front-left & front-right beveled slab edges */}
+              <polygon
+                points={`${leftPt} ${botPt} ${botBot} ${leftBot}`}
+                fill="var(--vo-slab-left)"
+                stroke="var(--vo-ink)"
+                strokeWidth="1.35"
+                strokeLinejoin="round"
+              />
+              <polygon
+                points={`${rightPt} ${botPt} ${botBot} ${rightBot}`}
+                fill="var(--vo-slab-right)"
+                stroke="var(--vo-ink)"
+                strokeWidth="1.35"
+                strokeLinejoin="round"
+              />
+              {/* Honey-oak slab top */}
+              <polygon
+                className="vo-tower-slab-top"
+                points={`${topPt} ${rightPt} ${botPt} ${leftPt}`}
+                fill="var(--vo-floor-base)"
+                stroke={isHovered ? 'var(--info)' : hasNeeds ? 'var(--vo-warn-pill-bg)' : 'var(--vo-ink)'}
+                strokeWidth={isHovered || hasNeeds ? 2 : 1.35}
+                strokeLinejoin="round"
+              />
 
-            {/* Right status callout badge when floor has urgent or active rooms */}
-            {(hasNeeds || hasWorking) && (
-              <g transform={`translate(${cx + slabHalfW + 18}, ${baseCy + 3})`} pointerEvents="none">
-                <circle cx="0" cy="0" r="10" fill={hasNeeds ? 'var(--vo-warn-pill-bg)' : '#4f83f1'} />
-                <text x="0" y="3.5" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#ffffff" fontFamily="var(--mono)">
-                  {hasNeeds ? fl.sliced.summary.needsUserRooms : fl.sliced.summary.workingRooms}
+              {/* Subtle cutaway back-wall rim for architectural depth */}
+              <polyline
+                points={`${leftPt} ${topPt} ${rightPt}`}
+                fill="none"
+                stroke="var(--vo-wall-top)"
+                strokeWidth="3.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity="0.72"
+              />
+
+              {/* Central Break Lounge tile in the middle of every floor */}
+              {showLounge && (
+                <g pointerEvents="none">
+                  <polygon
+                    points={`${cx},${baseCy - 12} ${cx + 22},${baseCy} ${cx},${baseCy + 12} ${cx - 22},${baseCy}`}
+                    fill="var(--vo-rug)"
+                    stroke="var(--vo-sofa)"
+                    strokeWidth="1.3"
+                  />
+                  <circle cx={cx} cy={baseCy} r="3.4" fill="var(--vo-sofa)" />
+                </g>
+              )}
+
+              {/* Mini room status dots distributed around the slab */}
+              <g pointerEvents="none">
+                {sampleDots.map((st, di) => {
+                  const off = dotOffsets[di]!;
+                  const r = st === 'needs-user' || st === 'working' ? 3.5 : 2.5;
+                  return (
+                    <circle
+                      key={di}
+                      cx={cx + off.dx}
+                      cy={baseCy + off.dy}
+                      r={r}
+                      fill={stateDotFill(st)}
+                      opacity={st === 'idle' ? 0.55 : 0.95}
+                    />
+                  );
+                })}
+              </g>
+
+              {/* Left floor tag pill (1F, 2F, ...) */}
+              <g transform={`translate(${cx - slabHalfW - 28}, ${baseCy + 3})`}>
+                <rect
+                  x="-22"
+                  y="-11"
+                  width="44"
+                  height="22"
+                  rx="11"
+                  fill={isHovered ? 'var(--text)' : 'var(--vo-plate-bg)'}
+                  stroke={hasNeeds ? 'var(--vo-warn-pill-bg)' : isHovered ? 'var(--text)' : 'var(--vo-plate-border)'}
+                  strokeWidth={hasNeeds || isHovered ? 1.5 : 1.1}
+                />
+                <text
+                  x="0"
+                  y="4"
+                  textAnchor="middle"
+                  fontSize="11"
+                  fontWeight="700"
+                  fill={isHovered ? 'var(--bg)' : 'var(--vo-arch-title)'}
+                  fontFamily="var(--mono)"
+                >
+                  {o.floorLabel(fl.floor)}
                 </text>
               </g>
-            )}
+
+              {/* Right status callout badge when floor has urgent or active rooms */}
+              {(hasNeeds || hasWorking) && (
+                <g transform={`translate(${cx + slabHalfW + 18}, ${baseCy + 3})`} pointerEvents="none">
+                  <circle cx="0" cy="0" r="10" fill={hasNeeds ? 'var(--vo-warn-pill-bg)' : '#4f83f1'} />
+                  <text x="0" y="3.5" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#ffffff" fontFamily="var(--mono)">
+                    {hasNeeds ? fl.sliced.summary.needsUserRooms : fl.sliced.summary.workingRooms}
+                  </text>
+                </g>
+              )}
+            </g>
           </g>
         );
       })}
@@ -280,12 +283,14 @@ export function VirtualOfficeBuildingOverview({ plan, onSelectFloor, variant = '
               {o.floorLabel(1)} – {o.floorLabel(plan.floors.length)}
             </span>
           </div>
-          <IsometricTowerStack
-            floors={plan.floors}
-            hoveredFloor={hoveredFloor}
-            onHoverFloor={setHoveredFloor}
-            onSelectFloor={onSelectFloor}
-          />
+          <div className="vo-tower-scroll">
+            <IsometricTowerStack
+              floors={plan.floors}
+              hoveredFloor={hoveredFloor}
+              onHoverFloor={setHoveredFloor}
+              onSelectFloor={onSelectFloor}
+            />
+          </div>
           {plan.floors[0]?.sliced.showLounge && (
             <p className="vo-tower-legend muted small">
               <span className="vo-tower-lounge-swatch" aria-hidden="true" />
@@ -410,15 +415,13 @@ export function VirtualOfficeFloorBar({
   const current = plan.floors[activeFloor - 1];
 
   return (
-    <div className="vo-floor-bar" role="navigation" aria-label={o.buildingTitle}>
+    <nav className="vo-floor-bar" aria-label={o.buildingTitle}>
       <button type="button" className="vo-floor-overview-btn" onClick={onBackToOverview}>
         <OfficeIcon size={14} />
         <span>{o.allFloors}</span>
       </button>
       <div
         className="vo-floor-tabs"
-        role="tablist"
-        aria-label={o.buildingTitle}
         onWheel={(e) => {
           if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
         }}
@@ -431,8 +434,7 @@ export function VirtualOfficeFloorBar({
             <button
               key={fl.floor}
               type="button"
-              role="tab"
-              aria-selected={on}
+              aria-current={on ? 'page' : undefined}
               className={`vo-floor-tab${on ? ' on' : ''}${hasNeeds ? ' is-needs-user' : hasWorking ? ' is-working' : ''}`}
               onClick={() => onSelectFloor(fl.floor)}
             >
@@ -444,6 +446,6 @@ export function VirtualOfficeFloorBar({
         })}
       </div>
       {current && <span className="vo-floor-bar-meta muted small">{o.zoneCount(current.sliced.summary.totalRooms)}</span>}
-    </div>
+    </nav>
   );
 }

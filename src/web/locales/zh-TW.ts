@@ -8618,8 +8618,10 @@ export const zhTW = {
     buildingTitle: '辦公大樓樓層',
     floorLabel: (n: number): string => `${n}F`,
     allFloors: '全棟樓層',
-    buildingHint: (floors: number, maxPerFloor: number): string =>
-      `共 ${floors} 層樓（每層最多 ${maxPerFloor} 間對話室，中央皆設茶水休憩區），點選任一樓層進入 2.5D 工作室`,
+    buildingHint: (floors: number, maxPerFloor: number, hasLounge: boolean): string =>
+      hasLounge
+        ? `共 ${floors} 層樓（每層最多 ${maxPerFloor} 間對話室，中央皆設茶水休憩區），點選任一樓層進入 2.5D 工作室`
+        : `共 ${floors} 層樓（每層最多 ${maxPerFloor} 間對話室），點選任一樓層進入 2.5D 工作室`,
     floorHint: (floor: number, totalFloors: number, floorRooms: number, totalRooms: number): string =>
       `目前檢視 ${floor}F（共 ${totalFloors} 層）· 本層 ${floorRooms} / 共 ${totalRooms} 間對話室`,
     enterFloor: (n: number): string => `進入 ${n}F`,

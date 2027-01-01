@@ -1505,10 +1505,21 @@ button.vo-crumb:hover {
   color: var(--text);
 }
 
+.vo-tower-scroll {
+  width: 100%;
+  max-height: 62vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+
+.vo-building-overview.is-embedded .vo-tower-scroll {
+  max-height: 400px;
+}
+
 .vo-tower-svg {
   width: 100%;
   height: auto;
-  max-height: 62vh;
   display: block;
   overflow: visible;
 }
@@ -1516,6 +1527,9 @@ button.vo-crumb:hover {
 .vo-tower-slab {
   cursor: pointer;
   outline: none;
+}
+
+.vo-tower-slab-visual {
   transition: transform 0.16s ease;
 }
 
@@ -1874,6 +1888,11 @@ button.vo-crumb:hover {
   flex-shrink: 0;
 }
 
+.vo-project-embed .vo-floor-bar {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
 @media (max-width: 920px) {
   .vo-building-overview {
     padding: 12px 12px 20px;
@@ -1935,7 +1954,7 @@ button.vo-crumb:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vo-tower-slab,
+  .vo-tower-slab-visual,
   .vo-floor-card {
     transition: none;
   }

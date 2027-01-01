@@ -1142,7 +1142,7 @@ function buildFloorMetadata(floor: number, totalFloors: number, floorSliced: Sli
  * 1F always surfaces the rooms needing attention and the most recent work first.
  */
 export function partitionOfficeFloors(sliced: SlicedOfficeWorld, maxRoomsPerFloor = OFFICE_MAX_ROOMS_PER_FLOOR): OfficeBuildingPlan {
-  const cap = Math.max(1, Math.floor(maxRoomsPerFloor));
+  const cap = Number.isFinite(maxRoomsPerFloor) ? Math.max(1, Math.floor(maxRoomsPerFloor)) : OFFICE_MAX_ROOMS_PER_FLOOR;
   if (sliced.summary.totalRooms <= cap || sliced.scope.kind === 'conversation') {
     return {
       multiFloor: false,

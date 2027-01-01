@@ -40,6 +40,8 @@ export interface VirtualOfficeStageProps {
   sliced: SlicedOfficeWorld;
   providers?: ProviderStatus[];
   selectedRoomId?: string;
+  /** Optional floor identifier when rendered inside a multi-floor building; resets camera cleanly on floor switch without resetting on live 3s polls. */
+  floorKey?: number | string;
   onSelectRoom?: (room: VirtualOfficeRoom) => void;
   onOpenRoom?: (room: VirtualOfficeRoom) => void;
   onEnterZone?: (zone: OfficeZone) => void;
@@ -1490,6 +1492,18 @@ const IsoRoomOverlayItem = memo(function IsoRoomOverlayItem({
   if (lod === 'overview') {
     if (!isNeedsUser && !isWorking && !isSelected) return null;
     const beaconPos = isoPoint(gx + gw * 0.5, gy + gd * 0.5, 1.35);
+    if (!isNeedsUser && !isWorking && isSelected) {
+      return (
+        <g
+          className="vo-room-label-overlay"
+          transform={`translate(${beaconPos.x.toFixed(1)}, ${beaconPos.y.toFixed(1)})`}
+          pointerEvents="none"
+        >
+          <circle cx="0" cy="0" r="13" fill="var(--vo-plate-bg)" stroke="var(--info)" strokeWidth="3" />
+          <circle cx="0" cy="0" r="4.5" fill="var(--info)" />
+        </g>
+      );
+    }
     return (
       <g
         className="vo-room-label-overlay"
@@ -1605,6 +1619,7 @@ export function VirtualOfficeStage({
   sliced,
   providers,
   selectedRoomId,
+  floorKey,
   onSelectRoom,
   onOpenRoom,
   onEnterZone,
@@ -1712,24 +1727,43 @@ export function VirtualOfficeStage({
     rafIdRef.current = window.requestAnimationFrame(applyTransientTransform);
   }, [applyTransientTransform]);
 
-  const commitLiveCamera = useCallback(() => {
-    if (rafIdRef.current !== null) {
-      window.cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
-    }
-    if (wheelCommitTimerRef.current !== null) {
-      window.clearTimeout(wheelCommitTimerRef.current);
-      wheelCommitTimerRef.current = null;
-    }
-    setInteractingDom(false);
-    const live = liveCamRef.current;
+  const commitLiveCamera = useCallback(
+    (keepInteracting = false) => {
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+        wheelCommitTimerRef.current = null;
+      }
+      if (!keepInteracting) setInteractingDom(false);
+      const live = liveCamRef.current;
+      const prev = committedCamRef.current;
+      if (Math.abs(live.zoom - prev.zoom) < 1e-3 && Math.abs(live.panX - prev.panX) < 0.5 && Math.abs(live.panY - prev.panY) < 0.5) {
+        if (layerRef.current) layerRef.current.style.transform = '';
+        return;
+      }
+      setCommittedCam({ zoom: live.zoom, panX: live.panX, panY: live.panY });
+    },
+    [setInteractingDom],
+  );
+
+  // Re-commit mid-gesture when zoomed-in frustum culling would otherwise expose empty canvas during long drags or pinch-out.
+  const maybeCommitMidGesture = useCallback(() => {
     const prev = committedCamRef.current;
-    if (Math.abs(live.zoom - prev.zoom) < 1e-3 && Math.abs(live.panX - prev.panX) < 0.5 && Math.abs(live.panY - prev.panY) < 0.5) {
-      if (layerRef.current) layerRef.current.style.transform = '';
-      return;
+    const live = liveCamRef.current;
+    if (prev.zoom <= 1.04 && Math.abs(prev.panX) < 1 && Math.abs(prev.panY) < 1) return;
+    const bs = Math.max(1e-6, baseScaleRef.current);
+    const visSvgW = vpSize.w / Math.max(1e-6, bs * prev.zoom);
+    const visSvgH = vpSize.h / Math.max(1e-6, bs * prev.zoom);
+    const panDriftX = Math.abs(live.panX - prev.panX) / Math.max(1e-6, prev.zoom);
+    const panDriftY = Math.abs(live.panY - prev.panY) / Math.max(1e-6, prev.zoom);
+    const zoomedOutFar = live.zoom < prev.zoom * 0.78;
+    if (panDriftX > visSvgW * 0.42 || panDriftY > visSvgH * 0.42 || zoomedOutFar) {
+      commitLiveCamera(true);
     }
-    setCommittedCam({ zoom: live.zoom, panX: live.panX, panY: live.panY });
-  }, [setInteractingDom]);
+  }, [vpSize.w, vpSize.h, commitLiveCamera]);
 
   // Synchronously clear transient CSS transform in the exact paint frame committed SVG transform renders.
   useLayoutEffect(() => {
@@ -1745,7 +1779,7 @@ export function VirtualOfficeStage({
     };
   }, []);
 
-  // Auto-fit zoom & pan whenever the viewed scope, filter, or visible subset changes.
+  // Auto-fit zoom & pan only when scope, filter, or explicit floor changes (never on live 3s poll room reorders).
   const scopeKey = useMemo(() => {
     const s = sliced.scope;
     const base =
@@ -1756,11 +1790,22 @@ export function VirtualOfficeStage({
           : s.kind === 'conversation'
             ? `conv:${s.convId}`
             : `${s.kind}:${s.groupId}`;
-    const roomIds = sliced.zones.flatMap((z) => z.rooms.map((r) => r.id)).join(',');
-    return `${base}|${sliced.filter}|${roomIds}`;
-  }, [sliced]);
+    return `${base}|${sliced.filter}|${floorKey ?? ''}`;
+  }, [sliced.scope, sliced.filter, floorKey]);
 
   useEffect(() => {
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    if (wheelCommitTimerRef.current !== null) {
+      window.clearTimeout(wheelCommitTimerRef.current);
+      wheelCommitTimerRef.current = null;
+    }
+    pointersRef.current.clear();
+    dragRef.current = null;
+    pinchRef.current = null;
+    setPanning(false);
     liveCamRef.current = { zoom: 1, panX: 0, panY: 0 };
     if (layerRef.current) layerRef.current.style.transform = '';
     setInteractingDom(false);
@@ -1791,11 +1836,12 @@ export function VirtualOfficeStage({
       } else {
         setInteractingDom(true);
         scheduleTransientTransform();
+        maybeCommitMidGesture();
         if (wheelCommitTimerRef.current !== null) window.clearTimeout(wheelCommitTimerRef.current);
-        wheelCommitTimerRef.current = window.setTimeout(commitLiveCamera, 130);
+        wheelCommitTimerRef.current = window.setTimeout(() => commitLiveCamera(false), 130);
       }
     },
-    [maxZoom, commitLiveCamera, setInteractingDom, scheduleTransientTransform],
+    [maxZoom, commitLiveCamera, setInteractingDom, scheduleTransientTransform, maybeCommitMidGesture],
   );
 
   // Non-passive wheel listener with cursor-anchored GPU-composited zoom.
@@ -1815,50 +1861,64 @@ export function VirtualOfficeStage({
     return () => el.removeEventListener('wheel', onWheel);
   }, [variant, zoomToward]);
 
+  const startPinchFromPointers = (el: HTMLDivElement) => {
+    const entries = [...pointersRef.current.entries()];
+    if (entries.length < 2) return;
+    const [id0, p0] = entries[0]!;
+    const [id1, p1] = entries[1]!;
+    const startDist = Math.max(12, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+    const rect = el.getBoundingClientRect();
+    const startMidX = (p0.x + p1.x) / 2 - (rect.left + rect.width / 2);
+    const startMidY = (p0.y + p1.y) / 2 - (rect.top + rect.height / 2);
+    const cur = liveCamRef.current;
+    pinchRef.current = {
+      startDist,
+      startMidX,
+      startMidY,
+      origZoom: cur.zoom,
+      origPanX: cur.panX,
+      origPanY: cur.panY,
+    };
+    dragRef.current = null;
+    setPanning(true);
+    setInteractingDom(true);
+    // Capture EVERY active pointer so lifting finger 1 outside the viewport never leaks a ghost pointer.
+    for (const pid of [id0, id1]) {
+      try {
+        el.setPointerCapture(pid);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    // Allow dragging even when starting over a room floor; only skip explicit interactive pills/buttons/mascots on single touch/click.
-    if (
-      pointersRef.current.size === 0 &&
+    if (wheelCommitTimerRef.current !== null) {
+      window.clearTimeout(wheelCommitTimerRef.current);
+      wheelCommitTimerRef.current = null;
+    }
+
+    const onInteractiveTarget = Boolean(
       (e.target as HTMLElement).closest(
         'button, .vo-agent-node, .vo-nameplate-node, .vo-room-plate, .vo-zone-label-group, .vo-macro-banner-btn',
-      )
-    ) {
+      ),
+    );
+    // Skip mouse drag when pressing directly on interactive buttons/labels; for touch, still record the
+    // pointer so a second finger landing on the canvas can cleanly enter 2-finger pinch-to-zoom anywhere.
+    if (e.pointerType === 'mouse' && pointersRef.current.size === 0 && onInteractiveTarget) {
       return;
     }
 
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     // Two active pointers -> switch cleanly to 2-finger mobile pinch-to-zoom + pinch-centered pan.
-    if (pointersRef.current.size === 2) {
-      const pts = [...pointersRef.current.values()];
-      const p0 = pts[0]!;
-      const p1 = pts[1]!;
-      const startDist = Math.max(12, Math.hypot(p1.x - p0.x, p1.y - p0.y));
-      const rect = e.currentTarget.getBoundingClientRect();
-      const startMidX = (p0.x + p1.x) / 2 - (rect.left + rect.width / 2);
-      const startMidY = (p0.y + p1.y) / 2 - (rect.top + rect.height / 2);
-      const cur = liveCamRef.current;
-      pinchRef.current = {
-        startDist,
-        startMidX,
-        startMidY,
-        origZoom: cur.zoom,
-        origPanX: cur.panX,
-        origPanY: cur.panY,
-      };
-      dragRef.current = null;
-      setPanning(true);
-      setInteractingDom(true);
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        /* ignore */
-      }
+    if (pointersRef.current.size >= 2) {
+      startPinchFromPointers(e.currentTarget);
       return;
     }
 
-    if (pointersRef.current.size === 1) {
+    if (pointersRef.current.size === 1 && !onInteractiveTarget) {
       const cur = liveCamRef.current;
       dragRef.current = {
         pointerId: e.pointerId,
@@ -1903,6 +1963,7 @@ export function VirtualOfficeStage({
       liveCamRef.current = { zoom: nextZoom, panX: nextPanX, panY: nextPanY };
       suppressClickRef.current = true;
       scheduleTransientTransform();
+      maybeCommitMidGesture();
       return;
     }
 
@@ -1930,25 +1991,33 @@ export function VirtualOfficeStage({
       panY: d.origPanY + dyPx / bs,
     };
     scheduleTransientTransform();
+    maybeCommitMidGesture();
   };
 
-  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    pointersRef.current.delete(e.pointerId);
+  const releasePointer = (el: HTMLDivElement, pointerId: number) => {
+    if (!pointersRef.current.has(pointerId) && dragRef.current?.pointerId !== pointerId) return;
+    pointersRef.current.delete(pointerId);
     try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
+      if (el.hasPointerCapture(pointerId)) {
+        el.releasePointerCapture(pointerId);
       }
     } catch {
       /* ignore */
     }
 
-    if (pinchRef.current && pointersRef.current.size < 2) {
+    if (pinchRef.current) {
+      if (pointersRef.current.size >= 2) {
+        // 3+ fingers -> re-baseline remaining 2 fingers smoothly without jumping.
+        startPinchFromPointers(el);
+        return;
+      }
       pinchRef.current = null;
       window.setTimeout(() => {
         suppressClickRef.current = false;
       }, 60);
       if (pointersRef.current.size === 1) {
-        // Smooth handoff from 2-finger pinch to remaining 1-finger pan
+        // Commit new zoom level so frustum culling & LOD refresh before continuing 1-finger pan.
+        commitLiveCamera(true);
         const [remId, remPt] = [...pointersRef.current.entries()][0]!;
         const cur = liveCamRef.current;
         dragRef.current = {
@@ -1963,13 +2032,13 @@ export function VirtualOfficeStage({
       } else {
         dragRef.current = null;
         setPanning(false);
-        commitLiveCamera();
+        commitLiveCamera(false);
       }
       return;
     }
 
     const d = dragRef.current;
-    if (!d || d.pointerId !== e.pointerId) return;
+    if (!d || d.pointerId !== pointerId) return;
     dragRef.current = null;
     if (d.moved) {
       suppressClickRef.current = true;
@@ -1977,33 +2046,51 @@ export function VirtualOfficeStage({
         suppressClickRef.current = false;
       }, 0);
       setPanning(false);
-      commitLiveCamera();
+      commitLiveCamera(false);
     } else if (d.captured) {
       setPanning(false);
       setInteractingDom(false);
     }
   };
 
-  const inspectAgent = useCallback(
-    (agent: VirtualOfficeMember) => {
-      openProfile({
-        provider: agent.provider,
-        name: agent.name,
-        role: agent.role,
-        isLead: agent.isLead,
-        providers,
-      });
-    },
-    [openProfile, providers],
-  );
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    releasePointer(e.currentTarget, e.pointerId);
+  };
 
-  const handleRoomSelect = useCallback(
-    (room: VirtualOfficeRoom) => {
-      if (suppressClickRef.current) return;
-      onSelectRoom?.(room);
-    },
-    [onSelectRoom],
-  );
+  const onLostPointerCapture = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (pointersRef.current.has(e.pointerId)) {
+      releasePointer(e.currentTarget, e.pointerId);
+    }
+  };
+
+  // Stable ref-backed room callbacks preserve React.memo across room selection, inspector drag, and live refreshes.
+  const onSelectRoomRef = useRef(onSelectRoom);
+  onSelectRoomRef.current = onSelectRoom;
+  const onOpenRoomRef = useRef(onOpenRoom);
+  onOpenRoomRef.current = onOpenRoom;
+  const openProfileRef = useRef(openProfile);
+  openProfileRef.current = openProfile;
+  const providersRef = useRef(providers);
+  providersRef.current = providers;
+
+  const inspectAgent = useCallback((agent: VirtualOfficeMember) => {
+    openProfileRef.current({
+      provider: agent.provider,
+      name: agent.name,
+      role: agent.role,
+      isLead: agent.isLead,
+      providers: providersRef.current,
+    });
+  }, []);
+
+  const handleRoomSelect = useCallback((room: VirtualOfficeRoom) => {
+    if (suppressClickRef.current) return;
+    onSelectRoomRef.current?.(room);
+  }, []);
+
+  const handleRoomOpen = useCallback((room: VirtualOfficeRoom) => {
+    onOpenRoomRef.current?.(room);
+  }, []);
 
   const zoneTitle = (zone: OfficeZone): string => {
     if (zone.kind === 'other') return t.office.openStudio;
@@ -2079,7 +2166,7 @@ export function VirtualOfficeStage({
       glassGradId={glassGradId}
       memberCountLabel={t.office.memberCount(pr.room.agents.length)}
       onSelect={handleRoomSelect}
-      onOpen={onOpenRoom}
+      onOpen={handleRoomOpen}
       onInspect={inspectAgent}
     />
   );
@@ -2095,7 +2182,7 @@ export function VirtualOfficeStage({
         isSingleRoom={isSingleRoom}
         attentionLabel={attentionLabel}
         onSelect={handleRoomSelect}
-        onOpen={onOpenRoom}
+        onOpen={handleRoomOpen}
         onInspect={inspectAgent}
       />
     );
@@ -2389,6 +2476,7 @@ export function VirtualOfficeStage({
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
+            onLostPointerCapture={onLostPointerCapture}
           >
             <div ref={layerRef} className="vo-svg-layer">
               <svg

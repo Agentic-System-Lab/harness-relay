@@ -86,6 +86,10 @@ export function ProjectVirtualOffice({
   }, [snapshot, groupId]);
 
   const buildingPlan = useMemo(() => (sliced ? partitionOfficeFloors(sliced) : undefined), [sliced]);
+  const isMultiFloor = Boolean(buildingPlan?.multiFloor);
+  useEffect(() => {
+    if (!isMultiFloor) setActiveFloor(null);
+  }, [isMultiFloor]);
   const effectiveFloor =
     buildingPlan?.multiFloor && activeFloor !== null ? Math.min(Math.max(1, activeFloor), buildingPlan.floors.length) : null;
   const stageSliced =
@@ -144,6 +148,7 @@ export function ProjectVirtualOffice({
               <VirtualOfficeStage
                 sliced={stageSliced}
                 providers={providers}
+                floorKey={effectiveFloor ?? undefined}
                 onSelectRoom={(room) => navigate({ page: 'chat', id: room.id })}
                 onOpenRoom={(room) => navigate({ page: 'chat', id: room.id })}
                 variant="embedded"

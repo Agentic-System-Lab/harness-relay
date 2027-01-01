@@ -8846,8 +8846,10 @@ export const en: Messages = {
     buildingTitle: 'Office floors',
     floorLabel: (n: number) => `${n}F`,
     allFloors: 'All floors',
-    buildingHint: (floors: number, maxPerFloor: number) =>
-      `${floors} floors (up to ${maxPerFloor} rooms per floor, each with a central Break Lounge) — pick a floor to enter its 2.5D studio`,
+    buildingHint: (floors: number, maxPerFloor: number, hasLounge: boolean) =>
+      hasLounge
+        ? `${floors} floors (up to ${maxPerFloor} rooms per floor, each with a central Break Lounge) — pick a floor to enter its 2.5D studio`
+        : `${floors} floors (up to ${maxPerFloor} rooms per floor) — pick a floor to enter its 2.5D studio`,
     floorHint: (floor: number, totalFloors: number, floorRooms: number, totalRooms: number) =>
       `Viewing ${floor}F of ${totalFloors}F · ${floorRooms} of ${totalRooms} rooms`,
     enterFloor: (n: number) => `Enter ${n}F`,

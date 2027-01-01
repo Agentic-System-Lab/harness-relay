@@ -177,6 +177,12 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
   const sliced = useMemo(() => (world ? sliceOfficeWorld(world, scope, filter) : undefined), [world, scope, filter]);
   const buildingPlan = useMemo(() => (sliced ? partitionOfficeFloors(sliced) : undefined), [sliced]);
 
+  // Clear activeFloor when live room count drops back to single-floor so re-entering multi-floor later opens the overview cleanly.
+  const isMultiFloor = Boolean(buildingPlan?.multiFloor);
+  useEffect(() => {
+    if (!isMultiFloor) setActiveFloor(null);
+  }, [isMultiFloor]);
+
   // Clamp activeFloor if the number of floors shrinks after a live refresh.
   const effectiveFloorNumber =
     buildingPlan?.multiFloor && activeFloor !== null ? Math.min(Math.max(1, activeFloor), buildingPlan.floors.length) : null;
@@ -395,7 +401,11 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
             <p className="vo-head-subtitle muted small">
               {buildingPlan?.multiFloor
                 ? effectiveFloorNumber === null
-                  ? o.buildingHint(buildingPlan.floors.length, buildingPlan.maxRoomsPerFloor)
+                  ? o.buildingHint(
+                      buildingPlan.floors.length,
+                      buildingPlan.maxRoomsPerFloor,
+                      Boolean(buildingPlan.floors[0]?.sliced.showLounge),
+                    )
                   : o.floorHint(
                       effectiveFloorNumber,
                       buildingPlan.floors.length,
@@ -521,6 +531,7 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
                     sliced={stageSliced}
                     providers={providers}
                     selectedRoomId={selectedRoom?.id}
+                    floorKey={effectiveFloorNumber ?? undefined}
                     onSelectRoom={(room) => setSelectedRoomId(room.id)}
                     onOpenRoom={(room) => navigate({ page: 'chat', id: room.id })}
                     onEnterZone={onEnterZone}

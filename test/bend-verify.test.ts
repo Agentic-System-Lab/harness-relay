@@ -18336,32 +18336,35 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
     // 4. Exhaustive multi-floor building partitioning & central lounge parity (`multi_floor_enabled`, `building_overview_shown`, `floor_lounge_shown`)
     for (const sc of scopes) {
-      for (const exceedsCap of bools) {
-        const count = sc.ts.kind === 'conversation' ? 1 : exceedsCap ? OFFICE_MAX_ROOMS_PER_FLOOR + 5 : 10;
-        const rooms = Array.from({ length: count }, (_, idx) => ({
-          id: idx === 0 ? 'r-target' : `r-${idx}`,
-          title: `Room ${idx}`,
-          ...(sc.ts.kind === 'project' || (sc.ts.kind === 'macro' && sc.ts.macro === 'projects')
-            ? { groupId: 'p1' }
-            : sc.ts.kind === 'group' || (sc.ts.kind === 'macro' && sc.ts.macro === 'groups')
-              ? { groupId: 'g1' }
-              : {}),
-          updatedAt: idx + 1,
-          mode: 'roundtable' as const,
-          permission: 'read-only' as const,
-          state: 'idle' as const,
-          running: false,
-          agents: [],
-        }));
-        const world = buildUnifiedOffice({
-          generatedAt: 1,
-          groups: [
-            { id: 'p1', name: 'P1', task: { goal: 'G', since: 1 } },
-            { id: 'g1', name: 'G1' },
-          ],
-          rooms,
-        });
-        for (const fl of filters) {
+      for (const fl of filters) {
+        for (const exceedsCap of bools) {
+          const count = sc.ts.kind === 'conversation' ? 1 : exceedsCap ? OFFICE_MAX_ROOMS_PER_FLOOR + 5 : 10;
+          const roomRunning = fl.ts === 'working';
+          const roomNeeds = fl.ts === 'needs-user';
+          const rooms = Array.from({ length: count }, (_, idx) => ({
+            id: idx === 0 ? 'r-target' : `r-${idx}`,
+            title: `Room ${idx}`,
+            ...(sc.ts.kind === 'project' || (sc.ts.kind === 'macro' && sc.ts.macro === 'projects')
+              ? { groupId: 'p1' }
+              : sc.ts.kind === 'group' || (sc.ts.kind === 'macro' && sc.ts.macro === 'groups')
+                ? { groupId: 'g1' }
+                : {}),
+            updatedAt: idx + 1,
+            mode: 'roundtable' as const,
+            permission: 'read-only' as const,
+            state: (roomNeeds ? 'needs-user' : roomRunning ? 'working' : 'idle') as 'needs-user' | 'working' | 'idle',
+            ...(roomNeeds ? { attention: 'asking' as const } : {}),
+            running: roomRunning,
+            agents: [],
+          }));
+          const world = buildUnifiedOffice({
+            generatedAt: 1,
+            groups: [
+              { id: 'p1', name: 'P1', task: { goal: 'G', since: 1 } },
+              { id: 'g1', name: 'G1' },
+            ],
+            rooms,
+          });
           const sliced = sliceOfficeWorld(world, sc.ts, fl.ts);
           const plan = partitionOfficeFloors(sliced);
           const actualExceeds = sliced.summary.totalRooms > OFFICE_MAX_ROOMS_PER_FLOOR;
@@ -18376,7 +18379,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           for (const hasSelectedFloor of bools) {
             const tsOverview = plan.multiFloor && !hasSelectedFloor;
             const bendOverview = Boolean(vo.building_overview_shown!(plan.multiFloor, hasSelectedFloor));
-            expect(tsOverview, `overview(${sc.ts.kind},${plan.multiFloor},${hasSelectedFloor})`).toBe(bendOverview);
+            expect(tsOverview, `overview(${sc.ts.kind},${fl.ts},${plan.multiFloor},${hasSelectedFloor})`).toBe(bendOverview);
           }
         }
       }

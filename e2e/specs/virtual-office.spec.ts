@@ -460,6 +460,29 @@ test.describe('Agent Virtual Office — multi-floor 328-room performance (deskto
     expect(floor1Metrics.svgNodes, 'bounded SVG DOM size on 50-room floor').toBeLessThan(6000);
     expect(floor1Metrics.activeAnims, 'no runaway idle animations on 50-room floor').toBeLessThan(80);
 
+    // 2b. Perform real mouse drag pan + cursor-anchored wheel zoom and verify LOD upgrade + frustum culling
+    const vpBox = await page.locator('.vo-stage-viewport').boundingBox();
+    expect(vpBox).not.toBeNull();
+    const cx = vpBox!.x + vpBox!.width / 2;
+    const cy = vpBox!.y + vpBox!.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 120, cy + 60, { steps: 6 });
+    await page.mouse.up();
+    for (let i = 0; i < 12; i++) {
+      await page.mouse.wheel(0, -140);
+      await page.waitForTimeout(15);
+    }
+    await page.waitForTimeout(220);
+    const zoomedState = await page.evaluate(() => ({
+      zoomText: document.querySelector('.vo-zoom-readout')?.textContent ?? '',
+      lod: document.querySelector('.vo-stage-shell')?.getAttribute('data-lod'),
+      renderedRooms: document.querySelectorAll('.vo-room-group').length,
+    }));
+    expect(parseInt(zoomedState.zoomText, 10), 'wheel zoom increases zoom readout').toBeGreaterThan(180);
+    expect(zoomedState.lod, 'zooming in upgrades to full detail').toBe('full');
+    expect(zoomedState.renderedRooms, 'frustum culling trims off-screen rooms when zoomed in').toBeLessThan(50);
+
     // 3. Switch to 7F (28 rooms) and back to All floors overview
     await page.locator('.vo-floor-tab').nth(6).click();
     await expect(page.locator('.vo-room-group')).toHaveCount(28);
@@ -491,8 +514,9 @@ test.describe('Agent Virtual Office — multi-floor 328-room mobile touch perfor
     await expect(page.locator('.vo-floor-card')).toHaveCount(7);
     await expect(page.locator('.vo-floor-quick-pill')).toHaveCount(7);
 
-    // Verify zero horizontal overflow and >= 44px touch targets across 390px and 320px
+    // Verify zero horizontal overflow and >= 44px touch targets across tablet (820px) and phone (390px, 320px)
     for (const vp of [
+      { width: 820, height: 1024 },
       { width: 390, height: 844 },
       { width: 320, height: 640 },
     ]) {
@@ -530,10 +554,42 @@ test.describe('Agent Virtual Office — multi-floor 328-room mobile touch perfor
     expect(overviewBtnBox!.height, 'mobile All floors button >= 44px').toBeGreaterThanOrEqual(44);
     expect(floorTabBox!.height, 'mobile floor tab >= 44px').toBeGreaterThanOrEqual(44);
 
-    // Zooming in on mobile upgrades LOD cleanly and keeps viewport responsive
-    const zoomInBtn = page.locator('.vo-stage-toolbar button').nth(1);
-    for (let i = 0; i < 4; i++) await zoomInBtn.click();
-    const lodAfterZoom = await page.locator('.vo-stage-shell').getAttribute('data-lod');
-    expect(['medium', 'full']).toContain(lodAfterZoom);
+    // Real 2-finger mobile pinch-to-zoom + 1-finger pan via PointerEvents -> upgrades LOD, culls off-screen rooms, and leaves zero stuck pointers
+    await page.evaluate(() => {
+      const vp = document.querySelector('.vo-stage-viewport') as HTMLElement;
+      const r = vp.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const fire = (type: string, pointerId: number, clientX: number, clientY: number) => {
+        vp.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            pointerId,
+            pointerType: 'touch',
+            clientX,
+            clientY,
+          }),
+        );
+      };
+      // Two fingers land 50px apart and spread to 200px apart (~4x zoom), then lift cleanly
+      fire('pointerdown', 11, cx - 25, cy);
+      fire('pointerdown', 12, cx + 25, cy);
+      fire('pointermove', 11, cx - 100, cy);
+      fire('pointermove', 12, cx + 100, cy);
+      fire('pointerup', 11, cx - 100, cy);
+      fire('pointerup', 12, cx + 100, cy);
+    });
+    await page.waitForTimeout(80);
+    const mobilePinched = await page.evaluate(() => ({
+      zoomPct: parseInt(document.querySelector('.vo-zoom-readout')?.textContent ?? '0', 10),
+      lod: document.querySelector('.vo-stage-shell')?.getAttribute('data-lod'),
+      renderedRooms: document.querySelectorAll('.vo-room-group').length,
+      interacting: document.querySelector('.vo-stage-shell')?.classList.contains('is-interacting') ?? false,
+    }));
+    expect(mobilePinched.zoomPct, '2-finger pinch zooms in').toBeGreaterThan(250);
+    expect(['medium', 'full']).toContain(mobilePinched.lod);
+    expect(mobilePinched.renderedRooms, 'frustum culling trims off-screen rooms on mobile pinch').toBeLessThan(50);
+    expect(mobilePinched.interacting, 'no stuck interacting state after pinch ends').toBe(false);
   });
 });
