@@ -920,7 +920,11 @@
 
 .vo-inspector-actions > * {
   flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
+  gap: 5px;
+  text-align: center;
 }
 
 /* --- Inline Conversation Virtual Office Strip (inside ChatView) ---------------- */
@@ -955,7 +959,12 @@
 .vo-head-controls a,
 .vo-inline-actions a,
 .vo-inspector-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   text-decoration: none;
+  text-align: center;
 }
 
 .vo-inline-actions {

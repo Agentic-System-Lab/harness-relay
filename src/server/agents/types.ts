@@ -85,6 +85,12 @@ export interface ApprovalRequest {
   reason?: string;
   /** The tool's name, for kind "other". */
   tool?: string;
+  /**
+   * When a single permission request covers a verified batch of `other` tools (OpenHands), every
+   * acting tool's exact name. Gateway matching succeeds only when EVERY name in `tools` is one of
+   * Harness Relay's own gateway tools.
+   */
+  tools?: string[];
   /** The command exactly as the CLI will run it, when `detail` is a tidied-up form for display. */
   command?: string;
   /** Allowing it runs the command outside the CLI's sandbox. */

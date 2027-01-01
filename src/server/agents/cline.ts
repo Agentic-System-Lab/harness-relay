@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import {
   API_BACKENDS,
+  GATEWAY_SERVER_NAME,
   OPEN_ENDPOINT_EFFORTS,
   backendModelId,
   type ApiBackend,
@@ -410,10 +411,12 @@ export function clineCallInfo(call: AcpToolCall, earlier?: AcpToolCall): Partial
   const input = { ...earlier?.rawInput, ...call.rawInput };
   const facts = inputFacts(tool, input);
   const about = facts.command ?? (facts.paths && facts.paths.length > 1 ? facts.paths.join(', ') : facts.path) ?? facts.url ?? facts.query;
+  const isMcp = !KIND[tool] && (/[:/.]|__/.test(tool) || /^(?:mcp_|mcp__)/i.test(tool) || tool.startsWith(`${GATEWAY_SERVER_NAME}_`));
+  const forcedOther = isMcp && call.kind !== 'other';
   return {
     tool,
     title: about ? `${tool}: ${about.split('\n')[0]}${facts.command?.includes('\n') ? ' …' : ''}` : tool,
-    ...(KIND[tool] ? { kind: KIND[tool] } : {}),
+    ...(KIND[tool] ? { kind: KIND[tool] } : forcedOther ? { kind: 'other' } : {}),
     ...(facts.command ? { command: facts.command } : {}),
     ...(facts.path ? { path: facts.path } : {}),
     ...(facts.url ? { url: facts.url } : {}),

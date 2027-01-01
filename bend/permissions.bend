@@ -661,3 +661,78 @@ def antigravity_cmd_auto_allow(
 def antigravity_cmd_outside_sandbox(sandbox_active: Bool, bypass_sandbox: Bool) -> Bool:
   Bool.or(Bool.not(sandbox_active), bypass_sandbox)
 
+# CLI-layer gateway tool auto-approval gate (`cliApproval()` in src/server/orchestrator.ts +
+# `gatewayToolNamed()` in src/server/gateway.ts):
+# - Never auto-allows when Harness Relay's gateway is not attached to the turn (`relay_on = False{}`).
+# - Never auto-allows non-`other` approval kinds (`command`, `edit`, `fetch`) even when named like a gateway tool.
+# - Never auto-allows when any tool (single or in a verified batch) is not a server-qualified gateway tool.
+# - Always auto-allows at the CLI layer when all three hold so Relay's own tools never prompt twice
+#   and `ToolGateway.call()` enforces the tool's tier (`gateway_decision`).
+def cli_gateway_auto_allow(
+  relay_on: Bool,
+  req_kind_other: Bool,
+  all_tools_match_gateway: Bool
+) -> Bool:
+  match relay_on req_kind_other all_tools_match_gateway:
+    case True{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Approval request kind emitted by CLI adapters (`antigravityApprovalRequest()`, `grokApprovalRequest()`,
+# `museApprovalRequest()`, `copilotApprovalRequest()`):
+# - An MCP tool call (`is_mcp = True{}`) is ALWAYS classified as `ApprOther{}` (never `ApprCommand{}`,
+#   `ApprEdit{}`, or `ApprFetch{}`), even when the CLI sends ACP `kind: "execute"` or names the tool with
+#   `write`/`edit` words, so `gatewayToolNamed()` receives `kind: "other"` with its qualified tool name.
+# - An MCP tool call NEVER marks `outsideSandbox: true` (`antigravity_approval_outside_sandbox`), even
+#   when the terminal sandbox is inactive.
+# - Below full access, host-level adapters (`antigravityPermissionDecision`, `grokPermissionDecision`,
+#   `musePermissionDecision`, `copilotPermissionDecision`) NEVER locally auto-allow an MCP tool call
+#   (`mcp_local_auto_allow`): it always goes through `requestApproval`, where `cli_gateway_auto_allow`
+#   passes only Relay's own gateway tools and third-party MCP tools still ask the user. (Open-agent
+#   ACP adapters whose MCP servers run inside Harness Relay's OS sandbox follow `acpPermissionDecision`.)
+type ApprovalKindModel is Data:
+  ApprCommand{}
+  ApprEdit{}
+  ApprFetch{}
+  ApprOther{}
+
+def antigravity_approval_kind(
+  is_mcp: Bool,
+  is_execute: Bool,
+  is_write: Bool,
+  is_fetch: Bool
+) -> ApprovalKindModel:
+  match is_mcp:
+    case True{}:
+      ApprOther{}
+    case False{}:
+      match is_execute is_write is_fetch:
+        case True{} _ _:
+          ApprCommand{}
+        case False{} True{} _:
+          ApprEdit{}
+        case False{} False{} True{}:
+          ApprFetch{}
+        case False{} False{} False{}:
+          ApprOther{}
+
+def antigravity_approval_outside_sandbox(
+  is_mcp: Bool,
+  is_execute: Bool,
+  sandbox_active: Bool,
+  bypass_sandbox: Bool
+) -> Bool:
+  match is_mcp is_execute:
+    case False{} True{}:
+      antigravity_cmd_outside_sandbox(sandbox_active, bypass_sandbox)
+    case _ _:
+      False{}
+
+def mcp_local_auto_allow(perm: Permission) -> Bool:
+  match perm:
+    case Full{}:
+      True{}
+    case _:
+      False{}
+

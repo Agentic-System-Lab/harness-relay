@@ -2797,8 +2797,9 @@ export class Orchestrator {
       // The lead agent looking through the chats for topics to suggest, which no conversation owns either (once it
       // is asked: a pass a run's end starts by itself reads first, and often stops there).
       ...(this.suggestions.asking ? ['suggestions'] : []),
-      // The lead agent distilling experience into skills, which no conversation owns either.
-      ...(this.experience.dreaming ? ['experience'] : []),
+      // The lead agent distilling experience into skills, which no conversation owns either (once it is asked:
+      // a pass a run's end starts by itself reads first, and often stops there).
+      ...(this.experience.asking ? ['experience'] : []),
       // A fixed command's run (Try it, the outbox, a schedule): an update would stop it halfway, a post half sent.
       ...[...this.commandRuns.entries()].map(([id, r]) => r.convId ?? `command:${id}`),
       // A background job: an update would stop it, and its work with it.

@@ -16938,6 +16938,33 @@ def Laws.distill_outside_off_when_outside_disabled(enabled):
 def Laws.distilled_skill_always_activates_on_demand():
   {==}
 
+def Laws.distill_idle_never_busy():
+  {==}
+
+def Laws.distill_reading_never_busy():
+  {==}
+
+def Laws.distill_asking_lead_is_busy():
+  {==}
+
+def Laws.distill_idle_does_not_block_overlap():
+  {==}
+
+def Laws.distill_reading_still_blocks_overlap():
+  {==}
+
+def Laws.distill_asking_lead_blocks_overlap():
+  {==}
+
+def Laws.distill_busy_implies_overlap_blocked(phase):
+  match phase:
+    case Exp.PhaseIdle{}:
+      {==}
+    case Exp.PhaseReading{}:
+      {==}
+    case Exp.PhaseAskingLead{}:
+      {==}
+
 # --- 31. Lead Member Evals: Safety Gates & Selective Prediction -------------
 
 def nat_le_step_monotone(thr: Nat, conf: Nat) -> {Bool.or(Bool.not(LeadEval.nat_le(1n+thr, conf)), LeadEval.nat_le(thr, conf)) == True{} : Bool}:
@@ -17013,6 +17040,48 @@ def Laws.eval_release_gate_blocks_unwaived_regression():
   {==}
 
 def Laws.eval_release_gate_allows_waived_regression_only_when_safe():
+  {==}
+
+# --- CLI-layer gateway tool approval & MCP classification ---
+
+def Laws.cli_gateway_auto_allow_never_without_relay(req_kind_other, all_match):
+  {==}
+
+def Laws.cli_gateway_auto_allow_never_non_other_kind(relay_on, all_match):
+  match relay_on:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.cli_gateway_auto_allow_never_unmatched_or_mixed(relay_on, req_kind_other):
+  match relay_on req_kind_other:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.cli_gateway_auto_allow_passes_when_relay_other_matched():
+  {==}
+
+def Laws.antigravity_mcp_always_other_kind(is_execute, is_write, is_fetch):
+  {==}
+
+def Laws.antigravity_mcp_never_outside_sandbox(is_execute, sandbox_active, bypass_sandbox):
+  {==}
+
+def Laws.antigravity_non_mcp_execute_preserves_outside_sandbox(sandbox_active, bypass_sandbox):
+  {==}
+
+def Laws.mcp_below_full_never_locally_auto_allowed_readonly():
+  {==}
+
+def Laws.mcp_below_full_never_locally_auto_allowed_edit():
+  {==}
+
+def Laws.mcp_full_access_auto_allows():
   {==}
 
 def vo_implies_true(b: Bool) -> {Bool.or(Bool.not(b), True{}) == True{} : Bool}:
