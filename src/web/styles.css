@@ -369,10 +369,10 @@ p {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   font-weight: 700;
-  font-size: 16px;
-  padding: 2px 6px;
+  font-size: 15.5px;
+  padding: 2px 2px;
 }
 
 .conv-dots,
@@ -398,8 +398,9 @@ p {
 .brand-home {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
+  white-space: nowrap;
   text-decoration: none;
   border-radius: 8px;
 }
@@ -1348,13 +1349,24 @@ p {
   display: none;
 }
 
-/* The notification inbox's bell, then the collapse button, at the row's end (the bell alone on a phone). */
+/* The notification inbox's bell, the Virtual Office icon, then the collapse button at the row's end. */
 .brand .inbox-button {
   margin-left: auto;
 }
 
+.brand .inbox-button + .sidebar-office-btn,
+.brand .sidebar-office-btn + .collapse-sidebar,
 .brand .inbox-button + .collapse-sidebar {
-  margin-left: -6px;
+  margin-left: -4px;
+}
+
+.sidebar-office-btn {
+  text-decoration: none;
+}
+
+.sidebar-office-btn[aria-current='page'] {
+  color: var(--text);
+  background: var(--surface-2);
 }
 
 .inbox-button {

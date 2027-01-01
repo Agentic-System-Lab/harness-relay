@@ -1473,6 +1473,24 @@ function hasPendingPolicyHandoff(messages: readonly ChatMessage[]): boolean {
   return false;
 }
 
+/**
+ * Whether any agent's latest reply in the current round (since the latest user message) ended with an error,
+ * was not kept quiet, and has no pending automatic `usage_reset` retry timer.
+ */
+function hasFailedRoundReply(messages: readonly ChatMessage[], limitRetryIds: ReadonlySet<string>): boolean {
+  const seenAgents = new Set<string>();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.author.kind === 'user') break;
+    if (m.author.kind !== 'agent') continue;
+    const key = m.author.agentId ?? '';
+    if (seenAgents.has(key)) continue;
+    seenAgents.add(key);
+    if (m.status === 'error' && !m.silent && !limitRetryIds.has(m.id)) return true;
+  }
+  return false;
+}
+
 /** The latest agent reply's id and status, from memory when the conversation is open (it may be streaming). */
 function statusOf(
   live: Conversation | undefined,
@@ -2318,6 +2336,44 @@ export class Store {
           .all() as { conversation_id: string }[]
       ).map((r) => r.conversation_id),
     );
+    // Conversations where at least one member's latest reply in the current round ended with an error,
+    // was not kept quiet, and has no pending automatic `usage_reset` retry timer.
+    // Pre-filtering on non-silent error messages avoids a full GROUP BY scan when the DB has no errors.
+    const failedRoundReplies = new Set(
+      (
+        this.stmt(
+          `SELECT DISTINCT m.conversation_id
+           FROM (
+             SELECT DISTINCT conversation_id
+             FROM messages
+             WHERE author_kind = 'agent' AND status = 'error' AND (silent IS NULL OR silent = '')
+           ) err_convs
+           JOIN messages m ON m.conversation_id = err_convs.conversation_id
+           WHERE m.author_kind = 'agent'
+             AND m.status = 'error'
+             AND (m.silent IS NULL OR m.silent = '')
+             AND m.seq > COALESCE(
+               (SELECT MAX(u.seq) FROM messages u WHERE u.conversation_id = m.conversation_id AND u.author_kind = 'user'),
+               -1
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM messages newer
+               WHERE newer.conversation_id = m.conversation_id
+                 AND newer.author_kind = 'agent'
+                 AND COALESCE(newer.agent_id, '') = COALESCE(m.agent_id, '')
+                 AND newer.seq > m.seq
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM durable_timers t
+               WHERE t.conversation_id = m.conversation_id
+                 AND t.kind = 'usage_reset'
+                 AND t.status IN ('pending', 'claimed')
+                 AND json_valid(t.payload)
+                 AND json_extract(t.payload, '$.messageId') = m.id
+             )`,
+        ).all() as { conversation_id: string }[]
+      ).map((r) => r.conversation_id),
+    );
     const schedules = new Map(
       (
         this.db.prepare('SELECT conversation_id, enabled, next_run_at, last_result, time_zone, repeat, watch FROM schedules').all() as Pick<
@@ -2399,6 +2455,10 @@ export class Store {
           : 'initial';
         const completedDiscovery = discoveryIsCompleted(isDiscovery, discMode, isRunning || isWaiting || hasQueued);
         const { blocked: rawBlocked, ...restStatus } = statusOf(live, lastStatus.get(r.id));
+        const rawFailedReply = live
+          ? hasFailedRoundReply(live.messages, new Set(this.durable.limitRetries(r.id).keys()))
+          : failedRoundReplies.has(r.id);
+        const failedReply = !completedDiscovery && rawFailedReply;
         return {
           id: r.id,
           title: live?.title ?? r.title,
@@ -2414,6 +2474,7 @@ export class Store {
           ...(!completedDiscovery && reviewUndone ? { reviewUndone } : {}),
           ...(!completedDiscovery && reviewUnshared ? { reviewUnshared: true } : {}),
           ...restStatus,
+          ...(failedReply ? { failedReply: true } : restStatus.lastStatus === 'error' ? { failedReply: false } : {}),
           ...(!completedDiscovery && rawBlocked ? { blocked: true } : {}),
           ...(!completedDiscovery && (live ? hasPendingPolicyHandoff(live.messages) : pendingPolicyHandoffs.has(r.id))
             ? { policyHandoff: true }
@@ -2440,6 +2501,230 @@ export class Store {
         };
       })
       .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /**
+   * Read-only metadata used by `Orchestrator.virtualOffice()` (`GET /api/office`) so the
+   * unified virtual office can render every conversation's agents, outfits, and live speaking/handoff cues
+   * with cached SQL statements and without full-conversation deserialization.
+   * `activeConvIds` scopes the streaming tool-name lookup strictly to currently running conversations
+   * (skipped entirely when no run is active).
+   */
+  virtualOfficeMeta(activeConvIds?: Iterable<string>): {
+    settings: Map<string, { mode: Mode; permission: Permission }>;
+    agents: Map<string, { id: string; name: string; provider: Provider; role: string; isLead?: boolean }[]>;
+    agentStatus: Map<string, Map<string, MessageStatus>>;
+    recentSpeakers: Map<string, { lastSpeakerId?: string; handoffFromId?: string }>;
+    streamingTools: Map<string, Map<string, string>>;
+  } {
+    const settings = new Map<string, { mode: Mode; permission: Permission }>();
+    for (const r of this.stmt('SELECT id, mode, permission FROM conversations').all() as {
+      id: string;
+      mode: Mode;
+      permission: Permission;
+    }[]) {
+      settings.set(r.id, { mode: r.mode, permission: r.permission });
+    }
+
+    const agents = new Map<string, { id: string; name: string; provider: Provider; role: string; isLead?: boolean }[]>();
+    for (const a of this.stmt(
+      'SELECT conversation_id, agent_id, name, provider, role, follows_lead FROM conversation_agents ORDER BY conversation_id, position',
+    ).all() as {
+      conversation_id: string;
+      agent_id: string;
+      name: string;
+      provider: Provider;
+      role: string;
+      follows_lead: number | null;
+    }[]) {
+      const list = agents.get(a.conversation_id) ?? [];
+      list.push({
+        id: a.agent_id,
+        name: a.name,
+        provider: a.provider,
+        role: a.role,
+        ...(a.follows_lead ? { isLead: true } : {}),
+      });
+      agents.set(a.conversation_id, list);
+    }
+
+    // Single combined scan for both latest per-agent message status and latest 2 speakers per conversation.
+    const agentStatus = new Map<string, Map<string, MessageStatus>>();
+    const recentSpeakers = new Map<string, { lastSpeakerId?: string; handoffFromId?: string }>();
+    for (const r of this.stmt(
+      `SELECT m.conversation_id, m.agent_id, m.status, l.seq AS last_seq
+       FROM messages m
+       JOIN (
+         SELECT conversation_id, agent_id, MAX(seq) AS seq
+         FROM messages
+         WHERE author_kind = 'agent' AND agent_id IS NOT NULL
+         GROUP BY conversation_id, agent_id
+       ) l ON l.conversation_id = m.conversation_id AND l.agent_id = m.agent_id AND l.seq = m.seq
+       ORDER BY m.conversation_id, l.seq DESC`,
+    ).all() as { conversation_id: string; agent_id: string; status: MessageStatus; last_seq: number }[]) {
+      let byAgent = agentStatus.get(r.conversation_id);
+      if (!byAgent) {
+        byAgent = new Map();
+        agentStatus.set(r.conversation_id, byAgent);
+      }
+      byAgent.set(r.agent_id, r.status);
+
+      const entry = recentSpeakers.get(r.conversation_id);
+      if (!entry) {
+        recentSpeakers.set(r.conversation_id, { lastSpeakerId: r.agent_id });
+      } else if (!entry.handoffFromId && entry.lastSpeakerId !== r.agent_id) {
+        entry.handoffFromId = r.agent_id;
+      }
+    }
+
+    // Query streaming tool names (`p.tool_name`) only for currently running conversations not already in `this.cache`.
+    const streamingTools = new Map<string, Map<string, string>>();
+    const activeIds = activeConvIds ? [...new Set(activeConvIds)] : [];
+    const activeSet = new Set(activeIds);
+
+    // Overlay in-memory cached conversations so buffered streaming writes (1s flush) are immediately visible.
+    for (const [convId, conv] of this.cache) {
+      settings.set(convId, { mode: conv.settings.mode, permission: conv.settings.permission });
+      agents.set(
+        convId,
+        conv.agents.map((a) => ({
+          id: a.id,
+          name: a.name,
+          provider: a.provider,
+          role: a.role,
+          ...(a.followsLead ? { isLead: true } : {}),
+        })),
+      );
+      const byAgent = new Map<string, MessageStatus>();
+      const speakers: string[] = [];
+      let toolsByAgent: Map<string, string> | undefined;
+      for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
+        const m = conv.messages[i]!;
+        if (m.author.kind !== 'agent' || !m.author.agentId) continue;
+        const aid = m.author.agentId;
+        if (!byAgent.has(aid)) byAgent.set(aid, m.status);
+        if (speakers.length < 2 && !speakers.includes(aid)) speakers.push(aid);
+        if (activeSet.has(convId) && m.status === 'streaming' && !toolsByAgent?.has(aid)) {
+          for (let p = m.parts.length - 1; p >= 0; p -= 1) {
+            const part = m.parts[p]!;
+            if (part.type === 'tool') {
+              toolsByAgent ??= new Map();
+              toolsByAgent.set(aid, part.name);
+              break;
+            }
+          }
+        }
+      }
+      if (byAgent.size > 0) agentStatus.set(convId, byAgent);
+      else agentStatus.delete(convId);
+      if (speakers.length > 0) {
+        recentSpeakers.set(convId, {
+          lastSpeakerId: speakers[0],
+          ...(speakers[1] ? { handoffFromId: speakers[1] } : {}),
+        });
+      } else {
+        recentSpeakers.delete(convId);
+      }
+      if (toolsByAgent && toolsByAgent.size > 0) streamingTools.set(convId, toolsByAgent);
+    }
+
+    const uncachedActiveIds = activeIds.filter((id) => !this.cache.has(id));
+    if (uncachedActiveIds.length > 0) {
+      const placeholders = uncachedActiveIds.map(() => '?').join(', ');
+      for (const r of this.db
+        .prepare(
+          `SELECT m.conversation_id, m.agent_id, p.tool_name
+           FROM messages m
+           JOIN message_parts p ON p.message_id = m.id
+           WHERE m.conversation_id IN (${placeholders})
+             AND m.author_kind = 'agent' AND m.status = 'streaming' AND m.agent_id IS NOT NULL
+             AND p.type = 'tool' AND p.tool_name IS NOT NULL
+           ORDER BY m.seq ASC, p.idx ASC`,
+        )
+        .all(...uncachedActiveIds) as { conversation_id: string; agent_id: string; tool_name: string | null }[]) {
+        if (!r.tool_name) continue;
+        let byAgent = streamingTools.get(r.conversation_id);
+        if (!byAgent) {
+          byAgent = new Map();
+          streamingTools.set(r.conversation_id, byAgent);
+        }
+        byAgent.set(r.agent_id, r.tool_name);
+      }
+    }
+
+    return { settings, agents, agentStatus, recentSpeakers, streamingTools };
+  }
+
+  /**
+   * Returns agent IDs whose latest message in the current round (since the latest user message)
+   * ended with a non-silent error and has no pending automatic `usage_reset` retry timer.
+   * Called only for conversations currently in `reply-error` attention state.
+   */
+  currentRoundErrorAgents(convIds: readonly string[]): Map<string, Set<string>> {
+    const result = new Map<string, Set<string>>();
+    const uncached: string[] = [];
+    for (const id of convIds) {
+      const cached = this.cache.get(id);
+      if (!cached) {
+        uncached.push(id);
+        continue;
+      }
+      const seen = new Set<string>();
+      const failed = new Set<string>();
+      for (let i = cached.messages.length - 1; i >= 0; i -= 1) {
+        const m = cached.messages[i]!;
+        if (m.author.kind === 'user') break;
+        if (m.author.kind !== 'agent') continue;
+        const key = m.author.agentId ?? '';
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (m.status === 'error' && !m.silent && m.limitRetryAt === undefined && m.author.agentId) {
+          failed.add(m.author.agentId);
+        }
+      }
+      if (failed.size > 0) result.set(id, failed);
+    }
+    if (uncached.length > 0) {
+      const placeholders = uncached.map(() => '?').join(', ');
+      for (const r of this.db
+        .prepare(
+          `SELECT DISTINCT m.conversation_id, m.agent_id
+           FROM messages m
+           WHERE m.conversation_id IN (${placeholders})
+             AND m.author_kind = 'agent'
+             AND m.agent_id IS NOT NULL
+             AND m.status = 'error'
+             AND (m.silent IS NULL OR m.silent = '')
+             AND m.seq > COALESCE(
+               (SELECT MAX(u.seq) FROM messages u WHERE u.conversation_id = m.conversation_id AND u.author_kind = 'user'),
+               -1
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM messages newer
+               WHERE newer.conversation_id = m.conversation_id
+                 AND newer.author_kind = 'agent'
+                 AND newer.agent_id = m.agent_id
+                 AND newer.seq > m.seq
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM durable_timers t
+               WHERE t.conversation_id = m.conversation_id
+                 AND t.kind = 'usage_reset'
+                 AND t.status IN ('pending', 'claimed')
+                 AND json_valid(t.payload)
+                 AND json_extract(t.payload, '$.messageId') = m.id
+             )`,
+        )
+        .all(...uncached) as { conversation_id: string; agent_id: string }[]) {
+        let set = result.get(r.conversation_id);
+        if (!set) {
+          set = new Set();
+          result.set(r.conversation_id, set);
+        }
+        set.add(r.agent_id);
+      }
+    }
+    return result;
   }
 
   get(id: string): Conversation | undefined {

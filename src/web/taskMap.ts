@@ -817,4 +817,4 @@ export function scrollToShow(box: ScrollBox, task: Box, margin: number = MAP_SIZ
 }
 
 /** How the board shows its tasks: as a list, or as their map. */
-export type TaskView = 'list' | 'map';
+export type TaskView = 'list' | 'map' | 'office';

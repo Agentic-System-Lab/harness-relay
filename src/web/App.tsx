@@ -113,6 +113,7 @@ import {
 const SettingsPage = lazyPart(() => import('./components/SettingsPage').then((m) => m.SettingsPage));
 const TaskBoard = lazyPart(() => import('./components/TaskBoard').then((m) => m.TaskBoard));
 const ProjectsMapView = lazyPart(() => import('./components/ProjectsMapView').then((m) => m.ProjectsMapView));
+const VirtualOfficePage = lazyPart(() => import('./components/VirtualOfficePage').then((m) => m.VirtualOfficePage));
 const Onboarding = lazyPart(() => import('./components/Onboarding').then((m) => m.Onboarding));
 const ReportDialog = lazyPart(() => import('./components/ReportDialog').then((m) => m.ReportDialog));
 const SandboxSetupDialog = lazyPart(() => import('./components/SandboxSetupDialog').then((m) => m.SandboxSetupDialog));
@@ -1324,6 +1325,7 @@ function RelayApp() {
                   pendingLedgerId={route.pendingLedgerId}
                   conversations={conversations}
                   groups={groups}
+                  providers={providers}
                   seen={seen ?? {}}
                   pinned={(() => {
                     const g = groups.find((x) => x.id === route.id);
@@ -1338,6 +1340,11 @@ function RelayApp() {
             {route.page === 'projectsMap' && (
               <Deferred inPage>
                 <ProjectsMapView onChanged={refreshConversations} />
+              </Deferred>
+            )}
+            {route.page === 'office' && (
+              <Deferred inPage>
+                <VirtualOfficePage scope={route.scope} conversations={conversations} groups={groups} providers={providers} />
               </Deferred>
             )}
             {route.page === 'settings' && (

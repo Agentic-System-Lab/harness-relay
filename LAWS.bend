@@ -30,6 +30,7 @@ import ./bend/coaching.bend as Coach
 import ./bend/settings_autosave.bend as AutoSave
 import ./bend/experience.bend as Exp
 import ./bend/lead_eval.bend as LeadEval
+import ./bend/virtual_office.bend as VOffice
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -13141,3 +13142,172 @@ law mcp_below_full_never_locally_auto_allowed_edit:
 
 law mcp_full_access_auto_allows:
   {Perm.mcp_local_auto_allow(Perm.Full{}) == True{} : Bool}
+
+# --- Virtual Office: Unified HQ & Exact Subset Containment ------------------
+
+law vo_all_scope_contains_every_subset:
+  for s: VOffice.OfficeScopeKind
+  for in_proj: Bool
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  {Bool.or(Bool.not(VOffice.room_in_scope(s, in_proj, in_grp, m_grp, m_conv)), VOffice.room_in_scope(VOffice.ScopeAll{}, in_proj, in_grp, m_grp, m_conv)) == True{} : Bool}
+
+law vo_project_scope_never_includes_non_project:
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  {VOffice.room_in_scope(VOffice.ScopeProject{}, False{}, in_grp, m_grp, m_conv) == False{} : Bool}
+
+law vo_group_scope_never_includes_project:
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  {VOffice.room_in_scope(VOffice.ScopeGroup{}, True{}, in_grp, m_grp, m_conv) == False{} : Bool}
+
+law vo_project_scope_subset_of_macro_projects:
+  for in_proj: Bool
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  {Bool.or(
+    Bool.not(VOffice.room_in_scope(VOffice.ScopeProject{}, in_proj, in_grp, m_grp, m_conv)),
+    VOffice.room_in_scope(VOffice.ScopeMacroProjects{}, in_proj, in_grp, m_grp, m_conv),
+  ) == True{} : Bool}
+
+law vo_group_scope_subset_of_macro_groups:
+  for in_proj: Bool
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  {Bool.or(
+    Bool.not(VOffice.room_in_scope(VOffice.ScopeGroup{}, in_proj, in_grp, m_grp, m_conv)),
+    VOffice.room_in_scope(VOffice.ScopeMacroGroups{}, in_proj, in_grp, m_grp, m_conv),
+  ) == True{} : Bool}
+
+law vo_macro_spaces_partition_all:
+  for in_proj: Bool
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  {Bool.or(
+    Bool.or(
+      VOffice.room_in_scope(VOffice.ScopeMacroProjects{}, in_proj, in_grp, m_grp, m_conv),
+      VOffice.room_in_scope(VOffice.ScopeMacroGroups{}, in_proj, in_grp, m_grp, m_conv),
+    ),
+    VOffice.room_in_scope(VOffice.ScopeMacroStandalone{}, in_proj, in_grp, m_grp, m_conv),
+  ) == True{} : Bool}
+
+law vo_macro_spaces_pairwise_disjoint:
+  for in_proj: Bool
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  {Bool.or(
+    Bool.or(
+      Bool.and(
+        VOffice.room_in_scope(VOffice.ScopeMacroProjects{}, in_proj, in_grp, m_grp, m_conv),
+        VOffice.room_in_scope(VOffice.ScopeMacroGroups{}, in_proj, in_grp, m_grp, m_conv),
+      ),
+      Bool.and(
+        VOffice.room_in_scope(VOffice.ScopeMacroProjects{}, in_proj, in_grp, m_grp, m_conv),
+        VOffice.room_in_scope(VOffice.ScopeMacroStandalone{}, in_proj, in_grp, m_grp, m_conv),
+      ),
+    ),
+    Bool.and(
+      VOffice.room_in_scope(VOffice.ScopeMacroGroups{}, in_proj, in_grp, m_grp, m_conv),
+      VOffice.room_in_scope(VOffice.ScopeMacroStandalone{}, in_proj, in_grp, m_grp, m_conv),
+    ),
+  ) == False{} : Bool}
+
+law vo_conversation_scope_exact_match:
+  for in_proj: Bool
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  {VOffice.room_in_scope(VOffice.ScopeConversation{}, in_proj, in_grp, m_grp, m_conv) == m_conv : Bool}
+
+law vo_attention_precedes_all_other_states:
+  for running: Bool
+  for last: VOffice.LastStatusKind
+  {VOffice.room_state_of(True{}, running, last) == VOffice.StateNeedsUser{} : VOffice.OfficeRoomState}
+
+law vo_running_wins_without_attention:
+  for last: VOffice.LastStatusKind
+  {VOffice.room_state_of(False{}, True{}, last) == VOffice.StateWorking{} : VOffice.OfficeRoomState}
+
+law vo_filter_needs_user_only_matches_needs_user:
+  for running: Bool
+  {Bool.or(
+    Bool.or(
+      VOffice.room_matches_filter(VOffice.FilterNeedsUser{}, running, VOffice.StateWorking{}),
+      VOffice.room_matches_filter(VOffice.FilterNeedsUser{}, running, VOffice.StateError{}),
+    ),
+    Bool.or(
+      VOffice.room_matches_filter(VOffice.FilterNeedsUser{}, running, VOffice.StateDone{}),
+      VOffice.room_matches_filter(VOffice.FilterNeedsUser{}, running, VOffice.StateIdle{}),
+    ),
+  ) == False{} : Bool}
+
+law vo_filter_is_subset_of_all:
+  for f: VOffice.OfficeFilterKind
+  for running: Bool
+  for st: VOffice.OfficeRoomState
+  {Bool.or(Bool.not(VOffice.room_matches_filter(f, running, st)), VOffice.room_matches_filter(VOffice.FilterAll{}, running, st)) == True{} : Bool}
+
+law vo_room_visible_is_subset_of_all_unfiltered:
+  for s: VOffice.OfficeScopeKind
+  for f: VOffice.OfficeFilterKind
+  for in_proj: Bool
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  for running: Bool
+  for st: VOffice.OfficeRoomState
+  {Bool.or(
+    Bool.not(VOffice.room_visible(s, f, in_proj, in_grp, m_grp, m_conv, running, st)),
+    VOffice.room_visible(VOffice.ScopeAll{}, VOffice.FilterAll{}, in_proj, in_grp, m_grp, m_conv, running, st),
+  ) == True{} : Bool}
+
+law vo_lounge_only_in_unfiltered_all:
+  for f: VOffice.OfficeFilterKind
+  {VOffice.lounge_shown(VOffice.ScopeProject{}, f) == False{} : Bool}
+
+law vo_lounge_hidden_when_filtered_in_all:
+  {Bool.or(
+    VOffice.lounge_shown(VOffice.ScopeAll{}, VOffice.FilterWorking{}),
+    VOffice.lounge_shown(VOffice.ScopeAll{}, VOffice.FilterNeedsUser{}),
+  ) == False{} : Bool}
+
+law vo_lounge_hidden_in_group_and_conv:
+  for f: VOffice.OfficeFilterKind
+  {Bool.or(VOffice.lounge_shown(VOffice.ScopeGroup{}, f), VOffice.lounge_shown(VOffice.ScopeConversation{}, f)) == False{} : Bool}
+
+law vo_lounge_hidden_in_macro_spaces:
+  for f: VOffice.OfficeFilterKind
+  {Bool.or(
+    Bool.or(
+      VOffice.lounge_shown(VOffice.ScopeMacroProjects{}, f),
+      VOffice.lounge_shown(VOffice.ScopeMacroGroups{}, f),
+    ),
+    VOffice.lounge_shown(VOffice.ScopeMacroStandalone{}, f),
+  ) == False{} : Bool}
+
+law vo_lounge_shown_in_all_unfiltered:
+  {VOffice.lounge_shown(VOffice.ScopeAll{}, VOffice.FilterAll{}) == True{} : Bool}
+
+law vo_reply_error_suppressed_while_running:
+  for has_other: Bool
+  for failed: Bool
+  for last_silent: Bool
+  {VOffice.reply_error_needs_user(True{}, has_other, failed, last_silent) == False{} : Bool}
+
+law vo_reply_error_yields_to_higher_need:
+  for running: Bool
+  for failed: Bool
+  for last_silent: Bool
+  {VOffice.reply_error_needs_user(running, True{}, failed, last_silent) == False{} : Bool}
+
+law vo_reply_error_not_suppressed_by_silent_teammate:
+  for last_silent: Bool
+  {VOffice.reply_error_needs_user(False{}, False{}, True{}, last_silent) == True{} : Bool}

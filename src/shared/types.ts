@@ -6267,6 +6267,12 @@ export interface ConversationSummary {
   /** How the latest agent reply ended (absent before the first one). */
   lastStatus?: MessageStatus;
   /**
+   * Whether any member's latest reply in the current round (since the latest user message) ended with an
+   * error and has no pending automatic `usage_reset` retry timer, requiring the user to retry or intervene.
+   * Explicitly `false` when `lastStatus === 'error'` is suppressed (auto-retrying or completed discovery).
+   */
+  failedReply?: boolean;
+  /**
    * The latest agent reply's id: another one since the last look means the team replied, also in a
    * run shorter than the time between two looks (the alerts, `src/shared/notify.ts`).
    */
@@ -10727,4 +10733,68 @@ export interface CoachingSnapshot {
   nextStage: CoachingStageId | null;
   recommendedNudge: CoachingNudgeKind | null;
   signals: CoachingSignals;
+}
+
+/** Visual activity state of a member inside the 2.5D isometric virtual office. */
+export type VirtualOfficeAgentState = 'working' | 'needs-user' | 'done' | 'error' | 'idle';
+
+/** Visual urgency / activity state of a conversation room inside the virtual office. */
+export type VirtualOfficeRoomState = 'needs-user' | 'working' | 'error' | 'done' | 'idle';
+
+/** Reason a room needs the user's attention inside the virtual office (strictly user-intervention-required states). */
+export type VirtualOfficeAttentionKind =
+  'approval' | 'confirm-team' | 'asking' | 'blocked' | 'handed-back' | 'policy-handoff' | 'reply-error';
+
+/** Top-level permanent wing inside the unified virtual office campus. */
+export type VirtualOfficeMacroKind = 'projects' | 'groups' | 'standalone';
+
+/** Which subset of the unified virtual office campus is shown. */
+export type VirtualOfficeScope =
+  | { kind: 'all' }
+  | { kind: 'macro'; macro: VirtualOfficeMacroKind }
+  | { kind: 'project'; groupId: string }
+  | { kind: 'group'; groupId: string }
+  | { kind: 'conversation'; convId: string };
+
+/** Quick status filter on the virtual office floor. */
+export type VirtualOfficeFilter = 'all' | 'working' | 'needs-user';
+
+/** One member inside a conversation's virtual office room (`GET /api/office`). */
+export interface VirtualOfficeMember {
+  id: string;
+  name: string;
+  provider: Provider;
+  role: string;
+  isLead?: boolean;
+  state: VirtualOfficeAgentState;
+  /** Short live activity label (e.g. current tool or step), when available. */
+  activity?: string;
+}
+
+/** One conversation's virtual office room (`GET /api/office`). */
+export interface VirtualOfficeRoom {
+  id: string;
+  title: string;
+  /** Sidebar group or project id; absent when the conversation is standalone ("Other"). */
+  groupId?: string;
+  updatedAt: number;
+  mode: Mode;
+  permission: Permission;
+  taskRole?: TaskThreadRole;
+  taskPurpose?: string;
+  state: VirtualOfficeRoomState;
+  attention?: VirtualOfficeAttentionKind;
+  running: boolean;
+  agents: VirtualOfficeMember[];
+  /** Latest speaking agent id in this room (used for visual highlight & relay arc). */
+  lastSpeakerId?: string;
+  /** Previous speaking agent id when a handoff occurred in this room. */
+  handoffFromId?: string;
+}
+
+/** Full read-only snapshot of the unified virtual office campus (`GET /api/office`). */
+export interface VirtualOfficeSnapshot {
+  generatedAt: number;
+  groups: ConversationGroup[];
+  rooms: VirtualOfficeRoom[];
 }

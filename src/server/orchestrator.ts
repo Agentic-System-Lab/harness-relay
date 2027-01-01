@@ -147,7 +147,13 @@ import type {
   WorkspaceAskReply,
   WorkspaceAskStreamEvent,
   WorkspaceAskThread,
+  VirtualOfficeAgentState,
+  VirtualOfficeAttentionKind,
+  VirtualOfficeMember,
+  VirtualOfficeRoom,
+  VirtualOfficeSnapshot,
 } from '../shared/types';
+import { computeRoomState } from '../shared/virtualOffice';
 import { titleFrom } from '../shared/conversationTitle';
 import {
   BUDGET_EXCEEDED,
@@ -14221,6 +14227,93 @@ export class Orchestrator {
     return { projects, links, relays };
   }
 
+  /**
+   * Read-only snapshot of the unified Agent Virtual Office (`GET /api/office`).
+   * Zero LLM calls and zero database writes: combines all groups, projects, conversations,
+   * full member outfits/roles, and live in-memory run activity.
+   */
+  virtualOffice(): VirtualOfficeSnapshot {
+    const groups = this.listGroups();
+    const summaries = this.store.list(
+      (id) => this.isRunning(id),
+      (id) => this.isWaiting(id),
+      (id) => this.grouper.isSorting(id),
+    );
+    const meta = this.store.virtualOfficeMeta(this.runs.keys());
+
+    const attentionByConv = new Map<string, VirtualOfficeAttentionKind | undefined>();
+    const replyErrorConvIds: string[] = [];
+    for (const s of summaries) {
+      let attention: VirtualOfficeAttentionKind | undefined;
+      if (s.waiting) attention = 'approval';
+      else if (s.confirmTeam) attention = 'confirm-team';
+      else if (!s.running && s.asking) attention = 'asking';
+      else if (!s.running && s.blocked) attention = 'blocked';
+      else if (!s.running && s.policyHandoff) attention = 'policy-handoff';
+      else if (!s.running && s.handedBack) attention = 'handed-back';
+      else if (!s.running && (s.failedReply ?? (!s.lastSilent && s.lastStatus === 'error'))) attention = 'reply-error';
+      attentionByConv.set(s.id, attention);
+      if (attention === 'reply-error') replyErrorConvIds.push(s.id);
+    }
+    const roundErrors = replyErrorConvIds.length > 0 ? this.store.currentRoundErrorAgents(replyErrorConvIds) : undefined;
+
+    const rooms: VirtualOfficeRoom[] = summaries.map((s) => {
+      const activeSet = this.runs.get(s.id)?.active;
+      const cfg = meta.settings.get(s.id) ?? { mode: 'roundtable' as const, permission: 'read-only' as const };
+      const rawAgents = meta.agents.get(s.id) ?? [];
+      const statuses = meta.agentStatus.get(s.id);
+      const speakers = meta.recentSpeakers.get(s.id);
+      const tools = meta.streamingTools.get(s.id);
+      const attention = attentionByConv.get(s.id);
+      const currentErrorAgents = attention === 'reply-error' ? roundErrors?.get(s.id) : undefined;
+      const anyRoundErrorAgent = Boolean(currentErrorAgents && rawAgents.some((a) => currentErrorAgents.has(a.id)));
+
+      const agents: VirtualOfficeMember[] = rawAgents.map((a) => {
+        const working = Boolean(activeSet?.has(a.id));
+        const msgStatus = statuses?.get(a.id);
+        let state: VirtualOfficeAgentState = 'idle';
+        if (working) state = 'working';
+        else if (
+          attention === 'reply-error' &&
+          (currentErrorAgents?.has(a.id) || (!anyRoundErrorAgent && a.id === speakers?.lastSpeakerId))
+        )
+          state = 'needs-user';
+        else if (attention && attention !== 'reply-error' && a.id === speakers?.lastSpeakerId) state = 'needs-user';
+        else if (msgStatus === 'error') state = 'error';
+        else if (msgStatus === 'done') state = 'done';
+        const activity = working ? tools?.get(a.id) : undefined;
+        return {
+          id: a.id,
+          name: a.name,
+          provider: a.provider,
+          role: a.role,
+          ...(a.isLead ? { isLead: true } : {}),
+          state,
+          ...(activity ? { activity } : {}),
+        };
+      });
+
+      return {
+        id: s.id,
+        title: s.title,
+        ...(s.groupId ? { groupId: s.groupId } : {}),
+        updatedAt: s.updatedAt,
+        mode: cfg.mode,
+        permission: cfg.permission,
+        ...(s.taskRole ? { taskRole: s.taskRole } : {}),
+        ...(s.taskPurpose ? { taskPurpose: s.taskPurpose } : {}),
+        state: computeRoomState({ running: s.running, attention, lastStatus: s.lastStatus }),
+        ...(attention ? { attention } : {}),
+        running: s.running,
+        agents,
+        ...(speakers?.lastSpeakerId ? { lastSpeakerId: speakers.lastSpeakerId } : {}),
+        ...(speakers?.handoffFromId ? { handoffFromId: speakers.handoffFromId } : {}),
+      };
+    });
+
+    return { generatedAt: Date.now(), groups, rooms };
+  }
+
   /** Lightweight read-only board slice for `attentionDigest()` (zero DB writes, no budget-usage flush). */
   private attentionBoard(groupId: string): Pick<TaskBoard, 'threads' | 'pendingForUser' | 'adjustmentPlan'> | undefined {
     const board = this.store.taskBoardForAttention(groupId);
@@ -14289,6 +14382,31 @@ export class Orchestrator {
       summary: e.summary,
       expiredAt: e.expiredAt,
     }));
+    const replyErrors: Record<string, string> = {};
+    for (const c of conversations) {
+      if (c.running || needsOf(c)) continue;
+      if (!(c.failedReply ?? (!c.lastSilent && c.lastStatus === 'error'))) continue;
+      const full = this.store.get(c.id);
+      if (!full) continue;
+      let errLine: string | undefined;
+      const seenAgents = new Set<string>();
+      for (let i = full.messages.length - 1; i >= 0; i--) {
+        const m = full.messages[i]!;
+        if (m.author.kind === 'user') break;
+        if (m.author.kind !== 'agent') continue;
+        const authorAgentId = m.author.agentId;
+        const key = authorAgentId ?? '';
+        if (seenAgents.has(key)) continue;
+        seenAgents.add(key);
+        if (m.status === 'error' && !m.silent && m.limitRetryAt === undefined) {
+          const who = m.agentName ?? full.agents.find((a) => a.id === authorAgentId)?.name;
+          const why = m.error?.trim();
+          errLine = who && why ? `${who}: ${why}` : why || who;
+          break;
+        }
+      }
+      if (errLine) replyErrors[c.id] = errLine;
+    }
 
     return buildAttention(
       {
@@ -14299,6 +14417,7 @@ export class Orchestrator {
         briefs,
         ledgerPending,
         expiredApprovals,
+        ...(Object.keys(replyErrors).length ? { replyErrors } : {}),
         ...(memoryReview ? { memoryReview } : {}),
         ...(skillReview?.length ? { skillReview } : {}),
       },

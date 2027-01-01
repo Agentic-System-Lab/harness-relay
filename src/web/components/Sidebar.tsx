@@ -22,7 +22,18 @@ import { chatDeleteConfirmKind } from '../chat';
 import { branchCount, readHealthNames, readyCount, writeHealthNames, type PendingPins } from '../sidebar';
 import { Deferred, lazyPart } from './Deferred';
 import { InboxButton } from './InboxButton';
-import { ArrowDownIcon, ChevronIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, SparkleIcon, StarIcon } from './icons';
+import {
+  ArrowDownIcon,
+  ChevronIcon,
+  OfficeIcon,
+  PanelIcon,
+  PlusIcon,
+  ReportIcon,
+  SearchIcon,
+  SettingsIcon,
+  SparkleIcon,
+  StarIcon,
+} from './icons';
 import { MenuButton } from './MenuButton';
 import { createItems } from './createMenu';
 import { Logo, LogoSpinner } from './Logo';
@@ -191,8 +202,17 @@ export function Sidebar({
             <Logo seasonal />
             Harness Relay
           </a>
-          {/* The notification inbox, left of the collapse button (alone at the row's end on a phone). */}
+          {/* The notification inbox, Virtual Office icon left of the collapse button, then collapse. */}
           <InboxButton summary={inbox} onOpen={onOpenInbox} />
+          <a
+            href={hashFor({ page: 'office', scope: { kind: 'all' } })}
+            className="icon-button sidebar-office-btn"
+            aria-label={t.office.title}
+            aria-current={route.page === 'office' ? 'page' : undefined}
+            title={t.office.navTitle}
+          >
+            <OfficeIcon size={16} />
+          </a>
           <button
             className="icon-button collapse-sidebar"
             onClick={onCollapse}

@@ -168,9 +168,9 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
     ...over,
   });
 
-  it('orders all 18 attention kinds strictly by ATTENTION_PRIORITY and dedupes stalled behind reply-timeout', () => {
-    expect(ATTENTION_KINDS.length).toBe(18);
-    expect(Object.values(ATTENTION_PRIORITY)).toEqual(Array.from({ length: 18 }, (_, i) => i + 1));
+  it('orders all 19 attention kinds strictly by ATTENTION_PRIORITY and dedupes stalled behind reply-timeout and reply-error', () => {
+    expect(ATTENTION_KINDS.length).toBe(19);
+    expect(Object.values(ATTENTION_PRIORITY)).toEqual(Array.from({ length: 19 }, (_, i) => i + 1));
 
     const board: TaskBoard = {
       groupId: 'g1',
@@ -209,12 +209,16 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
         mkConv('c_conf', { confirmTeam: true, updatedAt: 450 }),
         mkConv('c_blk', { blocked: true, updatedAt: 350 }),
         mkConv('c_ph', { policyHandoff: true, updatedAt: 340 }),
+        mkConv('c_err', { lastStatus: 'error', updatedAt: 330 }),
+        mkConv('c_err_auto', { lastStatus: 'error', failedReply: false, updatedAt: 325 }),
+        mkConv('c_err_running', { running: true, lastStatus: 'error', updatedAt: 320 }),
         mkConv('c_rev', { handedBack: true, handBackReason: 'task-review', updatedAt: 300 }),
         mkConv('c_timeout', { handedBack: true, handBackReason: 'task-reply-timeout', updatedAt: 250 }),
         mkConv('c_hb', { handedBack: true, handBackReason: 'task-wakes', updatedAt: 260 }),
         mkConv('c_quiet', { lastStatus: 'done', lastSilent: 'quiet-pass', updatedAt: 600 }),
       ],
       boards: [{ groupId: 'g1', groupName: 'Proj', board }],
+      replyErrors: { c_err: 'Claude: CLI exited with code 1' },
       replyTimeouts: [{ groupId: 'g1', seq: 9, from: 'c_timeout', to: 'c_other', toTitle: 'Beta', sentAt: 10, timedOutAt: 240 }],
       outbox: [{ id: 'ob1', conversationId: 'c_hb', title: 'Thread c_hb', summary: 'Send email', createdAt: 150 }],
       briefs: [{ id: 'n1', groupId: 'g1', title: 'Proj', detail: 'Brief ready', createdAt: 160 }],
@@ -253,6 +257,7 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
       'handback',
       'blocked',
       'handoff',
+      'reply-error',
       'outbox',
       'ledger-review',
       'memory-review',
@@ -276,8 +281,16 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
     });
     // c_timeout must NOT appear twice (stalled deduped behind reply-timeout)
     expect(d.items.filter((x) => x.ref.conversationId === 'c_timeout').map((x) => x.kind)).toEqual(['reply-timeout']);
-    // Quiet conversation produces zero attention items
+    // Quiet, running, and auto-retrying (`failedReply: false`) conversations produce zero attention items
     expect(d.items.some((x) => x.ref.conversationId === 'c_quiet')).toBe(false);
+    expect(d.items.some((x) => x.ref.conversationId === 'c_err_auto')).toBe(false);
+    expect(d.items.some((x) => x.ref.conversationId === 'c_err_running')).toBe(false);
+    expect(d.items.find((x) => x.kind === 'reply-error')).toMatchObject({
+      key: 'reply-error:c_err',
+      title: 'Thread c_err',
+      detail: 'Claude: CLI exited with code 1',
+      ref: { conversationId: 'c_err' },
+    });
 
     // Determinism across repeated runs
     const d2 = buildAttention(src, { kind: 'all' }, 1000);
@@ -382,6 +395,234 @@ describe('RFC-003 B10: buildAttention() priority, dedupe, determinism, and laten
       updatedAt: 200,
     });
     expect(orch.attentionDigest({ kind: 'all' }).items.filter((i) => i.kind === 'ledger-review')).toHaveLength(0);
+    db.close();
+  });
+
+  it('surfaces unresolved failed replies (including partial-round errors) in attentionDigest and excludes usage_reset auto-retries', () => {
+    const db = openDatabase(':memory:');
+    const store = new Store(db);
+    const settings = new SettingsStore(db);
+    const hub = new Hub();
+    const orch = new Orchestrator(store, hub, settings);
+
+    // 1. Multi-member round where Agent A failed and Agent B finished done -> still surfaces as reply-error.
+    store.create({
+      id: 'c_partial_err',
+      title: 'Partial Failure',
+      createdAt: 100,
+      updatedAt: 200,
+      settings: { cwd: '/repo', mode: 'parallel', rounds: 1, maxHops: 4, permission: 'read-only', approvals: 'deny', autoTeam: false },
+      agents: [
+        { id: 'a1', name: 'Claude', provider: 'claude', role: 'Architect' },
+        { id: 'a2', name: 'Codex', provider: 'codex', role: 'Engineer' },
+      ],
+      messages: [
+        { id: 'u1', author: { kind: 'user' }, createdAt: 110, status: 'done', parts: [{ type: 'text', text: 'Go' }] },
+        {
+          id: 'm_err',
+          author: { kind: 'agent', agentId: 'a1' },
+          agentName: 'Claude',
+          createdAt: 120,
+          status: 'error',
+          error: 'Process exited with code 1',
+          parts: [],
+        },
+        {
+          id: 'm_ok',
+          author: { kind: 'agent', agentId: 'a2' },
+          agentName: 'Codex',
+          createdAt: 130,
+          status: 'done',
+          parts: [{ type: 'text', text: 'Done!' }],
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    });
+
+    // 2. Failed reply with a pending usage_reset auto-retry timer -> does NOT require user intervention.
+    store.create({
+      id: 'c_auto_retry',
+      title: 'Rate Limited',
+      createdAt: 100,
+      updatedAt: 210,
+      settings: { cwd: '/repo', mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', approvals: 'deny', autoTeam: false },
+      agents: [{ id: 'a3', name: 'Claude', provider: 'claude', role: 'Assistant' }],
+      messages: [
+        { id: 'u2', author: { kind: 'user' }, createdAt: 110, status: 'done', parts: [{ type: 'text', text: 'Go' }] },
+        {
+          id: 'm_rl',
+          author: { kind: 'agent', agentId: 'a3' },
+          agentName: 'Claude',
+          createdAt: 120,
+          status: 'error',
+          error: 'Usage limit reached',
+          parts: [],
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    });
+    store.durable.scheduleTimer({
+      conversationId: 'c_auto_retry',
+      kind: 'usage_reset',
+      wakeAt: Date.now() + 60_000,
+      payload: { messageId: 'm_rl', at: Date.now() + 60_000 },
+    });
+
+    // 3. Partial-round failure where another agent finished with `silent: 'quiet-pass'` (`lastSilent` truthy)
+    //    -> MUST STILL surface in Inbox Needs Attention!
+    store.create({
+      id: 'c_partial_silent',
+      title: 'Partial Failure + Silent Peer',
+      createdAt: 100,
+      updatedAt: 220,
+      settings: { cwd: '/repo', mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', approvals: 'deny', autoTeam: false },
+      agents: [
+        { id: 'a4', name: 'Claude', provider: 'claude', role: 'Builder' },
+        { id: 'a5', name: 'Codex', provider: 'codex', role: 'Reviewer' },
+      ],
+      messages: [
+        { id: 'u3', author: { kind: 'user' }, createdAt: 110, status: 'done', parts: [{ type: 'text', text: 'Go' }] },
+        {
+          id: 'm_err_s',
+          author: { kind: 'agent', agentId: 'a4' },
+          agentName: 'Claude',
+          createdAt: 120,
+          status: 'error',
+          error: 'Crash before reply',
+          parts: [],
+        },
+        {
+          id: 'm_quiet',
+          author: { kind: 'agent', agentId: 'a5' },
+          agentName: 'Codex',
+          createdAt: 130,
+          status: 'done',
+          silent: 'quiet-pass',
+          parts: [{ type: 'text', text: '' }],
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    });
+
+    // 4. Error cleared by a newer user message -> must NOT surface.
+    store.create({
+      id: 'c_cleared_user',
+      title: 'Cleared By User',
+      createdAt: 100,
+      updatedAt: 230,
+      settings: { cwd: '/repo', mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', approvals: 'deny', autoTeam: false },
+      agents: [{ id: 'a6', name: 'Claude', provider: 'claude', role: 'Builder' }],
+      messages: [
+        { id: 'u4a', author: { kind: 'user' }, createdAt: 110, status: 'done', parts: [{ type: 'text', text: 'Go' }] },
+        {
+          id: 'm_old_err',
+          author: { kind: 'agent', agentId: 'a6' },
+          agentName: 'Claude',
+          createdAt: 120,
+          status: 'error',
+          error: 'Old failure',
+          parts: [],
+        },
+        { id: 'u4b', author: { kind: 'user' }, createdAt: 130, status: 'done', parts: [{ type: 'text', text: 'New round' }] },
+      ],
+      agentState: {},
+      worktrees: {},
+    });
+
+    // 5. Error cleared by same agent retrying successfully in the same round -> must NOT surface.
+    store.create({
+      id: 'c_retried_ok',
+      title: 'Retried OK',
+      createdAt: 100,
+      updatedAt: 240,
+      settings: { cwd: '/repo', mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', approvals: 'deny', autoTeam: false },
+      agents: [{ id: 'a7', name: 'Claude', provider: 'claude', role: 'Builder' }],
+      messages: [
+        { id: 'u5', author: { kind: 'user' }, createdAt: 110, status: 'done', parts: [{ type: 'text', text: 'Go' }] },
+        {
+          id: 'm_first_err',
+          author: { kind: 'agent', agentId: 'a7' },
+          agentName: 'Claude',
+          createdAt: 120,
+          status: 'error',
+          error: 'Transient',
+          parts: [],
+        },
+        {
+          id: 'm_retry_done',
+          author: { kind: 'agent', agentId: 'a7' },
+          agentName: 'Claude',
+          createdAt: 130,
+          status: 'done',
+          parts: [{ type: 'text', text: 'Recovered!' }],
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    });
+
+    // 6. Silent error (`silent: 'repeat-failure'`) -> must NOT surface.
+    store.create({
+      id: 'c_silent_err',
+      title: 'Silent Error',
+      createdAt: 100,
+      updatedAt: 250,
+      settings: { cwd: '/repo', mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', approvals: 'deny', autoTeam: false },
+      agents: [{ id: 'a8', name: 'Claude', provider: 'claude', role: 'Builder' }],
+      messages: [
+        { id: 'u6', author: { kind: 'user' }, createdAt: 110, status: 'done', parts: [{ type: 'text', text: 'Go' }] },
+        {
+          id: 'm_silent_err',
+          author: { kind: 'agent', agentId: 'a8' },
+          agentName: 'Claude',
+          createdAt: 120,
+          status: 'error',
+          silent: 'repeat-failure',
+          error: 'Suppressed',
+          parts: [],
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    });
+
+    // Verify warm-cache path AND cold-cache SQLite path (`new Store(db)`) produce identical results.
+    for (const [label, targetOrch] of [
+      ['warm-cache', orch],
+      ['cold-cache', new Orchestrator(new Store(db), new Hub(), settings)],
+    ] as const) {
+      const digest = targetOrch.attentionDigest({ kind: 'all' });
+      const errIds = digest.items
+        .filter((i) => i.kind === 'reply-error')
+        .map((i) => i.ref.conversationId)
+        .sort();
+      expect(errIds, label).toEqual(['c_partial_err', 'c_partial_silent']);
+      const partialItem = digest.items.find((i) => i.key === 'reply-error:c_partial_err');
+      expect(partialItem, label).toEqual(
+        expect.objectContaining({
+          key: 'reply-error:c_partial_err',
+          kind: 'reply-error',
+          title: 'Partial Failure',
+          detail: 'Claude: Process exited with code 1',
+          ref: { conversationId: 'c_partial_err' },
+        }),
+      );
+      const silentPeerItem = digest.items.find((i) => i.key === 'reply-error:c_partial_silent');
+      expect(silentPeerItem, label).toEqual(
+        expect.objectContaining({
+          key: 'reply-error:c_partial_silent',
+          kind: 'reply-error',
+          detail: 'Claude: Crash before reply',
+        }),
+      );
+      expect(
+        digest.items.some((i) => i.ref.conversationId === 'c_auto_retry'),
+        label,
+      ).toBe(false);
+    }
     db.close();
   });
 });

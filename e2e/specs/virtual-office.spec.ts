@@ -1,0 +1,382 @@
+import type { ConversationGroup } from '../../src/shared/types';
+import { expect, test } from '../fixtures';
+import { openChatActions, openTeamChat, replies, send, settled } from '../support/app';
+import { withClis } from '../support/clis';
+
+/*
+ * 2.5D Hand-Drawn Isometric Agent Virtual Office:
+ * - Unified HQ space (`#/office`) containing Project Suites, Group Wings, standalone rooms, and Break Lounge
+ * - Exact subset views: Project Suite (`#/office/project/:id` + embedded TaskBoard tab), Group Wing (`#/office/group/:id`),
+ *   and Conversation Studio (`#/office/chat/:id` + inline live theater inside ChatView)
+ * - Character consistency: clicking a mascot sprite opens MemberProfileModal
+ * - Responsive zero-overflow layout across Desktop (1280px), Tablet (820px), and Mobile (360px / 320px), light & dark
+ */
+
+withClis('codex', 'grok');
+
+test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
+  test('renders unified HQ, drills into project/group/conversation subsets, embeds in ChatView & TaskBoard, and passes responsive checks', async ({
+    page,
+    relay,
+  }) => {
+    const projectChatId = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Architect', provider: 'codex', role: 'System Architect designing APIs' },
+        { name: 'Builder', provider: 'claude', role: 'Implementation Engineer building features' },
+      ],
+      { mode: 'relay', rounds: 1 },
+    );
+    await send(page, 'Draft the virtual office floorplan.');
+    await settled(relay, projectChatId);
+    await expect(replies(page, 'Architect').first()).toBeVisible();
+
+    // 1. Toggle inline Conversation Virtual Office right inside ChatView!
+    const chatActions = await openChatActions(page);
+    const officeAction = chatActions.locator('.office-head-button');
+    await expect(officeAction).toBeVisible();
+    await officeAction.click();
+    const inlinePanel = page.locator('.vo-inline-panel');
+    await expect(inlinePanel).toBeVisible();
+    await expect(inlinePanel.locator('.vo-agent-node')).toHaveCount(2);
+
+    // Clicking a mascot inside the virtual office opens the matching MemberProfileModal.
+    await inlinePanel.locator('.vo-agent-node').first().click();
+    const profileDialog = page.locator('.member-profile-dialog');
+    await expect(profileDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(profileDialog).toBeHidden();
+
+    // 2. Seed a Project, a plain Group, a grouped conversation, and a standalone conversation via relay.api.
+    const projGroup = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Launch Studio' } });
+    await relay.api(`/api/groups/${encodeURIComponent(projGroup.id)}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Ship 2.5D virtual office' },
+    });
+    await relay.api(`/api/conversations/${encodeURIComponent(projectChatId)}/group`, {
+      method: 'PUT',
+      body: { groupId: projGroup.id, confirmTask: true },
+    });
+
+    const plainGroup = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Design Crit' } });
+    const groupedChatId = await openTeamChat(
+      page,
+      relay,
+      [{ name: 'Designer', provider: 'grok', role: 'Visual Designer crafting illustrations' }],
+      { mode: 'roundtable', rounds: 1 },
+    );
+    await relay.api(`/api/conversations/${encodeURIComponent(groupedChatId)}/group`, {
+      method: 'PUT',
+      body: { groupId: plainGroup.id },
+    });
+
+    // Standalone chat (no groupId)
+    await openTeamChat(page, relay, [{ name: 'Writer', provider: 'claude', role: 'Editorial writer drafting release notes' }], {
+      mode: 'roundtable',
+      rounds: 1,
+    });
+
+    // 3. Open Unified HQ via the Virtual Office icon button beside the sidebar collapse button.
+    await page.locator('.sidebar-office-btn').click();
+    await expect(page).toHaveURL(/#\/office$/);
+    await expect(page.locator('.vo-page h1')).toBeVisible();
+    await expect(page.locator('.vo-macro-space')).toHaveCount(3);
+    await expect(page.locator('.vo-room-group')).toHaveCount(3);
+
+    // Select a room via its topmost room nameplate to verify Inspector drawer + drill into single conversation subset.
+    await page.locator('.vo-room-plate').first().click();
+    const inspector = page.locator('.vo-inspector');
+    await expect(inspector).toBeVisible();
+    await inspector.getByRole('button', { name: /Focus this room|只看這間對話室/ }).click();
+    await expect(page).toHaveURL(/#\/office\/chat\//);
+    await expect(page.locator('.vo-room-group')).toHaveCount(1);
+
+    // Drill up via breadcrumb to All HQ, then verify clicking each of the 3 canvas macro-space banners directly.
+    await page.locator('.vo-breadcrumbs button.vo-crumb').first().click();
+    await expect(page).toHaveURL(/#\/office$/);
+    for (const macro of ['projects', 'groups', 'standalone'] as const) {
+      await page.locator(`.vo-macro-banner-btn.is-${macro}`).click();
+      await expect(page).toHaveURL(new RegExp(`#/office/wing/${macro}$`));
+      await expect(page.locator(`.vo-macro-space.is-${macro}`)).toHaveCount(1);
+      await page.locator('.vo-breadcrumbs button.vo-crumb').first().click();
+      await expect(page).toHaveURL(/#\/office$/);
+    }
+
+    // Project scope: clickable Projects Wing breadcrumb drills up to `#/office/wing/projects`.
+    await page.goto(`${relay.base}/#/office/project/${encodeURIComponent(projGroup.id)}`);
+    await expect(page.locator('.vo-room-group')).toHaveCount(1);
+    const projectsMacroCrumb = page.locator('.vo-breadcrumbs button.vo-crumb', { hasText: /Projects Wing|專案空間大區/ });
+    await expect(projectsMacroCrumb).toBeVisible();
+    await projectsMacroCrumb.click();
+    await expect(page).toHaveURL(/#\/office\/wing\/projects$/);
+    await expect(page.locator('.vo-macro-space.is-projects')).toHaveCount(1);
+
+    // Group scope: clickable Groups Wing breadcrumb drills up to `#/office/wing/groups`.
+    await page.goto(`${relay.base}/#/office/group/${encodeURIComponent(plainGroup.id)}`);
+    await expect(page.locator('.vo-room-group')).toHaveCount(1);
+    const groupsMacroCrumb = page.locator('.vo-breadcrumbs button.vo-crumb', { hasText: /Groups Wing|群組空間大區/ });
+    await expect(groupsMacroCrumb).toBeVisible();
+    await groupsMacroCrumb.click();
+    await expect(page).toHaveURL(/#\/office\/wing\/groups$/);
+    await expect(page.locator('.vo-macro-space.is-groups')).toHaveCount(1);
+
+    // Standalone conversation scope: clickable Standalone Wing breadcrumb drills up to `#/office/wing/standalone`.
+    await page.goto(`${relay.base}/#/office/wing/standalone`);
+    await expect(page.locator('.vo-macro-space.is-standalone')).toHaveCount(1);
+    await expect(page.locator('.vo-room-group')).toHaveCount(1);
+    await page.locator('.vo-room-plate').first().click();
+    await page
+      .locator('.vo-inspector')
+      .getByRole('button', { name: /Focus this room|只看這間對話室/ })
+      .click();
+    await expect(page).toHaveURL(/#\/office\/chat\//);
+    const standaloneMacroCrumb = page.locator('.vo-breadcrumbs button.vo-crumb', { hasText: /Standalone Wing|獨立對話大區/ });
+    await expect(standaloneMacroCrumb).toBeVisible();
+    await standaloneMacroCrumb.click();
+    await expect(page).toHaveURL(/#\/office\/wing\/standalone$/);
+    await expect(page.locator('.vo-macro-space.is-standalone')).toHaveCount(1);
+
+    // 4. Verify Project Board embedded Office tab (`TaskBoard`).
+    await page.goto(`${relay.base}/#/task/${encodeURIComponent(projGroup.id)}`);
+    const officeTab = page.locator('.task-views [role="radio"]', { hasText: /Office|辦公室/ });
+    await expect(officeTab).toBeVisible();
+    await officeTab.click();
+    await expect(page.locator('.vo-project-embed .vo-stage-shell')).toBeVisible();
+    await expect(page.locator('.vo-project-embed .vo-room-group')).toHaveCount(1);
+
+    // 5. Verify zero horizontal overflow, root icon-in-heading (no redundant All HQ breadcrumb),
+    // explicit dropdown chevron, and equal select/filter height across Desktop (1280),
+    // Tablet (820), and Mobile (390 / 360 / 320), Light & Dark.
+    await page.goto(`${relay.base}/#/office`);
+    await expect(page.locator('.vo-svg')).toBeVisible();
+    await expect(page.locator('.vo-breadcrumbs')).toHaveCount(0);
+    await expect(page.locator('.vo-title-heading svg')).toBeVisible();
+    await expect(page.locator('.vo-scope-select-chevron')).toBeVisible();
+
+    for (const theme of ['light', 'dark'] as const) {
+      await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+      for (const vp of [
+        { width: 1280, height: 800 },
+        { width: 820, height: 1024 },
+        { width: 390, height: 844 },
+        { width: 360, height: 780 },
+        { width: 320, height: 640 },
+      ]) {
+        await page.setViewportSize(vp);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        expect(overflow, `horizontal overflow (${theme}) at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+
+        const selectBox = await page.locator('.vo-scope-select').boundingBox();
+        const filterBox = await page.locator('.vo-filter-group').boundingBox();
+        expect(selectBox, `select box at ${vp.width}`).not.toBeNull();
+        expect(filterBox, `filter box at ${vp.width}`).not.toBeNull();
+        expect(Math.abs(selectBox!.height - filterBox!.height), `equal select/filter height at ${vp.width}`).toBeLessThanOrEqual(1);
+        expect(filterBox!.x, `filter right of select at ${vp.width}`).toBeGreaterThanOrEqual(selectBox!.x + selectBox!.width - 1);
+        expect(filterBox!.x + filterBox!.width, `filter within viewport at ${vp.width}`).toBeLessThanOrEqual(vp.width + 1);
+        const selectMid = selectBox!.y + selectBox!.height / 2;
+        const filterMid = filterBox!.y + filterBox!.height / 2;
+        expect(Math.abs(filterMid - selectMid), `select-filter vertical center at ${vp.width}`).toBeLessThanOrEqual(1);
+
+        if (vp.width <= 820) {
+          const menuBox = await page.locator('.menu-button').boundingBox();
+          const titleBox = await page.locator('.vo-title-heading').boundingBox();
+          expect(menuBox, `menu button at ${vp.width}`).not.toBeNull();
+          expect(titleBox, `title heading at ${vp.width}`).not.toBeNull();
+          // Title clears the floating menu button horizontally without overlap.
+          expect(titleBox!.x, `title clears menu button at ${vp.width}`).toBeGreaterThanOrEqual(menuBox!.x + menuBox!.width + 2);
+        }
+      }
+    }
+
+    // Also verify zero horizontal overflow, single-row scrollable breadcrumbs, no duplicate Board button,
+    // and clickable underlined title link on a project sub-scope at narrow mobile widths.
+    await page.goto(`${relay.base}/#/office/project/${encodeURIComponent(projGroup.id)}`);
+    await expect(page.locator('.vo-room-group')).toHaveCount(1);
+    await expect(page.locator('.vo-breadcrumbs .vo-crumb').first()).toBeVisible();
+    await expect(page.locator('.vo-head-controls a')).toHaveCount(0);
+    const projectTitleLink = page.locator('.vo-title-heading a.vo-title-link');
+    await expect(projectTitleLink).toBeVisible();
+    await expect(projectTitleLink).toHaveAttribute('href', `#/task/${encodeURIComponent(projGroup.id)}`);
+    await expect(projectTitleLink.locator('svg')).toBeVisible();
+    for (const vp of [
+      { width: 390, height: 844 },
+      { width: 320, height: 640 },
+    ]) {
+      await page.setViewportSize(vp);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `project office overflow at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+      const crumbMids = await page
+        .locator('.vo-breadcrumbs .vo-crumb')
+        .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2));
+      expect(crumbMids.length).toBeGreaterThanOrEqual(3);
+      for (const mid of crumbMids) {
+        expect(Math.abs(mid - crumbMids[0]!), `single-row breadcrumbs at ${vp.width}`).toBeLessThanOrEqual(1.5);
+      }
+    }
+
+    // Verify bottom inspector never clips under the stage on short narrow viewports (e.g. 768x560)
+    // and can be dragged vertically via its resize handle.
+    await page.goto(`${relay.base}/#/office/chat/${encodeURIComponent(projectChatId)}`);
+    await page.setViewportSize({ width: 768, height: 560 });
+    await expect(page.locator('.vo-head-controls a')).toHaveCount(0);
+    const chatTitleLink = page.locator('.vo-title-heading a.vo-title-link');
+    await expect(chatTitleLink).toBeVisible();
+    await expect(chatTitleLink).toHaveAttribute('href', `#/c/${encodeURIComponent(projectChatId)}`);
+    await expect(chatTitleLink.locator('svg')).toBeVisible();
+    await expect(page.locator('.vo-inspector-head')).toBeVisible();
+    await expect(page.locator('.vo-inspector-resize')).toBeVisible();
+    const mainBox = await page.locator('.vo-main').boundingBox();
+    const headBox = await page.locator('.vo-inspector-head').boundingBox();
+    const inspBefore = await page.locator('.vo-inspector').boundingBox();
+    const gripBox = await page.locator('.vo-inspector-resize').boundingBox();
+    expect(mainBox).not.toBeNull();
+    expect(headBox).not.toBeNull();
+    expect(inspBefore).not.toBeNull();
+    expect(gripBox).not.toBeNull();
+    expect(headBox!.y, 'inspector header stays clear of stage above').toBeGreaterThanOrEqual(mainBox!.y + mainBox!.height - 1);
+    expect(headBox!.height, 'inspector header not crushed').toBeGreaterThanOrEqual(30);
+
+    // Drag handle upward by 100px -> bottom inspector grows taller.
+    const gx = gripBox!.x + gripBox!.width / 2;
+    const gy = gripBox!.y + gripBox!.height / 2;
+    await page.mouse.move(gx, gy);
+    await page.mouse.down();
+    await page.mouse.move(gx, gy - 100, { steps: 6 });
+    await page.mouse.up();
+    const inspAfter = await page.locator('.vo-inspector').boundingBox();
+    expect(inspAfter!.height, 'dragging handle up expands inspector').toBeGreaterThan(inspBefore!.height + 50);
+
+    // Keyboard resize (ArrowDown shrinks, ArrowUp expands) and double-click reset.
+    const resizeHandle = page.locator('.vo-inspector-resize');
+    await resizeHandle.focus();
+    await page.keyboard.press('ArrowDown');
+    const inspAfterKeyDown = await page.locator('.vo-inspector').boundingBox();
+    expect(inspAfterKeyDown!.height, 'ArrowDown shrinks inspector').toBeLessThan(inspAfter!.height);
+    await resizeHandle.dblclick();
+    const inspAfterReset = await page.locator('.vo-inspector').boundingBox();
+    expect(Math.abs(inspAfterReset!.height - inspBefore!.height), 'double-click resets inspector height').toBeLessThanOrEqual(4);
+
+    const shortOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(shortOverflow, 'no overflow after inspector resize').toBeLessThanOrEqual(1);
+
+    // Verify clicking the underlined chat title link actually navigates to #/c/:id,
+    // and clicking the underlined project title link actually navigates to #/task/:id.
+    await chatTitleLink.click();
+    await expect(page).toHaveURL(new RegExp(`#/c/${encodeURIComponent(projectChatId)}$`));
+    await page.goto(`${relay.base}/#/office/project/${encodeURIComponent(projGroup.id)}`);
+    await page.locator('.vo-title-heading a.vo-title-link').click();
+    await expect(page).toHaveURL(new RegExp(`#/task/${encodeURIComponent(projGroup.id)}$`));
+
+    // Verify nonexistent scope renders fallback heading without a broken underlined link.
+    await page.goto(`${relay.base}/#/office/project/nonexistent-project-id`);
+    await expect(page.locator('.vo-empty')).toBeVisible();
+    await expect(page.locator('.vo-title-heading a.vo-title-link')).toHaveCount(0);
+
+    // Navigate back to chat scope for horizontal breadcrumb scroll check.
+    await page.goto(`${relay.base}/#/office/chat/${encodeURIComponent(projectChatId)}`);
+
+    // Verify breadcrumbs actually scroll horizontally when long at narrow widths (e.g. 320px, 390px)
+    // and clear the floating menu button without overflowing the page.
+    await relay.api(`/api/conversations/${encodeURIComponent(projectChatId)}`, {
+      method: 'PATCH',
+      body: { title: '東京三天兩夜深度行程規劃與美食交通完整攻略指南' },
+    });
+    await page.reload();
+    await expect(page.locator('.vo-breadcrumbs')).toBeVisible();
+    for (const vp of [
+      { width: 390, height: 844 },
+      { width: 320, height: 640 },
+    ]) {
+      await page.setViewportSize(vp);
+      const scrollMetrics = await page.evaluate(() => {
+        const nav = document.querySelector('.vo-breadcrumbs') as HTMLElement;
+        nav.scrollLeft = 0;
+        const before = nav.scrollLeft;
+        nav.scrollLeft = 120;
+        const after = nav.scrollLeft;
+        const navRect = nav.getBoundingClientRect();
+        const menuRect = document.querySelector('.menu-button')?.getBoundingClientRect();
+        return {
+          cw: nav.clientWidth,
+          sw: nav.scrollWidth,
+          before,
+          after,
+          navLeft: navRect.left,
+          navRight: navRect.right,
+          menuRight: menuRect ? menuRect.right : 0,
+        };
+      });
+      expect(scrollMetrics.navLeft, `breadcrumbs clear menu button at ${vp.width}`).toBeGreaterThanOrEqual(scrollMetrics.menuRight + 2);
+      expect(scrollMetrics.navRight, `breadcrumbs stay within viewport at ${vp.width}`).toBeLessThanOrEqual(vp.width + 1);
+      expect(scrollMetrics.sw, `breadcrumbs overflow horizontally at ${vp.width}`).toBeGreaterThan(scrollMetrics.cw);
+      expect(scrollMetrics.after, `breadcrumbs actually scroll horizontally at ${vp.width}`).toBeGreaterThan(scrollMetrics.before);
+    }
+  });
+});
+
+test.describe('Agent Virtual Office — mobile touch header alignment', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test('renders icon beside title, equal-height dropdown and filter controls, and >= 44px touch targets in en and zh-TW', async ({
+    page,
+    relay,
+  }) => {
+    for (const [lang, theme] of [
+      ['zh-TW', 'dark'],
+      ['en', 'light'],
+    ] as const) {
+      await page.goto(`${relay.base}/#/office`);
+      await page.evaluate(
+        ([l, t]) => {
+          localStorage.setItem('relay:lang', l);
+          document.documentElement.setAttribute('data-theme', t);
+        },
+        [lang, theme],
+      );
+      await page.reload();
+      await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+      await expect(page.locator('.vo-breadcrumbs')).toHaveCount(0);
+      await expect(page.locator('.vo-title-heading svg')).toBeVisible();
+      await expect(page.locator('.vo-scope-select option[value="all"]')).toHaveText(lang === 'zh-TW' ? '全部空間' : 'All spaces');
+      await expect(page.locator('.vo-filter-btn.is-warn')).toHaveText(lang === 'zh-TW' ? '需要你處理' : 'Needs you');
+      await expect(page.locator('.vo-scope-select-chevron')).toBeVisible();
+
+      for (const vp of [
+        { width: 412, height: 915 },
+        { width: 390, height: 844 },
+        { width: 360, height: 780 },
+        { width: 320, height: 640 },
+      ]) {
+        await page.setViewportSize(vp);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        expect(overflow, `touch overflow (${lang}/${theme}) at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+
+        const menuBox = await page.locator('.menu-button').boundingBox();
+        const titleBox = await page.locator('.vo-title-heading').boundingBox();
+        const selectBox = await page.locator('.vo-scope-select').boundingBox();
+        const filterBox = await page.locator('.vo-filter-group').boundingBox();
+        const filterBtnBox = await page.locator('.vo-filter-btn').first().boundingBox();
+        expect(menuBox).not.toBeNull();
+        expect(titleBox).not.toBeNull();
+        expect(selectBox).not.toBeNull();
+        expect(filterBox).not.toBeNull();
+        expect(filterBtnBox).not.toBeNull();
+
+        expect(titleBox!.x, `title clears menu button (${lang}) at ${vp.width}`).toBeGreaterThanOrEqual(menuBox!.x + menuBox!.width + 2);
+        expect(selectBox!.height, `select touch height (${lang}) at ${vp.width}`).toBeGreaterThanOrEqual(44);
+        expect(filterBtnBox!.height, `filter btn touch height (${lang}) at ${vp.width}`).toBeGreaterThanOrEqual(44);
+        expect(Math.abs(selectBox!.height - filterBox!.height), `equal select/filter height (${lang}) at ${vp.width}`).toBeLessThanOrEqual(
+          1,
+        );
+
+        expect(filterBox!.x, `filter right of select (${lang}) at ${vp.width}`).toBeGreaterThanOrEqual(selectBox!.x + selectBox!.width - 1);
+        expect(filterBox!.x + filterBox!.width, `filter inside viewport (${lang}) at ${vp.width}`).toBeLessThanOrEqual(vp.width + 1);
+
+        const selectMid = selectBox!.y + selectBox!.height / 2;
+        const filterMid = filterBox!.y + filterBox!.height / 2;
+        expect(Math.abs(filterMid - selectMid), `select-filter center (${lang}) at ${vp.width}`).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+});

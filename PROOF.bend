@@ -29,6 +29,7 @@ import ./bend/coaching.bend as Coach
 import ./bend/settings_autosave.bend as AutoSave
 import ./bend/experience.bend as Exp
 import ./bend/lead_eval.bend as LeadEval
+import ./bend/virtual_office.bend as VOffice
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -17163,3 +17164,107 @@ def Laws.mcp_below_full_never_locally_auto_allowed_edit():
 
 def Laws.mcp_full_access_auto_allows():
   {==}
+
+def vo_implies_true(b: Bool) -> {Bool.or(Bool.not(b), True{}) == True{} : Bool}:
+  match b:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_all_scope_contains_every_subset(s, in_proj, in_grp, m_grp, m_conv):
+  vo_implies_true(VOffice.room_in_scope(s, in_proj, in_grp, m_grp, m_conv))
+
+def Laws.vo_project_scope_never_includes_non_project(in_grp, m_grp, m_conv):
+  {==}
+
+def Laws.vo_group_scope_never_includes_project(in_grp, m_grp, m_conv):
+  {==}
+
+def Laws.vo_project_scope_subset_of_macro_projects(in_proj, in_grp, m_grp, m_conv):
+  match in_proj m_grp:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.vo_group_scope_subset_of_macro_groups(in_proj, in_grp, m_grp, m_conv):
+  match in_proj in_grp m_grp:
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} _:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.vo_macro_spaces_partition_all(in_proj, in_grp, m_grp, m_conv):
+  match in_proj in_grp:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.vo_macro_spaces_pairwise_disjoint(in_proj, in_grp, m_grp, m_conv):
+  match in_proj in_grp:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.vo_conversation_scope_exact_match(in_proj, in_grp, m_grp, m_conv):
+  {==}
+
+def Laws.vo_attention_precedes_all_other_states(running, last):
+  {==}
+
+def Laws.vo_running_wins_without_attention(last):
+  {==}
+
+def Laws.vo_filter_needs_user_only_matches_needs_user(running):
+  {==}
+
+def Laws.vo_filter_is_subset_of_all(f, running, st):
+  vo_implies_true(VOffice.room_matches_filter(f, running, st))
+
+def Laws.vo_room_visible_is_subset_of_all_unfiltered(s, f, in_proj, in_grp, m_grp, m_conv, running, st):
+  vo_implies_true(VOffice.room_visible(s, f, in_proj, in_grp, m_grp, m_conv, running, st))
+
+def Laws.vo_lounge_only_in_unfiltered_all(f):
+  {==}
+
+def Laws.vo_lounge_hidden_when_filtered_in_all():
+  {==}
+
+def Laws.vo_lounge_hidden_in_group_and_conv(f):
+  {==}
+
+def Laws.vo_lounge_hidden_in_macro_spaces(f):
+  {==}
+
+def Laws.vo_lounge_shown_in_all_unfiltered():
+  {==}
+
+def Laws.vo_reply_error_suppressed_while_running(has_other, failed, last_silent):
+  {==}
+
+def Laws.vo_reply_error_yields_to_higher_need(running, failed, last_silent):
+  match running:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_reply_error_not_suppressed_by_silent_teammate(last_silent):
+  match last_silent:
+    case False{}:
+      {==}
+    case True{}:
+      {==}

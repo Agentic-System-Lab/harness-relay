@@ -40,6 +40,8 @@ import {
   distilledSkillOnDemandOnActivate,
 } from '../src/shared/experience';
 import type { ExperienceHooks } from '../src/server/experience';
+import { buildAttention } from '../src/shared/attention';
+import { buildLiveConversationRoom, buildUnifiedOffice, computeRoomState, sliceOfficeWorld } from '../src/shared/virtualOffice';
 import { evalReleaseGate, evalSafetyGateVerdict, evalSuiteGateVerdict, selectiveGateAccepts } from '../eval/gates';
 import {
   applyReorder,
@@ -18125,5 +18127,203 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(kindToTag(copilotApprovalRequest('edit', { kind: 'execute', title: 'relay-relay_guide', rawInput: {} }, '/work').kind)).toBe(
       'ApprOther',
     );
+  });
+
+  it('virtual office subset containment, state urgency, filter monotonicity, and lounge visibility match bend/virtual_office.bend exhaustively', async () => {
+    const vo = await load('virtual_office');
+    const bools = [false, true];
+    const lastStatuses = [
+      { ts: undefined, bend: { $: 'LastNone' } },
+      { ts: 'done' as const, bend: { $: 'LastDone' } },
+      { ts: 'error' as const, bend: { $: 'LastError' } },
+    ];
+    const stateToBend = {
+      'needs-user': 'StateNeedsUser',
+      working: 'StateWorking',
+      error: 'StateError',
+      done: 'StateDone',
+      idle: 'StateIdle',
+    } as const;
+
+    // 1. Exhaustive room state urgency check (`computeRoomState` vs `room_state_of`)
+    for (const hasAttention of bools) {
+      for (const running of bools) {
+        for (const ls of lastStatuses) {
+          const tsState = computeRoomState({
+            running,
+            attention: hasAttention ? 'approval' : undefined,
+            lastStatus: ls.ts,
+          });
+          const bendState = vo.room_state_of!(hasAttention, running, ls.bend) as { $: string };
+          expect(bendState.$, `room_state(${hasAttention},${running},${ls.ts})`).toBe(stateToBend[tsState]);
+        }
+      }
+    }
+
+    // 2. Exhaustive subset containment + filter + lounge visibility check (`sliceOfficeWorld` vs `room_visible` & `lounge_shown`)
+    const scopes = [
+      { ts: { kind: 'all' as const }, bend: { $: 'ScopeAll' } },
+      { ts: { kind: 'macro' as const, macro: 'projects' as const }, bend: { $: 'ScopeMacroProjects' } },
+      { ts: { kind: 'macro' as const, macro: 'groups' as const }, bend: { $: 'ScopeMacroGroups' } },
+      { ts: { kind: 'macro' as const, macro: 'standalone' as const }, bend: { $: 'ScopeMacroStandalone' } },
+      { ts: { kind: 'project' as const, groupId: 'p1' }, bend: { $: 'ScopeProject' } },
+      { ts: { kind: 'group' as const, groupId: 'g1' }, bend: { $: 'ScopeGroup' } },
+      { ts: { kind: 'conversation' as const, convId: 'r-target' }, bend: { $: 'ScopeConversation' } },
+    ];
+    const filters = [
+      { ts: 'all' as const, bend: { $: 'FilterAll' } },
+      { ts: 'working' as const, bend: { $: 'FilterWorking' } },
+      { ts: 'needs-user' as const, bend: { $: 'FilterNeedsUser' } },
+    ];
+
+    // Cover grouped (project/plain), standalone (no groupId), orphaned groupId, and done/error/idle room states.
+    const placements: { inProject: boolean; inGroup: boolean; matchesGroup: boolean; groupId?: string }[] = [
+      { inProject: true, inGroup: false, matchesGroup: true, groupId: 'p1' },
+      { inProject: true, inGroup: false, matchesGroup: false, groupId: 'p2' },
+      { inProject: false, inGroup: true, matchesGroup: true, groupId: 'g1' },
+      { inProject: false, inGroup: true, matchesGroup: false, groupId: 'g2' },
+      { inProject: false, inGroup: false, matchesGroup: false, groupId: undefined },
+      { inProject: false, inGroup: false, matchesGroup: false, groupId: 'orphan-group' },
+    ];
+
+    for (const pl of placements) {
+      for (const matchesConv of bools) {
+        for (const running of bools) {
+          for (const hasAttention of bools) {
+            for (const ls of lastStatuses) {
+              const roomState = computeRoomState({
+                running,
+                attention: hasAttention ? 'asking' : undefined,
+                lastStatus: ls.ts,
+              });
+              const roomId = matchesConv ? 'r-target' : 'r-other';
+              const world = buildUnifiedOffice({
+                generatedAt: 1,
+                groups: [
+                  { id: 'p1', name: 'P1', task: { goal: 'G', since: 1 } },
+                  { id: 'p2', name: 'P2', task: { goal: 'G', since: 1 } },
+                  { id: 'g1', name: 'G1' },
+                  { id: 'g2', name: 'G2' },
+                ],
+                rooms: [
+                  {
+                    id: roomId,
+                    title: 'Room',
+                    ...(pl.groupId ? { groupId: pl.groupId } : {}),
+                    updatedAt: 1,
+                    mode: 'roundtable',
+                    permission: 'read-only',
+                    state: roomState,
+                    attention: hasAttention ? 'asking' : undefined,
+                    running,
+                    agents: [],
+                  },
+                ],
+              });
+
+              for (const sc of scopes) {
+                for (const fl of filters) {
+                  const sliced = sliceOfficeWorld(world, sc.ts, fl.ts);
+                  const tsVisible = sliced.zones.some((z) => z.rooms.some((r) => r.id === roomId));
+                  const bendVisible = Boolean(
+                    vo.room_visible!(sc.bend, fl.bend, pl.inProject, pl.inGroup, pl.matchesGroup, matchesConv, running, {
+                      $: stateToBend[roomState],
+                    }),
+                  );
+                  expect(
+                    tsVisible,
+                    `visible(${sc.ts.kind},${fl.ts},${pl.groupId ?? 'none'},${matchesConv},${running},${hasAttention},${ls.ts})`,
+                  ).toBe(bendVisible);
+                  expect(sliced.showLounge, `lounge(${sc.ts.kind},${fl.ts})`).toBe(Boolean(vo.lounge_shown!(sc.bend, fl.bend)));
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Exhaustive reply-error attention parity check (`reply_error_needs_user` vs Inbox `buildAttention` & live Virtual Office)
+    for (const running of bools) {
+      for (const hasOtherNeed of bools) {
+        for (const failedReply of bools) {
+          for (const lastSilent of bools) {
+            const bendNeeds = Boolean(vo.reply_error_needs_user!(running, hasOtherNeed, failedReply, lastSilent));
+            const digest = buildAttention(
+              {
+                conversations: [
+                  {
+                    id: 'c-parity',
+                    title: 'Parity Room',
+                    agents: [],
+                    createdAt: 1,
+                    updatedAt: 2,
+                    running,
+                    waiting: hasOtherNeed,
+                    failedReply,
+                    lastStatus: failedReply ? 'error' : 'done',
+                    ...(lastSilent ? { lastSilent: 'quiet-pass' as const } : {}),
+                  },
+                ],
+                boards: [],
+                replyTimeouts: [],
+                outbox: [],
+                briefs: [],
+                ledgerPending: [],
+                expiredApprovals: [],
+              },
+              { kind: 'all' },
+            );
+            const inboxHasReplyError = digest.items.some((i) => i.kind === 'reply-error');
+            expect(inboxHasReplyError, `inbox reply-error(${running},${hasOtherNeed},${failedReply},${lastSilent})`).toBe(bendNeeds);
+
+            const liveRoom = buildLiveConversationRoom({
+              conv: {
+                id: 'c-parity',
+                title: 'Parity Room',
+                createdAt: 1,
+                updatedAt: 2,
+                agents: [
+                  { id: 'a1', name: 'Claude', provider: 'claude', role: 'Builder' },
+                  { id: 'a2', name: 'Codex', provider: 'codex', role: 'Reviewer' },
+                ],
+                settings: { mode: 'roundtable', rounds: 1, maxHops: 2, permission: 'read-only', cwd: '/tmp' },
+                messages: [
+                  { id: 'u1', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Go' }], createdAt: 1, status: 'done' },
+                  ...(failedReply
+                    ? [
+                        {
+                          id: 'm1',
+                          author: { kind: 'agent' as const, agentId: 'a1' },
+                          parts: [],
+                          createdAt: 2,
+                          status: 'error' as const,
+                          error: 'boom',
+                        },
+                      ]
+                    : []),
+                  {
+                    id: 'm2',
+                    author: { kind: 'agent', agentId: 'a2' },
+                    parts: [{ type: 'text', text: 'ok' }],
+                    createdAt: 3,
+                    status: 'done',
+                    ...(lastSilent ? { silent: 'quiet-pass' as const } : {}),
+                  },
+                ],
+                agentState: {},
+                worktrees: {},
+              },
+              activeAgentIds: running ? ['a1'] : [],
+              waitingApproval: hasOtherNeed,
+            });
+            expect(
+              liveRoom.attention === 'reply-error',
+              `live vo reply-error(${running},${hasOtherNeed},${failedReply},${lastSilent})`,
+            ).toBe(bendNeeds);
+          }
+        }
+      }
+    }
   });
 });

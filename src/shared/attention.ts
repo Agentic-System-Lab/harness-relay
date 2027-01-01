@@ -16,6 +16,7 @@ export const ATTENTION_KINDS = [
   'handback',
   'blocked',
   'handoff',
+  'reply-error',
   'outbox',
   'adjustments',
   'ledger-review',
@@ -29,7 +30,7 @@ export const ATTENTION_KINDS = [
 
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
-/** Fixed total priority order (1..18): live turn blocks first, then agent asks, stops, then deferred items. */
+/** Fixed total priority order (1..19): live turn blocks first, then agent asks, stops, failed replies, then deferred items. */
 export const ATTENTION_PRIORITY: Record<AttentionKind, number> = Object.fromEntries(ATTENTION_KINDS.map((k, i) => [k, i + 1])) as Record<
   AttentionKind,
   number
@@ -128,6 +129,8 @@ export type AttentionBoard = Pick<TaskBoard, 'threads' | 'pendingForUser' | 'adj
 export interface AttentionSources {
   conversations: readonly ConversationSummary[];
   boards: readonly { groupId: string; groupName: string; board: AttentionBoard }[];
+  /** Optional concise error detail per conversation ID for unresolved failed replies (`reply-error`). */
+  replyErrors?: Readonly<Record<string, string>>;
   replyTimeouts?: readonly AttentionReplyTimeoutSource[];
   outbox?: readonly AttentionOutboxSource[];
   briefs?: readonly AttentionBriefSource[];
@@ -177,10 +180,28 @@ export function buildAttention(src: AttentionSources, scope: AttentionDigest['sc
     }
   };
 
-  // 1. Conversation-level needs (approval, confirm, answer, blocked, handback / task-review / reply-timeout)
+  // 1. Conversation-level needs (approval, confirm, answer, blocked, handback / task-review / reply-timeout, handoff, reply-error)
   for (const c of src.conversations) {
     const need = needsOf(c);
-    if (!need) continue;
+    if (!need) {
+      const hasFailedReply = c.failedReply ?? (!c.lastSilent && c.lastStatus === 'error');
+      if (!c.running && hasFailedReply) {
+        const errDetail = src.replyErrors?.[c.id];
+        add(
+          {
+            key: `reply-error:${c.id}`,
+            kind: 'reply-error',
+            priority: ATTENTION_PRIORITY['reply-error'],
+            title: c.title,
+            ...(errDetail ? { detail: snippet(errDetail) } : {}),
+            since: c.updatedAt,
+            ref: { conversationId: c.id, ...(c.groupId ? { groupId: c.groupId } : {}) },
+          },
+          c.id,
+        );
+      }
+      continue;
+    }
     let kind: AttentionKind;
     let since = c.updatedAt;
     let detail: string | undefined;
