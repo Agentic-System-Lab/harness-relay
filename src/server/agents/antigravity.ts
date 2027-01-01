@@ -1074,6 +1074,8 @@ const hasShellCommandInput = (call: AntigravityToolCall): boolean =>
  * Never true for `run_command` or an unnamed call carrying `CommandLine`/`command`.
  */
 export function isAntigravityMcpCall(call: AntigravityToolCall): boolean {
+  // PascalCase `CommandLine` is exclusively Antigravity's built-in shell tool (`run_command`), never an MCP tool.
+  if (call.rawInput?.CommandLine !== undefined) return false;
   const name = call.name?.trim();
   if (name) {
     if (name === 'run_command') return false;
@@ -1092,7 +1094,7 @@ export function isAntigravityCommand(call: AntigravityToolCall): boolean {
 /**
  * Merge a `session/request_permission` tool call with its earlier `session/update` (`tool_call`)
  * metadata so fields omitted on the permission request (such as `name` or `rawInput`) are preserved,
- * without allowing a permission request to downgrade an earlier `run_command` shell call into a
+ * without allowing a permission request to downgrade an earlier shell command call into a
  * non-command call.
  */
 export function mergeAntigravityToolCall(call: AntigravityToolCall, earlier?: AntigravityToolCall): AntigravityToolCall {
@@ -1106,14 +1108,15 @@ export function mergeAntigravityToolCall(call: AntigravityToolCall, earlier?: An
   const merged: AntigravityToolCall = {
     ...earlier,
     ...call,
+    ...(call.kind ? { kind: call.kind } : earlier.kind ? { kind: earlier.kind } : {}),
     ...(call.name ? { name: call.name } : earlier.name ? { name: earlier.name } : {}),
     ...(call.title ? { title: call.title } : earlier.title ? { title: earlier.title } : {}),
     ...(rawInput ? { rawInput } : {}),
     ...(call.locations?.length ? { locations: call.locations } : earlier.locations?.length ? { locations: earlier.locations } : {}),
   };
-  if (earlier.name === 'run_command' && merged.name !== 'run_command') {
-    merged.name = 'run_command';
+  if (isAntigravityCommand(earlier) && !isAntigravityCommand(merged)) {
     merged.kind = 'execute';
+    merged.name = earlier.name === 'run_command' || !earlier.name ? 'run_command' : earlier.name;
   }
   return merged;
 }
@@ -1325,10 +1328,13 @@ export function createAntigravityUpdateHandler(emit: (e: AgentEvent) => void) {
 
   const remember = (id: string, u: Record<string, any>): CallState => {
     const c = calls.get(id) ?? {};
-    if (typeof u.kind === 'string') c.kind = u.kind;
-    if (typeof u.name === 'string' && u.name) c.name = u.name;
+    const wasCommand = isAntigravityCommand(c);
+    if (typeof u.kind === 'string' && (!wasCommand || u.kind === 'execute')) c.kind = u.kind;
+    if (typeof u.name === 'string' && u.name && !wasCommand) c.name = u.name;
     if (typeof u.title === 'string' && u.title) c.title = u.title;
-    if (u.rawInput && typeof u.rawInput === 'object' && Object.keys(u.rawInput).length) c.rawInput = u.rawInput;
+    if (u.rawInput && typeof u.rawInput === 'object' && Object.keys(u.rawInput).length) {
+      c.rawInput = c.rawInput ? { ...c.rawInput, ...u.rawInput } : u.rawInput;
+    }
     if (Array.isArray(u.locations) && u.locations.length) c.locations = u.locations;
     calls.set(id, c);
     return c;

@@ -549,7 +549,7 @@ function parseReadOnlyTest(args: readonly string[]): string | undefined {
   if (args.length - i !== 2) return undefined;
   const flag = args[i]!;
   const target = args[i + 1]!;
-  if (!TEST_FILE_FLAGS.has(flag) || !target) return undefined;
+  if (!TEST_FILE_FLAGS.has(flag) || !target || target === '-') return undefined;
   return target;
 }
 

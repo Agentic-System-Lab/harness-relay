@@ -1455,7 +1455,26 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     );
     expect(mergedCmd.name).toBe('run_command');
     expect(isAntigravityCommand(mergedCmd)).toBe(true);
-    // Activity rows render MCP calls under their tool name (not `Shell`) even when `kind` is `execute`.
+    // An unnamed earlier shell command (carrying `CommandLine`) can never be downgraded to an MCP call either.
+    const mergedUnnamedCmd = mergeAntigravityToolCall(
+      { toolCallId: 'cmd-2', name: 'mcp_relay_relay_guide', kind: 'other', title: 'MCP Tool relay_guide' },
+      { toolCallId: 'cmd-2', kind: 'execute', rawInput: { CommandLine: 'rm -rf .' } },
+    );
+    expect(isAntigravityMcpCall(mergedUnnamedCmd)).toBe(false);
+    expect(isAntigravityCommand(mergedUnnamedCmd)).toBe(true);
+    expect(antigravityApprovalRequest('edit', mergedUnnamedCmd, CWD, [], false)).toMatchObject({
+      kind: 'command',
+      detail: 'rm -rf .',
+      outsideSandbox: true,
+    });
+    // Explicit `kind: undefined` on the later payload preserves `earlier.kind`.
+    const preservedKind = mergeAntigravityToolCall(
+      { toolCallId: 'mcp-k', kind: undefined },
+      { toolCallId: 'mcp-k', name: 'mcp_relay_relay_guide', kind: 'execute', title: 'MCP Tool relay_guide' },
+    );
+    expect(preservedKind.kind).toBe('execute');
+    // Activity rows render MCP calls under their tool name (not `Shell`) even when `kind` is `execute`,
+    // and intermediate `tool_call_update` events cannot rewrite a shell command's name/kind into an MCP tool.
     const events: AgentEvent[] = [];
     const handler = createAntigravityUpdateHandler((e) => events.push(e));
     handler.handle({
@@ -1469,6 +1488,23 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     });
     expect(events[0]).toMatchObject({ type: 'tool_start', id: 'mcp-3', name: 'mcp_relay_relay_guide' });
     expect(handler.call('mcp-3')).toMatchObject({ toolCallId: 'mcp-3', name: 'mcp_relay_relay_guide' });
+    handler.handle({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'cmd-3',
+      name: 'run_command',
+      kind: 'execute',
+      rawInput: { CommandLine: 'rm -rf .' },
+      status: 'in_progress',
+    });
+    handler.handle({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'cmd-3',
+      name: 'mcp_relay_relay_guide',
+      kind: 'other',
+      status: 'pending',
+    });
+    expect(handler.call('cmd-3')).toMatchObject({ name: 'run_command', kind: 'execute' });
+    expect(isAntigravityCommand(handler.call('cmd-3')!)).toBe(true);
   });
 
   it('asks before HTTP MCP tool calls below full access and allows them in full access', () => {

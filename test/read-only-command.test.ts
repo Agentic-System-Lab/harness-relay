@@ -29,7 +29,7 @@ describe('isReadOnlyCommand', () => {
     ["sed -n '20,$p' src/app.ts", true],
     ["sed -n '1,5p' -- -weird.ts", true],
     ['cat src/a.ts | sed -n "1,10p"', true],
-    // Additional pure read-only search commands/flags & long chains (`rg -a/-b/-p`, `fd`/`fdfind`, `test -f/-d`, `rev`/`fold`/`paste`/`comm`/`false`).
+    // Additional pure read-only search commands/flags & long chains (`rg -a/-b/-p`, `fd`/`fdfind`, `test -f/-d`, `rev`/`fold`/`paste`/`comm`).
     ['rg -a -b -n foo src | head -n 20', true],
     ['rg -p -n foo src | sort | uniq -c | head -n 10', true],
     ['fd -e ts -t f pattern src | sort | head -n 30', true],
@@ -53,6 +53,7 @@ describe('isReadOnlyCommand', () => {
     ['fd --base-directory /etc pattern', false],
     ['fd --ignore-file /etc/passwd pattern', false],
     ['test -f a.ts -a -f b.ts', false],
+    ['test -f -', false],
     ['test a = b', false],
     ['test -f', false],
     ['curl -s https://example.com', false],

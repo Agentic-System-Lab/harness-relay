@@ -686,9 +686,11 @@ def cli_gateway_auto_allow(
 #   `write`/`edit` words, so `gatewayToolNamed()` receives `kind: "other"` with its qualified tool name.
 # - An MCP tool call NEVER marks `outsideSandbox: true` (`antigravity_approval_outside_sandbox`), even
 #   when the terminal sandbox is inactive.
-# - Below full access, adapters NEVER locally auto-allow an MCP tool call (`mcp_local_auto_allow`):
-#   it always goes through `requestApproval`, where `cli_gateway_auto_allow` passes only Relay's own
-#   gateway tools and third-party MCP tools still ask the user.
+# - Below full access, host-level adapters (`antigravityPermissionDecision`, `grokPermissionDecision`,
+#   `musePermissionDecision`, `copilotPermissionDecision`) NEVER locally auto-allow an MCP tool call
+#   (`mcp_local_auto_allow`): it always goes through `requestApproval`, where `cli_gateway_auto_allow`
+#   passes only Relay's own gateway tools and third-party MCP tools still ask the user. (Open-agent
+#   ACP adapters whose MCP servers run inside Harness Relay's OS sandbox follow `acpPermissionDecision`.)
 type ApprovalKindModel is Data:
   ApprCommand{}
   ApprEdit{}

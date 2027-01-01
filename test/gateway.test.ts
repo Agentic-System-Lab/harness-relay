@@ -94,6 +94,9 @@ describe('what a call of each tier does', () => {
     ]) {
       expect(gatewayToolNamed(names, other(tool))).toBeUndefined();
     }
+    // `noRule: true` (anonymous / unverified requests, e.g. OpenHands `unsure` or model-authored MCP title) never auto-match.
+    expect(gatewayToolNamed(names, { kind: 'other', tool: 'relay_browser_open', noRule: true }, 'openhands')).toBeUndefined();
+    expect(gatewayToolNamed(names, { kind: 'other', tool: 'mcp_relay_browser_open', noRule: true }, 'antigravity')).toBeUndefined();
     // A command, a file or a URL that mentions one is not about it.
     expect(gatewayToolNamed(names, { kind: 'command', tool: 'mcp__relay__browser_open' })).toBeUndefined();
     // So no library server may take a name that OpenCode would join with its tool into one of these.

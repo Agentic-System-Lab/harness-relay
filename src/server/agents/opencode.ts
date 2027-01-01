@@ -5,6 +5,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import {
   agentLimitsFor,
   API_BACKENDS,
+  GATEWAY_SERVER_NAME,
   PROVIDER_LABEL,
   isApiBackend,
   parseBackendModel,
@@ -851,7 +852,15 @@ export function describeOpencodeCall(call: AcpToolCall, earlier: AcpToolCall | u
     const path = text(inner.filePath);
     return { kind, tool, title: `${tool} (the same call again)`, ...(command ? { command } : {}), ...(path ? { path } : {}) };
   }
-  if (call.kind === 'other' && text(call.title)) return { tool: call.title };
+  const title = text(call.title);
+  if (call.kind === 'other' && title) return { tool: title };
+  if (
+    title &&
+    /^[A-Za-z0-9_-]+$/.test(title) &&
+    (title.startsWith(`${GATEWAY_SERVER_NAME}_`) || /^(?:mcp_|mcp__)/i.test(title) || title.includes('__'))
+  ) {
+    return { kind: 'other', tool: title };
+  }
   return {};
 }
 

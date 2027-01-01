@@ -1228,10 +1228,10 @@ function matchGatewayToolName(names: readonly string[], tool: string, provider?:
  */
 export function gatewayToolNamed(
   names: readonly string[],
-  req: Pick<ApprovalRequest, 'kind' | 'tool' | 'tools'>,
+  req: Pick<ApprovalRequest, 'kind' | 'tool' | 'tools' | 'noRule'>,
   provider?: Provider,
 ): string | undefined {
-  if (req.kind !== 'other') return undefined;
+  if (req.kind !== 'other' || req.noRule) return undefined;
   if (req.tools?.length) {
     let first: string | undefined;
     for (const t of req.tools) {

@@ -17710,9 +17710,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
-    // Verify Copilot `<server>-<tool>` and OpenHands batches match the same gate.
+    // Verify Copilot `<server>-<tool>`, OpenHands batches, and `noRule` rejection match the same gate.
     expect(Boolean(gatewayToolNamed(gatewayNames, { kind: 'other', tool: 'relay-relay_guide' }, 'copilot'))).toBe(
       Boolean(permMod.cli_gateway_auto_allow!(true, true, true)),
+    );
+    expect(Boolean(gatewayToolNamed(gatewayNames, { kind: 'other', tool: 'relay_relay_guide', noRule: true }, 'openhands'))).toBe(
+      Boolean(permMod.cli_gateway_auto_allow!(true, true, false)),
     );
     expect(
       Boolean(
@@ -17771,7 +17774,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 3. Exhaustive cross-check of `mcp_local_auto_allow` across Antigravity, Muse, and Copilot.
+    // 3. Exhaustive cross-check of `mcp_local_auto_allow` across Antigravity, Grok, Muse, and Copilot.
     const perms: { ts: 'read-only' | 'edit' | 'full'; bend: { $: string } }[] = [
       { ts: 'read-only', bend: { $: 'ReadOnly' } },
       { ts: 'edit', bend: { $: 'Edit' } },
@@ -17792,6 +17795,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           'darwin',
           true,
         ).run === 'allow';
+      const grokAllow = grokPermissionDecision(p.ts, {
+        kind: 'edit',
+        title: 'push_files',
+        rawInput: { command: 'ls' },
+        _meta: { 'x.ai/tool': { name: 'mcp__github__push_files' } },
+      }).allow;
       const museAllow =
         musePermissionDecision(
           p.ts,
@@ -17801,9 +17810,14 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const copilotAllow =
         copilotPermissionDecision(p.ts, { kind: 'execute', title: 'relay-relay_guide', rawInput: { topic: 'handoffs' } }, '/work').run ===
         'allow';
+      const copilotThirdPartyAllow =
+        copilotPermissionDecision(p.ts, { kind: 'execute', title: 'github-mcp-server-push_files', rawInput: { command: 'ls' } }, '/work')
+          .run === 'allow';
       expect(agyAllow, `agy mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
+      expect(grokAllow, `grok mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
       expect(museAllow, `muse mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
       expect(copilotAllow, `copilot mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
+      expect(copilotThirdPartyAllow, `copilot third-party mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
     }
     // Grok, Muse, and Copilot MCP requests always emit `kind: 'other'` (ApprOther) with no outsideSandbox.
     expect(

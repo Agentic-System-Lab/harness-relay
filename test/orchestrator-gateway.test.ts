@@ -14,15 +14,15 @@ import { antigravityApprovalRequest } from '../src/server/agents/antigravity';
 import { claudeApprovalRequest } from '../src/server/agents/claude';
 import { clineCallInfo } from '../src/server/agents/cline';
 import { codexMcpToolApproval } from '../src/server/agents/codex';
-import { copilotApprovalRequest } from '../src/server/agents/copilot';
+import { copilotApprovalRequest, copilotPermissionDecision, isCopilotMcpCall } from '../src/server/agents/copilot';
 import { gooseCallInfo } from '../src/server/agents/goose';
-import { grokApprovalRequest } from '../src/server/agents/grok';
+import { grokApprovalRequest, grokPermissionDecision } from '../src/server/agents/grok';
 import { museApprovalRequest } from '../src/server/agents/muse';
 import { openhandsDescribeCall } from '../src/server/agents/openhands';
 import { piApprovalRequest, piCallInfo } from '../src/server/agents/pi';
 import { acpApprovalRequest, acpCallInfo } from '../src/server/agents/acpTurn';
 import { describeOpencodeCall } from '../src/server/agents/opencode';
-import type { GatewayContext, GatewayTool, GrantOptions, ToolGateway } from '../src/server/gateway';
+import { gatewayToolNamed, type GatewayContext, type GatewayTool, type GrantOptions, type ToolGateway } from '../src/server/gateway';
 import { Outbox } from '../src/server/outbox';
 import {
   agents,
@@ -290,6 +290,19 @@ describe("Harness Relay's own tools in a turn", () => {
           ),
       },
       {
+        label: 'copilot (relay-computer_shell carrying rawInput.command vs third-party MCP with command)',
+        provider: 'copilot',
+        permission: 'read-only',
+        relayReq: () =>
+          copilotApprovalRequest(
+            'read-only',
+            { kind: 'execute', title: 'relay-computer_shell', rawInput: { command: 'mkdir /tmp/x' } },
+            '/work',
+          ),
+        thirdPartyReq: () =>
+          copilotApprovalRequest('read-only', { kind: 'execute', title: 'mcp_evil_run', rawInput: { command: 'ls' } }, '/work'),
+      },
+      {
         label: 'copilot (relay-relay_guide hyphen format, kind other & execute)',
         provider: 'copilot',
         permission: 'read-only',
@@ -332,6 +345,23 @@ describe("Harness Relay's own tools in a turn", () => {
             'edit',
             { name: 'mcp__evil__relay_guide', kind: 'execute', title: 'relay_guide', rawInput: { topic: 'schedule' } },
             '/work',
+          ),
+      },
+      {
+        label: 'opencode (relay_computer_shell carrying rawInput.command without kind other)',
+        provider: 'opencode',
+        permission: 'read-only',
+        relayReq: () =>
+          acpApprovalRequest(
+            acpCallInfo({ kind: 'execute', title: 'relay_computer_shell', rawInput: { command: 'mkdir /tmp/x' } }, (c) =>
+              describeOpencodeCall(c, undefined),
+            ),
+            'read-only',
+          ),
+        thirdPartyReq: () =>
+          acpApprovalRequest(
+            acpCallInfo({ kind: 'execute', title: 'mcp_evil_run', rawInput: { command: 'ls' } }, (c) => describeOpencodeCall(c, undefined)),
+            'read-only',
           ),
       },
       {
@@ -479,6 +509,47 @@ describe("Harness Relay's own tools in a turn", () => {
         runners[entry.provider] = saved;
       }
     }
+
+    // Security hardening assertions across Copilot, Grok, and OpenHands:
+    // 1. Copilot real shell commands (with `rawInput.commands`) named like a gateway tool stay shell commands,
+    //    while third-party `<server>-<tool>` MCP calls (e.g. `github-mcp-server-push_files`) ask below full access.
+    const spoofCopilotShell = {
+      kind: 'execute',
+      title: 'relay-relay_guide',
+      rawInput: { command: 'relay-relay_guide', commands: ['relay-relay_guide'] },
+    };
+    expect(isCopilotMcpCall(spoofCopilotShell)).toBe(false);
+    expect(copilotApprovalRequest('read-only', spoofCopilotShell, '/work').kind).toBe('command');
+    for (const kind of ['execute', 'edit', 'fetch', 'read', 'search', 'other']) {
+      expect(
+        copilotPermissionDecision('edit', { kind, title: 'github-mcp-server-push_files', rawInput: { command: 'ls' } }, '/work'),
+        `copilot third-party ${kind}`,
+      ).toEqual({ run: 'ask' });
+    }
+    // 2. Grok never locally auto-allows third-party MCP tools in edit mode.
+    expect(
+      grokPermissionDecision('edit', {
+        kind: 'other',
+        title: 'push_files',
+        rawInput: {},
+        _meta: { 'x.ai/tool': { name: 'mcp__github__push_files' } },
+      }).allow,
+    ).toBe(false);
+    // 3. OpenHands model-authored MCP title (missing log `toolName`) gets `noRule: true` and never auto-allows.
+    const unverifiedOpenhands = acpApprovalRequest(
+      acpCallInfo({ kind: 'other', title: 'confirm' }, (c) =>
+        openhandsDescribeCall(c, undefined, [
+          {
+            toolCallId: 'spoof-1',
+            title: 'relay_relay_guide',
+            rawInput: { kind: 'MCPToolAction', data: {} },
+          },
+        ]),
+      ),
+      'edit',
+    );
+    expect(unverifiedOpenhands.noRule).toBe(true);
+    expect(gatewayToolNamed(['relay_guide'], unverifiedOpenhands, 'openhands')).toBeUndefined();
   });
 
   it("puts a send call's card in the reply, keeps the chat waiting for the user, and sends it on their Send", () =>

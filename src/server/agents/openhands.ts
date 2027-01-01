@@ -903,6 +903,9 @@ export function openhandsCallInfo(call: OpenhandsCall): Partial<AcpCallInfo> & {
         tool: name ?? title ?? 'MCP tool',
         ...(title || name ? { title: title ?? name } : {}),
         ...(data ? { input: data } : {}),
+        // Without a log-verified `toolName`, `title` is model-authored: mark anonymous so it can never
+        // match "always allow" rules or auto-approve as a Harness Relay gateway tool.
+        ...(!name ? { anonymous: true } : {}),
       };
     }
     default:
@@ -985,7 +988,7 @@ export function openhandsDescribeCall(
   turn?: OpenhandsTurn,
 ): Partial<OpenhandsCallInfo> {
   const { calls: covered, unsure } = openhandsRequestCalls(recent, turn);
-  const flag = unsure ? { unsure: true } : {};
+  const flag = unsure ? { unsure: true, anonymous: true } : {};
   // Nothing tells such a request apart: it is allowed once only, never always (`anonymous`: no rule keys).
   if (!covered.length) return { kind: 'other', title: t().openhandsAction, tool: UNKNOWN_TOOL, calls: [], anonymous: true, ...flag };
   const calls: OpenhandsCoveredCall[] = covered.map((c) => ({
@@ -1005,7 +1008,8 @@ export function openhandsDescribeCall(
     return { ...head, kind: 'edit', ...(paths.length ? { path: [...new Set(paths)].join('\n') } : {}) };
   }
   if (!acting.length) return { ...head, kind: pick.kind };
-  const batchOtherTools = !unsure && acting.every((i) => i.kind === 'other' && Boolean(i.tool)) ? acting.map((i) => i.tool!) : undefined;
+  const batchOtherTools =
+    !unsure && acting.every((i) => i.kind === 'other' && Boolean(i.tool) && !i.anonymous) ? acting.map((i) => i.tool!) : undefined;
   return {
     ...head,
     kind: 'other',

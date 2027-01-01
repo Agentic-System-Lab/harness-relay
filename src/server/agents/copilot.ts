@@ -1167,14 +1167,19 @@ export function copilotConfigPath(cwd: string, path: string, dir: string): boole
 }
 
 /**
- * Whether a Copilot `session/request_permission` call is an MCP tool call rather than a built-in shell
- * command: Copilot names MCP tools as `<server>-<tool>` (e.g. `relay-relay_guide`, `github-mcp-server-push_files`),
- * and real shell commands carry `rawInput.command`. If an MCP call arrives with `kind: 'execute'` (no
- * `rawInput.command`), keep it as `other` so `gatewayToolNamed` can recognize Harness Relay's own tools
- * and third-party MCP tools are never auto-allowed as shell commands.
+ * Whether a Copilot `session/request_permission` call is an MCP tool call rather than a built-in shell,
+ * file, or web tool: Copilot names MCP tools as `<server>-<tool>` (e.g. `relay-relay_guide`,
+ * `relay-computer_shell`, `github-mcp-server-push_files`), whereas real Copilot shell commands carry
+ * Copilot's parsed `rawInput.commands: string[]` array alongside `rawInput.command`. Checking
+ * `rawInput.commands` (instead of rejecting every string `rawInput.command`) keeps MCP tools that accept
+ * a `command` parameter (like `relay-computer_shell` or third-party MCP runners) classified as `other`,
+ * so `gatewayToolNamed` recognizes Relay's own tools while third-party MCP tools are never auto-allowed
+ * locally below full access.
  */
 export function isCopilotMcpCall(call: CopilotToolCall): boolean {
-  if (typeof call.rawInput?.command === 'string') return false;
+  if (call.kind === 'execute' && typeof call.rawInput?.command === 'string' && Array.isArray(call.rawInput?.commands)) {
+    return false;
+  }
   const title = call.title?.trim();
   if (!title) return false;
   if (
@@ -1186,6 +1191,13 @@ export function isCopilotMcpCall(call: CopilotToolCall): boolean {
     /^(?:mcp_|mcp__)/i.test(title) ||
     /^MCP Tool\s+\S/.test(title)
   ) {
+    return true;
+  }
+  // Third-party Copilot MCP tools use `<server>-<tool>` (a single identifier token with a hyphen).
+  if (/^[a-z0-9][a-z0-9_.-]*-[a-z0-9_]+$/i.test(title)) {
+    if (call.kind === 'execute' && typeof call.rawInput?.command === 'string' && call.rawInput.command.trim() === title) {
+      return false;
+    }
     return true;
   }
   return false;

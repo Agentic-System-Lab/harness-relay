@@ -1084,17 +1084,30 @@ export function grokPermissionDecision(
   if (permission === 'full') return { allow: true };
   const tool = String(call._meta?.['x.ai/tool']?.name ?? '');
   const what = call.title || tool || 'this tool call';
+  // Below full access, never locally auto-allow an MCP tool call: route through `requestApproval` so
+  // `cliApproval` passes Harness Relay's own gateway tools while third-party MCP tools still ask.
+  if (isGrokMcpTool(tool)) {
+    return {
+      allow: false,
+      reason:
+        permission === 'read-only'
+          ? `Not run: this conversation is read-only (the user's Harness Relay setting), so "${what}" is not allowed. ` +
+            'Do not retry it or try to work around it. Continue with read-only tools (read_file, list_dir, grep, ' +
+            'read-only shell commands, web fetch/search) and describe any change you would make instead of making it.'
+          : `Not run: "${what}" is an external MCP tool that requires approval below full access. ` +
+            'Do not retry it or try to work around it.',
+      label: permission === 'read-only' ? t().grokRefusedReadOnly : t().grokRefusedMcp,
+    };
+  }
   if (permission === 'read-only') {
-    if (!isGrokMcpTool(tool)) {
-      if (call.kind === 'fetch' || tool === 'web_fetch' || tool === 'web_search') return { allow: true };
-      const command = typeof call.rawInput?.command === 'string' ? call.rawInput.command : undefined;
-      if (
-        (call.kind === 'execute' || call.kind === undefined) &&
-        command !== undefined &&
-        allowReadOnlyCommand({ command, sandboxed: true, shell: 'posix', platform })
-      ) {
-        return { allow: true };
-      }
+    if (call.kind === 'fetch' || tool === 'web_fetch' || tool === 'web_search') return { allow: true };
+    const command = typeof call.rawInput?.command === 'string' ? call.rawInput.command : undefined;
+    if (
+      (call.kind === 'execute' || call.kind === undefined) &&
+      command !== undefined &&
+      allowReadOnlyCommand({ command, sandboxed: true, shell: 'posix', platform })
+    ) {
+      return { allow: true };
     }
     return {
       allow: false,
@@ -1106,7 +1119,7 @@ export function grokPermissionDecision(
     };
   }
   const command = typeof call.rawInput?.command === 'string' ? call.rawInput.command : '';
-  if (!isGrokMcpTool(tool) && isPublishCommand(command)) {
+  if (isPublishCommand(command)) {
     return {
       allow: false,
       reason:
