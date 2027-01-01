@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 1004 tests in 87 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 1005 tests in 88 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -111,6 +111,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Reporting a problem](#reporting-a-problem) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [User guide → Reporting a problem](../docs/user-guide.md#reporting-a-problem), [Architecture → Reporting a problem](../docs/architecture.md#reporting-a-problem) |
 | [The guided tour and the theme](#the-guided-tour-and-the-theme) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 14 | [User guide → Language and the guided tour](../docs/user-guide.md#language-and-the-guided-tour) |
 | [Member character avatars](#member-character-avatars) | [`avatars.spec.ts`](specs/avatars.spec.ts) | 6 | [User guide → Member character avatars](../docs/user-guide.md#member-character-avatars), [Architecture → Member character avatars & role costumes](../docs/architecture.md#member-character-avatars--role-costumes) |
+| [Agent Virtual Office](#agent-virtual-office) | [`virtual-office.spec.ts`](specs/virtual-office.spec.ts) | 1 | [Architecture → 2.5D Agent Virtual Office](../docs/architecture.md#25d-agent-virtual-office), [Site docs → Virtual Office](../site/docs/avatars/index.html) |
 | [Notifications and sound](#notifications-and-sound) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 10 | [User guide → Notifications and sound](../docs/user-guide.md#notifications-and-sound), [Notification inbox](../docs/user-guide.md#notification-inbox), [Architecture → Notifications](../docs/architecture.md#notifications) |
 | [Limits the environment sets](#limits-the-environment-sets) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [Developer guide → Environment variables](../docs/developer-guide.md#environment-variables) |
 | [Languages](#languages) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [Architecture → Languages](../docs/architecture.md#languages) |
@@ -1240,6 +1241,14 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | Pinned avatar alignment, steady scroll on click, and vertically centered modal pills | Claude Code, Codex | On a multi-line reply, `.msg-avatar-btn` stays pinned top-left beside `.msg-head` (`≤ 36px` tall, `≤ 8px` top delta), opening and closing the modal via the icon does not shift `.messages` `scrollTop`, and all pills in `.member-profile-badges` share `inline-flex` vertical centering and consistent height. |
 | Role-body-only vertical scrolling in profile modal across viewports | Claude Code, Codex | With a long multi-paragraph role description across `320×640`, `375×812`, `667×375` (landscape), `768×1024`, and `1280×800`, `.relay-dialog-body` stays non-scrolling (`overflow-y: hidden`) while `.member-profile-role-body` stays visible (`≥ 40px`) and scrolls vertically (`scrollTop > 0`) with `.relay-dialog-head`, `.member-profile-stage`, `.member-profile-meta`, and `.member-profile-role h3` fixed in place. |
 | Shared conversation zero-JS profile modal on role name, icon, and header chip click | Claude Code, Codex | In a shared conversation viewed inside Harness Relay's zero-JS sandboxed `#share-frame`, clicking a member's role name, avatar icon, or header chip opens `.share-member-profile:target` with the transparent `data:image/webp` character sprite, badges, and fixed-top / y-scrollable `.member-profile-role-body` across `320×640`, `375×812`, `667×375`, `768×1024`, and `1280×800`; dismissing via Close or the backdrop scrim unconditionally preserves scroll position; sharing with **Member character avatars** turned off emits zero profile modals or links. |
+
+## Agent Virtual Office
+
+[`virtual-office.spec.ts`](specs/virtual-office.spec.ts): 2.5D hand-drawn isometric Agent Virtual Office (`#/office`), strict subset views for projects (`#/office/project/:id` and the Project Board **Office** tab), groups (`#/office/group/:id`), and single conversations (`#/office/chat/:id` and live inline strip inside ChatView), clickable mascots opening `.member-profile-dialog`, and zero horizontal overflow across 320px–1280px in light and dark themes.
+
+| Scenario | CLI | What is checked |
+| --- | --- | --- |
+| Unified HQ, project/group/conversation subsets, ChatView & TaskBoard embeds, and responsive checks | Claude Code, Codex, Grok | Toggles the inline Conversation Virtual Office inside ChatView (`⋯ → Office`), clicks a mascot sprite to open `.member-profile-dialog`, seeds a Project, Group, and standalone chat, verifies Unified HQ (`#/office`) renders all 3 permanent macro-wings and 3 rooms, selects a room nameplate to open `.vo-inspector` and drills into `#/office/chat/:id`, navigates breadcrumbs and Project/Group subsets, verifies `TaskBoard`'s embedded **Office** tab, and checks zero horizontal overflow at `1280×800`, `820×1024`, `360×780`, and `320×640` in both light and dark themes. |
 
 ## The guided tour and the theme
 

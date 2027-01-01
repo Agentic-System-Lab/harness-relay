@@ -1,3 +1,4 @@
+import { handBackReason } from './handBack';
 import type {
   Conversation,
   ConversationGroup,
@@ -345,14 +346,17 @@ export function buildLiveConversationRoom(input: {
   const activeSet = new Set(activeAgentIds);
   const running = activeSet.size > 0;
 
-  // Determine attention kind from live conversation state.
+  // Determine attention kind from live conversation state (matching Orchestrator.virtualOffice precedence).
   let attention: VirtualOfficeAttentionKind | undefined;
   const lastAgentMsg = [...conv.messages].reverse().find((m) => m.author.kind === 'agent');
   const awaitingPlan = conv.messages.some((m) => m.plan?.awaitingConfirmation);
+  const pendingPolicyHandoff = conv.messages.some((m) => m.parts.some((p) => p.type === 'member-handoff' && p.status === 'pending'));
   if (waitingApproval) attention = 'approval';
   else if (awaitingPlan) attention = 'confirm-team';
   else if (conv.pause) attention = 'asking';
   else if (lastAgentMsg?.parts.some((p) => p.type === 'progress' && p.status === 'blocked')) attention = 'blocked';
+  else if (!running && handBackReason(conv.messages)) attention = 'handed-back';
+  else if (!running && pendingPolicyHandoff) attention = 'policy-handoff';
 
   // Find latest 2 distinct agent speakers for relay/handoff visualization.
   const speakers: string[] = [];
@@ -739,9 +743,9 @@ export function layoutIsometricCampus(sliced: SlicedOfficeWorld): IsometricCampu
     const groupZones = sliced.zones.filter((z) => z.kind === 'group');
     const standaloneZones = sliced.zones.filter((z) => z.kind === 'other');
 
-    // Central Break Lounge sits at the exact center (0, 0) surrounded by a generous walkable courtyard hall.
-    const loungeHalf = 2.25;
-    const ringClearance = 4.55; // Generous clearance so the central courtyard circle never touches surrounding wings
+    // Central Break Lounge sits at the exact center (0, 0) connected via cozy flush oak hallways to all 3 wings.
+    const loungeHalf = 2.45;
+    const ringClearance = 3.85;
 
     if (sliced.showLounge) {
       const lx = -loungeHalf;
@@ -750,14 +754,14 @@ export function layoutIsometricCampus(sliced: SlicedOfficeWorld): IsometricCampu
       const ld = loungeHalf * 2;
       // Cozy Break Lounge patrol paths between espresso bar, sage sofa, and coffee table.
       const guestPaths: readonly { home: [number, number]; target: [number, number] }[] = [
-        { home: [0.33, 0.62], target: [0.42, 0.34] }, // Coffee bar <-> lounge rug
-        { home: [0.68, 0.58], target: [0.5, 0.76] }, // Sofa <-> coffee table
-        { home: [0.52, 0.78], target: [0.34, 0.66] }, // Courtyard edge <-> espresso counter
+        { home: [0.34, 0.62], target: [0.42, 0.36] }, // Coffee bar <-> lounge rug
+        { home: [0.68, 0.58], target: [0.52, 0.76] }, // Sofa <-> coffee table
+        { home: [0.5, 0.8], target: [0.36, 0.68] }, // Rug front <-> espresso counter
       ];
       const loungeBounds = {
-        minGx: lx + lw * 0.24,
+        minGx: lx + lw * 0.26,
         maxGx: lx + lw * 0.82,
-        minGy: ly + ld * 0.26,
+        minGy: ly + ld * 0.28,
         maxGy: ly + ld * 0.82,
       };
       lounge = {
@@ -797,12 +801,13 @@ export function layoutIsometricCampus(sliced: SlicedOfficeWorld): IsometricCampu
     const pOriginX = -ringClearance - pPack.gw;
     const pOriginY = -pPack.gd * 0.52;
 
-    // 2. Groups Macro-Space (2 o'clock): strictly x >= -ringClearance + 1.1 and y <= -ringClearance
-    const gOriginX = Math.max(-ringClearance + 1.1, -gPack.gw * 0.25);
+    // 2. Groups Macro-Space (2 o'clock): strictly x >= -ringClearance + 1.0 and y <= -ringClearance
+    const gOriginX = Math.max(-ringClearance + 1.0, -gPack.gw * 0.34);
     const gOriginY = -ringClearance - gPack.gd;
 
-    // 3. Standalone Macro-Space (6 o'clock): strictly x >= -ringClearance + 1.1 and y >= +ringClearance
-    const sOriginX = Math.max(-ringClearance + 1.1, ringClearance - sPack.gw * 0.42);
+    // 3. Standalone Macro-Space (6 o'clock): strictly x >= -ringClearance + 1.0 and y >= +ringClearance,
+    // centered across gx = 0 so the south hallway connects flush into its entrance for any room count.
+    const sOriginX = Math.max(-ringClearance + 1.0, -sPack.gw * 0.44);
     const sOriginY = ringClearance;
 
     const specs: { kind: OfficeMacroKind; ox: number; oy: number; pack: ReturnType<typeof packMacroInner> }[] = [
@@ -829,41 +834,32 @@ export function layoutIsometricCampus(sliced: SlicedOfficeWorld): IsometricCampu
     placedZones = macroSpaces.flatMap((m) => m.zones);
     placedZones.sort((a, b) => a.gx + a.gy - (b.gx + b.gy));
 
-    // Unified continuous office floor deck enclosing all 3 macro-spaces and the central Break Lounge.
-    let minGx = -loungeHalf;
-    let minGy = -loungeHalf;
-    let maxGx = loungeHalf;
-    let maxGy = loungeHalf;
-    for (const m of macroSpaces) {
-      minGx = Math.min(minGx, m.gx);
-      minGy = Math.min(minGy, m.gy);
-      maxGx = Math.max(maxGx, m.gx + m.gw);
-      maxGy = Math.max(maxGy, m.gy + m.gd);
-    }
-    const deckRim = 0.85;
-    const corHalf = 1.05;
+    // Interlocking Candidate A central honey-oak hallway hub + 3 flush oak hallway connectors
+    // (no wasted outer bounding slab — every tile belongs to the cozy cutaway architectural floorplan).
+    const hubHalf = loungeHalf + 0.55;
+    const corHalf = 1.25;
     deck = {
-      gx: minGx - deckRim,
-      gy: minGy - deckRim,
-      gw: maxGx - minGx + deckRim * 2,
-      gd: maxGy - minGy + deckRim * 2,
+      gx: -hubHalf,
+      gy: -hubHalf,
+      gw: hubHalf * 2,
+      gd: hubHalf * 2,
       corridors: [
-        // Central hall to Projects Wing (west/10 o'clock)
-        { gx: -ringClearance - 0.15, gy: -corHalf, gw: ringClearance - loungeHalf + 0.3, gd: corHalf * 2 },
-        // Central hall to Groups Wing (north/2 o'clock)
-        { gx: -corHalf, gy: -ringClearance - 0.15, gw: corHalf * 2, gd: ringClearance - loungeHalf + 0.3 },
-        // Central hall to Standalone Wing (south/6 o'clock)
-        { gx: -corHalf, gy: loungeHalf - 0.15, gw: corHalf * 2, gd: ringClearance - loungeHalf + 0.3 },
+        // Central atrium hallway to Projects Wing (west/10 o'clock)
+        { gx: -ringClearance - 0.12, gy: -corHalf, gw: ringClearance - hubHalf + 0.24, gd: corHalf * 2 },
+        // Central atrium hallway to Groups Wing (north/2 o'clock)
+        { gx: -corHalf, gy: -ringClearance - 0.12, gw: corHalf * 2, gd: ringClearance - hubHalf + 0.24 },
+        // Central atrium hallway to Standalone Wing (south/6 o'clock)
+        { gx: -corHalf, gy: hubHalf - 0.12, gw: corHalf * 2, gd: ringClearance - hubHalf + 0.24 },
       ],
       decorPlants: [
-        { gx: -3.55, gy: -3.55 },
-        { gx: 3.55, gy: -3.55 },
-        { gx: -3.55, gy: 3.55 },
-        { gx: 3.55, gy: 3.55 },
+        { gx: -hubHalf + 0.35, gy: -hubHalf + 0.35 },
+        { gx: hubHalf - 0.35, gy: -hubHalf + 0.35 },
+        { gx: -hubHalf + 0.35, gy: hubHalf - 0.35 },
+        { gx: hubHalf - 0.35, gy: hubHalf - 0.35 },
       ],
     };
 
-    // Concentric circular inlaid courtyard centered strictly inside the Break Lounge clearance ring.
+    // Subtle concentric center coordinate metadata (rendered cleanly with no colliding rings).
     const center2D = isoPoint(0, 0, 0);
     const spokes = macroSpaces.map((m) => {
       const target = isoPoint(m.gx + m.gw / 2, m.gy + m.gd / 2, 0);
@@ -872,8 +868,8 @@ export function layoutIsometricCampus(sliced: SlicedOfficeWorld): IsometricCampu
     ring = {
       cx: center2D.x,
       cy: center2D.y,
-      innerRx: 148,
-      innerRy: 74,
+      innerRx: 0,
+      innerRy: 0,
       outerRx: 0,
       outerRy: 0,
       spokes,

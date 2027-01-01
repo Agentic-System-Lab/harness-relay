@@ -17733,14 +17733,27 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       { ts: 'needs-user' as const, bend: { $: 'FilterNeedsUser' } },
     ];
 
-    for (const inProject of bools) {
-      for (const matchesGroup of bools) {
-        for (const matchesConv of bools) {
-          for (const running of bools) {
-            for (const hasAttention of bools) {
-              const roomState = computeRoomState({ running, attention: hasAttention ? 'asking' : undefined });
+    // Cover grouped (project/plain), standalone (no groupId), orphaned groupId, and done/error/idle room states.
+    const placements: { inProject: boolean; matchesGroup: boolean; groupId?: string }[] = [
+      { inProject: true, matchesGroup: true, groupId: 'p1' },
+      { inProject: true, matchesGroup: false, groupId: 'p2' },
+      { inProject: false, matchesGroup: true, groupId: 'g1' },
+      { inProject: false, matchesGroup: false, groupId: 'g2' },
+      { inProject: false, matchesGroup: false, groupId: undefined },
+      { inProject: false, matchesGroup: false, groupId: 'orphan-group' },
+    ];
+
+    for (const pl of placements) {
+      for (const matchesConv of bools) {
+        for (const running of bools) {
+          for (const hasAttention of bools) {
+            for (const ls of lastStatuses) {
+              const roomState = computeRoomState({
+                running,
+                attention: hasAttention ? 'asking' : undefined,
+                lastStatus: ls.ts,
+              });
               const roomId = matchesConv ? 'r-target' : 'r-other';
-              const groupId = matchesGroup ? (inProject ? 'p1' : 'g1') : inProject ? 'p2' : 'g2';
               const world = buildUnifiedOffice({
                 generatedAt: 1,
                 groups: [
@@ -17753,7 +17766,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   {
                     id: roomId,
                     title: 'Room',
-                    groupId,
+                    ...(pl.groupId ? { groupId: pl.groupId } : {}),
                     updatedAt: 1,
                     mode: 'roundtable',
                     permission: 'read-only',
@@ -17770,13 +17783,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   const sliced = sliceOfficeWorld(world, sc.ts, fl.ts);
                   const tsVisible = sliced.zones.some((z) => z.rooms.some((r) => r.id === roomId));
                   const bendVisible = Boolean(
-                    vo.room_visible!(sc.bend, fl.bend, inProject, matchesGroup, matchesConv, running, {
+                    vo.room_visible!(sc.bend, fl.bend, pl.inProject, pl.matchesGroup, matchesConv, running, {
                       $: stateToBend[roomState],
                     }),
                   );
                   expect(
                     tsVisible,
-                    `visible(${sc.ts.kind},${fl.ts},${inProject},${matchesGroup},${matchesConv},${running},${hasAttention})`,
+                    `visible(${sc.ts.kind},${fl.ts},${pl.groupId ?? 'none'},${matchesConv},${running},${hasAttention},${ls.ts})`,
                   ).toBe(bendVisible);
                   expect(sliced.showLounge, `lounge(${sc.ts.kind},${fl.ts})`).toBe(Boolean(vo.lounge_shown!(sc.bend, fl.bend)));
                 }

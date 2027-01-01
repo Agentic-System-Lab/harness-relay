@@ -1,91 +1,97 @@
-/* 2.5D Hand-Drawn Isometric Virtual Office (Candidate A — Cozy Cel-Shaded Studio) */
+/* 2.5D Hand-Drawn Isometric Virtual Office (Candidate A — Cozy Cel-Shaded Architectural Studio) */
 
 :root {
-  --vo-canvas-bg: #faf9f6;
-  --vo-canvas-dot: rgba(92, 67, 50, 0.08);
-  --vo-ink: #5c4332;
-  --vo-ink-soft: rgba(92, 67, 50, 0.42);
-  --vo-floor-top: #f2dab4;
-  --vo-floor-plank: #e6c695;
-  --vo-floor-project: #f0d7af;
-  --vo-floor-group: #f4dfbe;
-  --vo-floor-lounge: #ecdfc6;
-  --vo-floor-hall: #f6ead4;
-  --vo-floor-hall-line: #ead7b7;
-  --vo-corridor: #e7d1ae;
-  --vo-slab-left: #cfa97c;
-  --vo-slab-right: #b89164;
-  --vo-wall-left: #fbf3e4;
-  --vo-wall-right: #f2e5cf;
-  --vo-wall-trim: #b5885b;
-  --vo-wall-base: #d8be98;
-  --vo-glass: rgba(186, 224, 245, 0.34);
-  --vo-glass-sheen: rgba(255, 255, 255, 0.55);
-  --vo-wood: #c59563;
-  --vo-wood-dark: #9c6e42;
-  --vo-wood-light: #e0b98c;
-  --vo-rug: #e4d4b7;
-  --vo-rug-edge: #c4aa82;
-  --vo-sofa: #7fa67c;
-  --vo-sofa-shade: #628860;
-  --vo-plant: #5f9959;
-  --vo-plant-light: #81b878;
-  --vo-pot: #c77d58;
-  --vo-monitor-off: #4a5568;
+  --vo-canvas-bg: #fcfcfd;
+  --vo-ink: #634832;
+  --vo-ink-soft: rgba(99, 72, 50, 0.34);
+  --vo-floor-base: #f3d9aa;
+  --vo-floor-plank-alt: #ecd09c;
+  --vo-floor-seam: #d8b57d;
+  --vo-slab-left: #dbb684;
+  --vo-slab-right: #c19763;
+  --vo-floor-shadow: rgba(99, 72, 50, 0.11);
+  --vo-wall-top: #fffaf2;
+  --vo-wall-left: #faf3e5;
+  --vo-wall-right: #efe3cc;
+  --vo-wall-base: #e2cfa9;
+  --vo-wall-trim: #be8f5c;
+  --vo-glass: rgba(188, 224, 245, 0.28);
+  --vo-glass-sheen: rgba(255, 255, 255, 0.7);
+  --vo-wood-light: #e7c292;
+  --vo-wood: #cfa06b;
+  --vo-wood-dark: #a67847;
+  --vo-counter-top: #f7f0e4;
+  --vo-chair: #4b5563;
+  --vo-chair-dark: #334155;
+  --vo-chair-hi: #64748b;
+  --vo-rug: #f2e8d6;
+  --vo-rug-edge: #d8c6a6;
+  --vo-sofa: #8ab084;
+  --vo-sofa-shade: #6e9468;
+  --vo-sofa-hi: #a5c79f;
+  --vo-pillow: #f7eedd;
+  --vo-plant: #5f9a58;
+  --vo-plant-light: #83bc79;
+  --vo-pot: #c78158;
+  --vo-monitor-off: #475569;
   --vo-monitor-on: #dbeafe;
-  --vo-monitor-frame: #374151;
-  --vo-window-sky: #dff2fe;
-  --vo-sunbeam: rgba(255, 241, 194, 0.28);
-  --vo-shadow: rgba(66, 42, 24, 0.18);
-  --vo-plate-bg: rgba(255, 253, 249, 0.94);
-  --vo-plate-border: rgba(92, 67, 50, 0.24);
-  --vo-warn-pill-bg: #d97706;
+  --vo-monitor-frame: #334155;
+  --vo-window-sky: #e7f4fc;
+  --vo-sunbeam: rgba(255, 241, 190, 0.34);
+  --vo-shadow: rgba(74, 48, 28, 0.16);
+  --vo-plate-bg: rgba(255, 254, 251, 0.94);
+  --vo-plate-border: rgba(99, 72, 50, 0.22);
+  --vo-arch-title: #634832;
+  --vo-warn-pill-bg: #e58326;
   --vo-warn-pill-fg: #ffffff;
   --vo-working-pill-bg: rgba(37, 99, 235, 0.12);
-  --vo-working-pill-border: rgba(37, 99, 235, 0.35);
+  --vo-working-pill-border: rgba(37, 99, 235, 0.36);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --vo-canvas-bg: #1c1b1a;
-    --vo-canvas-dot: rgba(235, 213, 185, 0.08);
-    --vo-ink: #241b16;
-    --vo-ink-soft: rgba(235, 213, 185, 0.26);
-    --vo-floor-top: #4b3d32;
-    --vo-floor-plank: #403329;
-    --vo-floor-project: #493b31;
-    --vo-floor-group: #4f4135;
-    --vo-floor-lounge: #443930;
-    --vo-floor-hall: #393029;
-    --vo-floor-hall-line: #443930;
-    --vo-corridor: #4a3d33;
-    --vo-slab-left: #352a22;
+    --vo-canvas-bg: #181716;
+    --vo-ink: #221913;
+    --vo-ink-soft: rgba(235, 213, 185, 0.24);
+    --vo-floor-base: #4c3e32;
+    --vo-floor-plank-alt: #44372c;
+    --vo-floor-seam: #382d23;
+    --vo-slab-left: #362b22;
     --vo-slab-right: #292019;
-    --vo-wall-left: #3c342e;
-    --vo-wall-right: #332c27;
-    --vo-wall-trim: #7b5c3f;
-    --vo-wall-base: #584638;
-    --vo-glass: rgba(147, 197, 253, 0.16);
-    --vo-glass-sheen: rgba(255, 255, 255, 0.18);
-    --vo-wood: #7d5b3d;
-    --vo-wood-dark: #5e422b;
-    --vo-wood-light: #997351;
+    --vo-floor-shadow: rgba(0, 0, 0, 0.45);
+    --vo-wall-top: #5c4f45;
+    --vo-wall-left: #3f3630;
+    --vo-wall-right: #342d28;
+    --vo-wall-base: #534438;
+    --vo-wall-trim: #866545;
+    --vo-glass: rgba(147, 197, 253, 0.15);
+    --vo-glass-sheen: rgba(255, 255, 255, 0.22);
+    --vo-wood-light: #9e7855;
+    --vo-wood: #7f5d3e;
+    --vo-wood-dark: #5f432b;
+    --vo-counter-top: #554a40;
+    --vo-chair: #374151;
+    --vo-chair-dark: #1f2937;
+    --vo-chair-hi: #4b5563;
     --vo-rug: #57493c;
-    --vo-rug-edge: #6d5c4c;
-    --vo-sofa: #4e6e50;
-    --vo-sofa-shade: #3d573f;
+    --vo-rug-edge: #6f5d4d;
+    --vo-sofa: #537454;
+    --vo-sofa-shade: #415c42;
+    --vo-sofa-hi: #678b68;
+    --vo-pillow: #7b6b5c;
     --vo-plant: #4c8248;
-    --vo-plant-light: #69a063;
+    --vo-plant-light: #6aa264;
     --vo-pot: #9c5b3e;
     --vo-monitor-off: #27303f;
     --vo-monitor-on: #1e3a5f;
     --vo-monitor-frame: #1f2937;
     --vo-window-sky: #25364a;
-    --vo-sunbeam: rgba(251, 191, 36, 0.11);
+    --vo-sunbeam: rgba(251, 191, 36, 0.12);
     --vo-shadow: rgba(0, 0, 0, 0.42);
-    --vo-plate-bg: rgba(38, 35, 33, 0.94);
+    --vo-plate-bg: rgba(36, 33, 31, 0.94);
     --vo-plate-border: rgba(235, 213, 185, 0.22);
-    --vo-warn-pill-bg: #d97706;
+    --vo-arch-title: #ead7bc;
+    --vo-warn-pill-bg: #e58326;
     --vo-warn-pill-fg: #ffffff;
     --vo-working-pill-bg: rgba(96, 165, 250, 0.18);
     --vo-working-pill-border: rgba(96, 165, 250, 0.42);
@@ -93,51 +99,54 @@
 }
 
 :root[data-theme='dark'] {
-  --vo-canvas-bg: #1c1b1a;
-  --vo-canvas-dot: rgba(235, 213, 185, 0.08);
-  --vo-ink: #241b16;
-  --vo-ink-soft: rgba(235, 213, 185, 0.26);
-  --vo-floor-top: #4b3d32;
-  --vo-floor-plank: #403329;
-  --vo-floor-project: #493b31;
-  --vo-floor-group: #4f4135;
-  --vo-floor-lounge: #443930;
-  --vo-floor-hall: #393029;
-  --vo-floor-hall-line: #443930;
-  --vo-corridor: #4a3d33;
-  --vo-slab-left: #352a22;
+  --vo-canvas-bg: #181716;
+  --vo-ink: #221913;
+  --vo-ink-soft: rgba(235, 213, 185, 0.24);
+  --vo-floor-base: #4c3e32;
+  --vo-floor-plank-alt: #44372c;
+  --vo-floor-seam: #382d23;
+  --vo-slab-left: #362b22;
   --vo-slab-right: #292019;
-  --vo-wall-left: #3c342e;
-  --vo-wall-right: #332c27;
-  --vo-wall-trim: #7b5c3f;
-  --vo-wall-base: #584638;
-  --vo-glass: rgba(147, 197, 253, 0.16);
-  --vo-glass-sheen: rgba(255, 255, 255, 0.18);
-  --vo-wood: #7d5b3d;
-  --vo-wood-dark: #5e422b;
-  --vo-wood-light: #997351;
+  --vo-floor-shadow: rgba(0, 0, 0, 0.45);
+  --vo-wall-top: #5c4f45;
+  --vo-wall-left: #3f3630;
+  --vo-wall-right: #342d28;
+  --vo-wall-base: #534438;
+  --vo-wall-trim: #866545;
+  --vo-glass: rgba(147, 197, 253, 0.15);
+  --vo-glass-sheen: rgba(255, 255, 255, 0.22);
+  --vo-wood-light: #9e7855;
+  --vo-wood: #7f5d3e;
+  --vo-wood-dark: #5f432b;
+  --vo-counter-top: #554a40;
+  --vo-chair: #374151;
+  --vo-chair-dark: #1f2937;
+  --vo-chair-hi: #4b5563;
   --vo-rug: #57493c;
-  --vo-rug-edge: #6d5c4c;
-  --vo-sofa: #4e6e50;
-  --vo-sofa-shade: #3d573f;
+  --vo-rug-edge: #6f5d4d;
+  --vo-sofa: #537454;
+  --vo-sofa-shade: #415c42;
+  --vo-sofa-hi: #678b68;
+  --vo-pillow: #7b6b5c;
   --vo-plant: #4c8248;
-  --vo-plant-light: #69a063;
+  --vo-plant-light: #6aa264;
   --vo-pot: #9c5b3e;
   --vo-monitor-off: #27303f;
   --vo-monitor-on: #1e3a5f;
   --vo-monitor-frame: #1f2937;
   --vo-window-sky: #25364a;
-  --vo-sunbeam: rgba(251, 191, 36, 0.11);
+  --vo-sunbeam: rgba(251, 191, 36, 0.12);
   --vo-shadow: rgba(0, 0, 0, 0.42);
-  --vo-plate-bg: rgba(38, 35, 33, 0.94);
+  --vo-plate-bg: rgba(36, 33, 31, 0.94);
   --vo-plate-border: rgba(235, 213, 185, 0.22);
-  --vo-warn-pill-bg: #d97706;
+  --vo-arch-title: #ead7bc;
+  --vo-warn-pill-bg: #e58326;
   --vo-warn-pill-fg: #ffffff;
   --vo-working-pill-bg: rgba(96, 165, 250, 0.18);
   --vo-working-pill-border: rgba(96, 165, 250, 0.42);
 }
 
-/* --- Full-page Virtual Office layout ------------------------------------------- */
+/* --- Full-page Virtual Office layout (Candidate A airy minimalist chrome) ------ */
 
 .vo-page {
   display: flex;
@@ -151,8 +160,8 @@
 .vo-head {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px 24px 12px;
+  gap: 8px;
+  padding: 12px 24px 10px;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
   flex-shrink: 0;
@@ -173,7 +182,7 @@
 .vo-head-title-block {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -182,7 +191,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 
@@ -219,15 +228,15 @@
 
 .vo-title-row {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 10px;
   flex-wrap: wrap;
 }
 
 .vo-title-row h1 {
   margin: 0;
-  font-size: 20px;
-  line-height: 28px;
+  font-size: 19px;
+  line-height: 26px;
   font-weight: 600;
   color: var(--text);
 }
@@ -245,7 +254,7 @@
 }
 
 .vo-scope-select {
-  height: 36px;
+  height: 34px;
   max-width: 240px;
   padding: 0 10px;
   border: 1px solid var(--border);
@@ -253,7 +262,7 @@
   background: var(--bg);
   color: var(--text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -274,7 +283,7 @@
   font: inherit;
   font-size: 13px;
   font-weight: 500;
-  padding: 5px 10px;
+  padding: 4px 10px;
   border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
@@ -314,7 +323,7 @@
   position: relative;
 }
 
-/* --- Reusable 2.5D Isometric Stage Viewport ------------------------------------ */
+/* --- Reusable 2.5D Isometric Stage Viewport (Pure Crisp Canvas) ---------------- */
 
 .vo-stage-shell {
   position: relative;
@@ -323,8 +332,6 @@
   width: 100%;
   overflow: hidden;
   background-color: var(--vo-canvas-bg);
-  background-image: radial-gradient(var(--vo-canvas-dot) 1.25px, transparent 1.25px);
-  background-size: 20px 20px;
   touch-action: none;
   user-select: none;
 }
@@ -341,7 +348,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   min-height: 220px;
-  height: 240px;
+  height: 250px;
 }
 
 .vo-stage-viewport {
@@ -476,7 +483,9 @@
   stroke-opacity: 0.92;
 }
 
-.vo-agent-node {
+.vo-agent-node,
+.vo-nameplate-node,
+.vo-room-plate {
   cursor: pointer;
   outline: none;
 }
@@ -484,10 +493,6 @@
 .vo-agent-node:hover .vo-agent-sprite,
 .vo-agent-node:focus-visible .vo-agent-sprite {
   filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.24));
-}
-
-.vo-agent-mover {
-  will-change: transform;
 }
 
 .vo-agent-mover.is-strolling {
@@ -516,6 +521,24 @@
   animation: vo-attention-bob 1.5s ease-in-out var(--vo-bob-delay, 0s) infinite;
 }
 
+/* Lockstep vertical bob for topmost character nameplates (no text rotation so labels stay crisp) */
+.vo-nameplate-node.is-working .vo-nameplate-bob {
+  animation: vo-nameplate-work 1.05s ease-in-out var(--vo-bob-delay, 0s) infinite;
+}
+
+.vo-nameplate-node.is-strolling .vo-nameplate-bob {
+  animation: vo-nameplate-gait var(--vo-walk-dur, 12s) ease-in-out var(--vo-walk-delay, 0s) infinite;
+}
+
+.vo-nameplate-node.is-idle:not(.is-strolling) .vo-nameplate-bob,
+.vo-nameplate-node.is-done:not(.is-strolling) .vo-nameplate-bob {
+  animation: vo-nameplate-breathe 2.8s ease-in-out var(--vo-bob-delay, 0s) infinite;
+}
+
+.vo-nameplate-node.is-needs-user .vo-nameplate-bob {
+  animation: vo-nameplate-attention 1.5s ease-in-out var(--vo-bob-delay, 0s) infinite;
+}
+
 .vo-working-halo {
   transform-box: fill-box;
   transform-origin: center;
@@ -535,6 +558,10 @@
 .vo-handoff-arc {
   stroke-dasharray: 5 4;
   animation: vo-handoff-march 1.25s linear infinite;
+}
+
+.vo-steam {
+  animation: vo-steam-rise 2.4s ease-in-out infinite;
 }
 
 @keyframes vo-agent-stroll {
@@ -619,6 +646,73 @@
   }
 }
 
+@keyframes vo-nameplate-gait {
+  0%,
+  13%,
+  26%,
+  46%,
+  60%,
+  74%,
+  94%,
+  100% {
+    transform: translateY(0px);
+  }
+  7%,
+  53%,
+  67% {
+    transform: translateY(-1.8px);
+  }
+  31%,
+  41%,
+  79%,
+  89% {
+    transform: translateY(-3.2px);
+  }
+  36%,
+  84% {
+    transform: translateY(-0.5px);
+  }
+}
+
+@keyframes vo-nameplate-work {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  35% {
+    transform: translateY(-4px);
+  }
+  70% {
+    transform: translateY(-1.5px);
+  }
+}
+
+@keyframes vo-nameplate-breathe {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes vo-nameplate-attention {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  28% {
+    transform: translateY(-5px);
+  }
+  52% {
+    transform: translateY(-1px);
+  }
+  72% {
+    transform: translateY(-3.5px);
+  }
+}
+
 @keyframes vo-halo-pulse {
   0%,
   100% {
@@ -659,6 +753,18 @@
   }
 }
 
+@keyframes vo-steam-rise {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(1px);
+  }
+  50% {
+    opacity: 0.72;
+    transform: translateY(-2.5px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vo-agent-mover.is-strolling,
   .vo-agent-node.is-working .vo-agent-sprite,
@@ -666,10 +772,16 @@
   .vo-agent-node.is-idle:not(.is-strolling) .vo-agent-sprite,
   .vo-agent-node.is-done:not(.is-strolling) .vo-agent-sprite,
   .vo-agent-node.is-needs-user .vo-agent-sprite,
+  .vo-nameplate-node.is-working .vo-nameplate-bob,
+  .vo-nameplate-node.is-strolling .vo-nameplate-bob,
+  .vo-nameplate-node.is-idle:not(.is-strolling) .vo-nameplate-bob,
+  .vo-nameplate-node.is-done:not(.is-strolling) .vo-nameplate-bob,
+  .vo-nameplate-node.is-needs-user .vo-nameplate-bob,
   .vo-working-halo,
   .vo-working-dot,
   .vo-screen-line,
-  .vo-handoff-arc {
+  .vo-handoff-arc,
+  .vo-steam {
     animation: none;
   }
 }
@@ -895,8 +1007,8 @@
   }
 
   .vo-stage-shell.is-compact {
-    height: 210px;
-    min-height: 190px;
+    height: 215px;
+    min-height: 195px;
   }
 }
 
@@ -924,8 +1036,12 @@
 @media (pointer: coarse) {
   .vo-filter-btn,
   .vo-scope-select,
-  .vo-stage-toolbar button,
   .vo-crumb {
+    min-height: 44px;
+  }
+
+  .vo-stage-toolbar button {
+    min-width: 44px;
     min-height: 44px;
   }
 }

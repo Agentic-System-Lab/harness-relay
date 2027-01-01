@@ -13038,7 +13038,16 @@ law vo_running_wins_without_attention:
 
 law vo_filter_needs_user_only_matches_needs_user:
   for running: Bool
-  {VOffice.room_matches_filter(VOffice.FilterNeedsUser{}, running, VOffice.StateWorking{}) == False{} : Bool}
+  {Bool.or(
+    Bool.or(
+      VOffice.room_matches_filter(VOffice.FilterNeedsUser{}, running, VOffice.StateWorking{}),
+      VOffice.room_matches_filter(VOffice.FilterNeedsUser{}, running, VOffice.StateError{}),
+    ),
+    Bool.or(
+      VOffice.room_matches_filter(VOffice.FilterNeedsUser{}, running, VOffice.StateDone{}),
+      VOffice.room_matches_filter(VOffice.FilterNeedsUser{}, running, VOffice.StateIdle{}),
+    ),
+  ) == False{} : Bool}
 
 law vo_filter_is_subset_of_all:
   for f: VOffice.OfficeFilterKind
@@ -13046,9 +13055,28 @@ law vo_filter_is_subset_of_all:
   for st: VOffice.OfficeRoomState
   {Bool.or(Bool.not(VOffice.room_matches_filter(f, running, st)), VOffice.room_matches_filter(VOffice.FilterAll{}, running, st)) == True{} : Bool}
 
+law vo_room_visible_is_subset_of_all_unfiltered:
+  for s: VOffice.OfficeScopeKind
+  for f: VOffice.OfficeFilterKind
+  for in_proj: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  for running: Bool
+  for st: VOffice.OfficeRoomState
+  {Bool.or(
+    Bool.not(VOffice.room_visible(s, f, in_proj, m_grp, m_conv, running, st)),
+    VOffice.room_visible(VOffice.ScopeAll{}, VOffice.FilterAll{}, in_proj, m_grp, m_conv, running, st),
+  ) == True{} : Bool}
+
 law vo_lounge_only_in_unfiltered_all:
   for f: VOffice.OfficeFilterKind
   {VOffice.lounge_shown(VOffice.ScopeProject{}, f) == False{} : Bool}
+
+law vo_lounge_hidden_when_filtered_in_all:
+  {Bool.or(
+    VOffice.lounge_shown(VOffice.ScopeAll{}, VOffice.FilterWorking{}),
+    VOffice.lounge_shown(VOffice.ScopeAll{}, VOffice.FilterNeedsUser{}),
+  ) == False{} : Bool}
 
 law vo_lounge_hidden_in_group_and_conv:
   for f: VOffice.OfficeFilterKind

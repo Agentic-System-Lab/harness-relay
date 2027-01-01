@@ -14221,7 +14221,7 @@ export class Orchestrator {
       (id) => this.isWaiting(id),
       (id) => this.grouper.isSorting(id),
     );
-    const meta = this.store.virtualOfficeMeta();
+    const meta = this.store.virtualOfficeMeta(this.runs.keys());
 
     const rooms: VirtualOfficeRoom[] = summaries.map((s) => {
       const activeSet = this.runs.get(s.id)?.active;

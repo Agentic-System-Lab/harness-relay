@@ -210,6 +210,35 @@ describe('virtualOffice pure world & subset model', () => {
     expect(room.agents[0]?.state).toBe('working');
     expect(room.agents[0]?.activity).toBe('run_command');
     expect(room.agents[1]?.state).toBe('done');
+
+    // Hand-back & policy-handoff attention detection in live Conversation fusion
+    const handedConv: Conversation = {
+      ...conv,
+      messages: [
+        {
+          id: 'm-hb',
+          author: { kind: 'system' },
+          parts: [{ type: 'text', text: 'Handed back', handBack: 'relay' }],
+          createdAt: 200,
+          status: 'done',
+        },
+      ],
+    };
+    expect(buildLiveConversationRoom({ conv: handedConv, activeAgentIds: [] }).attention).toBe('handed-back');
+
+    const policyConv: Conversation = {
+      ...conv,
+      messages: [
+        {
+          id: 'm-ph',
+          author: { kind: 'agent', agentId: 'ag-1' },
+          parts: [{ type: 'member-handoff', source: 'declared', options: [], status: 'pending' }],
+          createdAt: 200,
+          status: 'done',
+        },
+      ],
+    };
+    expect(buildLiveConversationRoom({ conv: policyConv, activeAgentIds: [] }).attention).toBe('policy-handoff');
   });
 
   it('produces non-overlapping 2.5D isometric campus geometry and stays fast under large scale (60 rooms / 240 agents)', () => {
@@ -440,6 +469,34 @@ describe('GET /api/office HTTP API', () => {
     const r2 = snap.rooms.find((r) => r.id === c2.id)!;
     expect(r2.groupId).toBe(grp.id);
     expect(r2.agents[0]?.role).toBe('Visual Designer');
+
+    // Verify streaming tool_name lookup (`p.tool_name`) scoped to active conversation IDs
+    const cLive: Conversation = {
+      id: 'conv-live-tool',
+      title: 'Streaming Tool Room',
+      createdAt: now - 500,
+      updatedAt: now,
+      agents: [{ id: 'a-live', name: 'Claude', provider: 'claude', role: 'Builder' }],
+      settings: { mode: 'relay', rounds: 1, maxHops: 2, permission: 'edit', cwd },
+      messages: [
+        {
+          id: 'm-stream',
+          author: { kind: 'agent', agentId: 'a-live' },
+          parts: [{ type: 'tool', id: 'tool-1', name: 'edit_file', detail: 'src/app.ts', status: 'running' }],
+          createdAt: now,
+          status: 'streaming',
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(cLive);
+    // Scoped to activeConvIds -> returns the live tool name from `p.tool_name`
+    const activeMeta = store.virtualOfficeMeta([cLive.id]);
+    expect(activeMeta.streamingTools.get(cLive.id)?.get('a-live')).toBe('edit_file');
+    // When no conversations are running -> skips streaming tool query altogether
+    const idleMeta = store.virtualOfficeMeta([]);
+    expect(idleMeta.streamingTools.size).toBe(0);
   });
 
   it('rejects unauthenticated requests when auth middleware is enabled', async () => {

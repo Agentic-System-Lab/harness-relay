@@ -17046,7 +17046,13 @@ def Laws.vo_filter_needs_user_only_matches_needs_user(running):
 def Laws.vo_filter_is_subset_of_all(f, running, st):
   vo_implies_true(VOffice.room_matches_filter(f, running, st))
 
+def Laws.vo_room_visible_is_subset_of_all_unfiltered(s, f, in_proj, m_grp, m_conv, running, st):
+  vo_implies_true(VOffice.room_visible(s, f, in_proj, m_grp, m_conv, running, st))
+
 def Laws.vo_lounge_only_in_unfiltered_all(f):
+  {==}
+
+def Laws.vo_lounge_hidden_when_filtered_in_all():
   {==}
 
 def Laws.vo_lounge_hidden_in_group_and_conv(f):

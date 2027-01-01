@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Conversation, ConversationGroup, ConversationSummary, ProviderStatus, VirtualOfficeSnapshot } from '../../shared/types';
 import { buildLiveConversationRoom, buildUnifiedOffice, sliceOfficeWorld } from '../../shared/virtualOffice';
 import { api } from '../api';
@@ -30,11 +30,24 @@ export function ProjectVirtualOffice({
   const [snapshot, setSnapshot] = useState<VirtualOfficeSnapshot | undefined>();
   const [error, setError] = useState('');
 
+  const mountedRef = useRef(true);
+  const reqSeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const load = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     try {
-      setSnapshot(await api.virtualOffice());
+      const next = await api.virtualOffice();
+      if (!mountedRef.current || seq !== reqSeqRef.current) return;
+      setSnapshot(next);
       setError('');
     } catch (e) {
+      if (!mountedRef.current || seq !== reqSeqRef.current) return;
       setError((e as Error).message);
     }
   }, []);

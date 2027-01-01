@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ConversationGroup,
   ConversationSummary,
@@ -38,12 +38,24 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
   const [filter, setFilter] = useState<VirtualOfficeFilter>('all');
   const [selectedRoomId, setSelectedRoomId] = useState<string | undefined>(scope.kind === 'conversation' ? scope.convId : undefined);
 
+  const mountedRef = useRef(true);
+  const reqSeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const load = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     try {
       const next = await api.virtualOffice();
+      if (!mountedRef.current || seq !== reqSeqRef.current) return;
       setSnapshot(next);
       setError('');
     } catch (e) {
+      if (!mountedRef.current || seq !== reqSeqRef.current) return;
       setError((e as Error).message);
     }
   }, []);
@@ -111,7 +123,7 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
         ? `project:${scope.groupId}`
         : scope.kind === 'group'
           ? `group:${scope.groupId}`
-          : 'all';
+          : `conv:${scope.convId}`;
 
   const onScopeSelect = (val: string) => {
     if (val === 'all') {
@@ -133,10 +145,13 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
   const projectZones = world?.zones.filter((z) => z.kind === 'project') ?? [];
   const groupZones = world?.zones.filter((z) => z.kind === 'group') ?? [];
 
+  // Check existence against pre-filter `world` so filtering a valid Project/Group with 0 matching rooms
+  // shows the filtered-empty message rather than "Space not found".
   const notFound = Boolean(
-    sliced &&
-    ((scope.kind === 'conversation' && !sliced.focusRoom) ||
-      ((scope.kind === 'project' || scope.kind === 'group') && sliced.zones.length === 0)),
+    world &&
+    ((scope.kind === 'conversation' && !world.roomsById.has(scope.convId)) ||
+      (scope.kind === 'project' && !world.zones.some((z) => z.kind === 'project' && z.id === scope.groupId)) ||
+      (scope.kind === 'group' && !world.zones.some((z) => z.kind === 'group' && z.id === scope.groupId))),
   );
 
   const memberStateText = (state: VirtualOfficeRoom['agents'][number]['state']) => {
@@ -221,6 +236,11 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
               value={scopeSelectValue}
               onChange={(e) => onScopeSelect(e.target.value)}
             >
+              {scope.kind === 'conversation' && (
+                <option value={`conv:${scope.convId}`} hidden>
+                  {scopeName}
+                </option>
+              )}
               <option value="all">{o.allSpace}</option>
               {projectZones.length > 0 && (
                 <optgroup label={o.projectSuite}>
@@ -337,7 +357,7 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
 
               {selectedRoom.attention && (
                 <div className="vo-inspector-attention">
-                  <strong>{o.needsDecision}</strong>：{o.attention[selectedRoom.attention]}
+                  <strong>{o.needsDecision}</strong> · {o.attention[selectedRoom.attention]}
                 </div>
               )}
 
