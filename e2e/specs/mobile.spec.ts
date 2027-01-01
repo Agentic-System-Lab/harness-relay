@@ -1876,6 +1876,116 @@ test.describe('on a phone', () => {
         expect((await view.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         await expect(folded.locator('.plan-folded-text')).toContainText(answered);
       });
+
+      test(`an expanded team design keeps Hide/收合 pinned to the top-right corner across phone and tablet widths (${lang})`, async ({
+        page,
+        relay,
+      }) => {
+        await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { autoTeam: true, autoConfirm: true });
+        await composer(page).fill('Hello there');
+        await page.locator('.composer .send').tap();
+        await finishedReply(page, 'Claude', TURN_MS * 2);
+        const folded = page.locator('.plan-card.plan-folded');
+        await expect(folded).toBeVisible();
+        await folded.getByRole('button', { name: lang === 'en' ? 'View team' : '查看團隊' }).tap();
+        const card = page.locator('.plan-card:not(.plan-folded)').last();
+        const hide = card.locator('.plan-head .plan-fold');
+        await expect(hide).toHaveText(lang === 'en' ? 'Hide' : '收合');
+
+        // Exercise a realistic long lead member + model label like "Google Antigravity · gemini-4-hydrogen".
+        await card.locator('.plan-head-by').evaluate((el, isZh) => {
+          el.textContent = isZh
+            ? '首席成員：Google Antigravity · gemini-4-hydrogen'
+            : 'Lead member: Google Antigravity · gemini-4-hydrogen';
+        }, lang === 'zh-TW');
+
+        for (const width of [320, 390, 412, 768, 1024]) {
+          await page.setViewportSize({ width, height: 844 });
+          await card.scrollIntoViewIfNeeded();
+          const metrics = await card.evaluate((el) => {
+            const head = el.querySelector<HTMLElement>('.plan-head')!;
+            const title = el.querySelector<HTMLElement>('.plan-head-title')!;
+            const by = el.querySelector<HTMLElement>('.plan-head-by')!;
+            const btn = el.querySelector<HTMLElement>('.plan-fold')!;
+            const cardRect = el.getBoundingClientRect();
+            const headRect = head.getBoundingClientRect();
+            const titleRect = title.getBoundingClientRect();
+            const byRect = by.getBoundingClientRect();
+            const btnRect = btn.getBoundingClientRect();
+
+            // Measure effective coarse-pointer touch reach via hit testing (includes ::after).
+            const cx = btnRect.left + btnRect.width / 2;
+            const cy = btnRect.top + btnRect.height / 2;
+            const hit = (x: number, y: number) => btn.contains(document.elementFromPoint(x, y));
+            let top = btnRect.top + 1;
+            while (hit(cx, top - 1) && top > cardRect.top - 30) top--;
+            let bottom = btnRect.bottom - 1;
+            while (hit(cx, bottom + 1) && bottom < cardRect.bottom + 30) bottom++;
+            let left = btnRect.left + 1;
+            while (hit(left - 1, cy) && left > cardRect.left) left--;
+            let right = btnRect.right - 1;
+            while (hit(right + 1, cy) && right < cardRect.right + 10) right++;
+
+            const activitySummary = el.querySelector<HTMLElement>('.tool-group > summary');
+            const activityClear = activitySummary
+              ? (() => {
+                  const ar = activitySummary.getBoundingClientRect();
+                  const hitEl = document.elementFromPoint(btnRect.left + btnRect.width / 2, ar.top + ar.height / 2);
+                  return Boolean(hitEl && !btn.contains(hitEl));
+                })()
+              : true;
+
+            return {
+              pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+              cardOverflow: el.scrollWidth - el.clientWidth,
+              cardInnerWidth: el.clientWidth - 32,
+              headRight: headRect.right,
+              titleTop: titleRect.top,
+              titleBottom: titleRect.bottom,
+              titleRight: titleRect.right,
+              titleMidY: (titleRect.top + titleRect.bottom) / 2,
+              byTop: byRect.top,
+              byBottom: byRect.bottom,
+              byMidY: (byRect.top + byRect.bottom) / 2,
+              btnTop: btnRect.top,
+              btnBottom: btnRect.bottom,
+              btnLeft: btnRect.left,
+              btnRight: btnRect.right,
+              btnHeight: btnRect.height,
+              btnMidY: (btnRect.top + btnRect.bottom) / 2,
+              tapHeight: bottom - top + 1,
+              tapWidth: right - left + 1,
+              activityClear,
+            };
+          });
+
+          expect(metrics.pageOverflow, `${lang} ${width}px page overflow`).toBeLessThanOrEqual(1);
+          expect(metrics.cardOverflow, `${lang} ${width}px card overflow`).toBeLessThanOrEqual(1);
+          expect(metrics.activityClear, `${lang} ${width}px PlanActivity summary not intercepted`).toBe(true);
+          // Hide/收合 stays on the exact top row beside Team design, vertically centered and flush right.
+          expect(Math.abs(metrics.btnTop - metrics.titleTop), `${lang} ${width}px top row`).toBeLessThanOrEqual(1.5);
+          expect(Math.abs(metrics.btnMidY - metrics.titleMidY), `${lang} ${width}px vertical center`).toBeLessThanOrEqual(1);
+          expect(Math.abs(metrics.btnRight - metrics.headRight), `${lang} ${width}px right aligned`).toBeLessThanOrEqual(1.5);
+          expect(metrics.btnLeft, `${lang} ${width}px does not overlap title`).toBeGreaterThanOrEqual(metrics.titleRight - 0.5);
+          expect(metrics.btnHeight, `${lang} ${width}px single line`).toBeLessThanOrEqual(28);
+          // Coarse-pointer touch reach is >= 44x44 without stretching the visual row.
+          expect(metrics.tapHeight, `${lang} ${width}px tap height`).toBeGreaterThanOrEqual(43);
+          expect(metrics.tapWidth, `${lang} ${width}px tap width`).toBeGreaterThanOrEqual(43);
+
+          if (metrics.cardInnerWidth <= 560) {
+            // Narrow card: lead subtitle sits cleanly on row 2 below the title + Hide row.
+            expect(metrics.byTop, `${lang} ${width}px lead below title`).toBeGreaterThanOrEqual(metrics.titleBottom - 0.5);
+            expect(metrics.byTop, `${lang} ${width}px lead below Hide`).toBeGreaterThanOrEqual(metrics.btnBottom - 0.5);
+          } else {
+            // Wide card: title, lead subtitle, and Hide share row 1 vertically centered.
+            expect(Math.abs(metrics.byMidY - metrics.titleMidY), `${lang} ${width}px wide single row`).toBeLessThanOrEqual(1);
+          }
+        }
+
+        // Tapping Hide folds the card back cleanly.
+        await hide.tap();
+        await expect(folded).toBeVisible();
+      });
     });
 
   for (const lang of ['en', 'zh-TW'] as const)

@@ -442,9 +442,78 @@ test.describe('a new chat', () => {
     // What it shows (the whole design is kept hidden in it, for a shared page).
     await expect(folded).toHaveText(/^Answered:\s*@Claude.*View team\s*$/s, { useInnerText: true });
     await unfoldPlan(page);
-    await expect(page.locator('.plan-card').last()).toContainText('Used without asking');
-    await expect(page.locator('.plan-card').last().locator('.plan-members strong')).toHaveText(['@Claude']);
-    await page.locator('.plan-card').last().getByRole('button', { name: 'Hide' }).click();
+    const expanded = page.locator('.plan-card').last();
+    await expect(expanded).toContainText('Used without asking');
+    await expect(expanded.locator('.plan-members strong')).toHaveText(['@Claude']);
+    // Hide stays pinned to the top-right corner beside Team design on both wide desktop and narrow split widths,
+    // even with a long lead member + model label.
+    await expanded.locator('.plan-head-by').evaluate((el) => {
+      el.textContent = 'Lead member: Google Antigravity · gemini-4-hydrogen';
+    });
+    for (const width of [1280, 520]) {
+      await page.setViewportSize({ width, height: 800 });
+      const pos = await expanded.evaluate((el) => {
+        const head = el.querySelector<HTMLElement>('.plan-head')!;
+        const title = el.querySelector<HTMLElement>('.plan-head-title')!;
+        const by = el.querySelector<HTMLElement>('.plan-head-by')!;
+        const btn = el.querySelector<HTMLElement>('.plan-fold')!;
+        const headRect = head.getBoundingClientRect();
+        const titleRect = title.getBoundingClientRect();
+        const byRect = by.getBoundingClientRect();
+        const btnRect = btn.getBoundingClientRect();
+        return {
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          cardInnerWidth: el.clientWidth - 32,
+          headRight: headRect.right,
+          titleTop: titleRect.top,
+          titleBottom: titleRect.bottom,
+          titleMidY: (titleRect.top + titleRect.bottom) / 2,
+          byTop: byRect.top,
+          byMidY: (byRect.top + byRect.bottom) / 2,
+          btnTop: btnRect.top,
+          btnBottom: btnRect.bottom,
+          btnRight: btnRect.right,
+          btnMidY: (btnRect.top + btnRect.bottom) / 2,
+        };
+      });
+      expect(pos.pageOverflow, `desktop ${width}px overflow`).toBeLessThanOrEqual(1);
+      expect(Math.abs(pos.btnTop - pos.titleTop), `desktop ${width}px top row`).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(pos.btnMidY - pos.titleMidY), `desktop ${width}px centered`).toBeLessThanOrEqual(1);
+      expect(Math.abs(pos.btnRight - pos.headRight), `desktop ${width}px flush right`).toBeLessThanOrEqual(1.5);
+      if (pos.cardInnerWidth <= 560) {
+        expect(pos.byTop, `desktop ${width}px lead wraps below row 1`).toBeGreaterThanOrEqual(pos.titleBottom - 0.5);
+      } else {
+        expect(Math.abs(pos.byMidY - pos.titleMidY), `desktop ${width}px single row`).toBeLessThanOrEqual(1);
+      }
+    }
+    // Even an extra-long unbreakable lead model string on wide desktop keeps Hide pinned top-right with zero overflow.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expanded.locator('.plan-head-by').evaluate((el) => {
+      el.textContent =
+        'Lead member: Custom OpenAI-Compatible Endpoint · very-long-unbreakable-model-identifier-with-many-segments-v2027-rc1';
+    });
+    const longPos = await expanded.evaluate((el) => {
+      const head = el.querySelector<HTMLElement>('.plan-head')!;
+      const title = el.querySelector<HTMLElement>('.plan-head-title')!;
+      const btn = el.querySelector<HTMLElement>('.plan-fold')!;
+      const headRect = head.getBoundingClientRect();
+      const titleRect = title.getBoundingClientRect();
+      const btnRect = btn.getBoundingClientRect();
+      return {
+        cardOverflow: el.scrollWidth - el.clientWidth,
+        titleTop: titleRect.top,
+        titleMidY: (titleRect.top + titleRect.bottom) / 2,
+        btnTop: btnRect.top,
+        btnMidY: (btnRect.top + btnRect.bottom) / 2,
+        btnRight: btnRect.right,
+        headRight: headRect.right,
+      };
+    });
+    expect(longPos.cardOverflow, 'wide desktop long lead overflow').toBeLessThanOrEqual(1);
+    expect(Math.abs(longPos.btnTop - longPos.titleTop), 'wide desktop long lead top row').toBeLessThanOrEqual(1.5);
+    expect(Math.abs(longPos.btnMidY - longPos.titleMidY), 'wide desktop long lead centered').toBeLessThanOrEqual(1);
+    expect(Math.abs(longPos.btnRight - longPos.headRight), 'wide desktop long lead flush right').toBeLessThanOrEqual(1.5);
+    await expanded.getByRole('button', { name: 'Hide' }).click();
     await expect(folded).toBeVisible();
   });
 
