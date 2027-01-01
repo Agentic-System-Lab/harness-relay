@@ -18019,6 +18019,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     // 2. Exhaustive subset containment + filter + lounge visibility check (`sliceOfficeWorld` vs `room_visible` & `lounge_shown`)
     const scopes = [
       { ts: { kind: 'all' as const }, bend: { $: 'ScopeAll' } },
+      { ts: { kind: 'macro' as const, macro: 'projects' as const }, bend: { $: 'ScopeMacroProjects' } },
+      { ts: { kind: 'macro' as const, macro: 'groups' as const }, bend: { $: 'ScopeMacroGroups' } },
+      { ts: { kind: 'macro' as const, macro: 'standalone' as const }, bend: { $: 'ScopeMacroStandalone' } },
       { ts: { kind: 'project' as const, groupId: 'p1' }, bend: { $: 'ScopeProject' } },
       { ts: { kind: 'group' as const, groupId: 'g1' }, bend: { $: 'ScopeGroup' } },
       { ts: { kind: 'conversation' as const, convId: 'r-target' }, bend: { $: 'ScopeConversation' } },
@@ -18030,13 +18033,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     ];
 
     // Cover grouped (project/plain), standalone (no groupId), orphaned groupId, and done/error/idle room states.
-    const placements: { inProject: boolean; matchesGroup: boolean; groupId?: string }[] = [
-      { inProject: true, matchesGroup: true, groupId: 'p1' },
-      { inProject: true, matchesGroup: false, groupId: 'p2' },
-      { inProject: false, matchesGroup: true, groupId: 'g1' },
-      { inProject: false, matchesGroup: false, groupId: 'g2' },
-      { inProject: false, matchesGroup: false, groupId: undefined },
-      { inProject: false, matchesGroup: false, groupId: 'orphan-group' },
+    const placements: { inProject: boolean; inGroup: boolean; matchesGroup: boolean; groupId?: string }[] = [
+      { inProject: true, inGroup: false, matchesGroup: true, groupId: 'p1' },
+      { inProject: true, inGroup: false, matchesGroup: false, groupId: 'p2' },
+      { inProject: false, inGroup: true, matchesGroup: true, groupId: 'g1' },
+      { inProject: false, inGroup: true, matchesGroup: false, groupId: 'g2' },
+      { inProject: false, inGroup: false, matchesGroup: false, groupId: undefined },
+      { inProject: false, inGroup: false, matchesGroup: false, groupId: 'orphan-group' },
     ];
 
     for (const pl of placements) {
@@ -18079,7 +18082,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   const sliced = sliceOfficeWorld(world, sc.ts, fl.ts);
                   const tsVisible = sliced.zones.some((z) => z.rooms.some((r) => r.id === roomId));
                   const bendVisible = Boolean(
-                    vo.room_visible!(sc.bend, fl.bend, pl.inProject, pl.matchesGroup, matchesConv, running, {
+                    vo.room_visible!(sc.bend, fl.bend, pl.inProject, pl.inGroup, pl.matchesGroup, matchesConv, running, {
                       $: stateToBend[roomState],
                     }),
                   );

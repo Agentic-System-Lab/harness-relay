@@ -92,15 +92,43 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
     await expect(page).toHaveURL(/#\/office\/chat\//);
     await expect(page.locator('.vo-room-group')).toHaveCount(1);
 
-    // Drill up via breadcrumb to All HQ, then verify Project Suite & Group Wing subsets.
-    await page.locator('.vo-breadcrumbs .vo-crumb').first().click();
+    // Drill up via breadcrumb to All HQ, then verify Project Suite, Group Wing, and Macro Wing clickable breadcrumbs.
+    await page.locator('.vo-breadcrumbs button.vo-crumb').first().click();
     await expect(page).toHaveURL(/#\/office$/);
 
+    // Project scope: clickable Projects Wing breadcrumb drills up to `#/office/wing/projects`.
     await page.goto(`${relay.base}/#/office/project/${encodeURIComponent(projGroup.id)}`);
     await expect(page.locator('.vo-room-group')).toHaveCount(1);
+    const projectsMacroCrumb = page.locator('.vo-breadcrumbs button.vo-crumb', { hasText: /Projects Wing|專案空間大區/ });
+    await expect(projectsMacroCrumb).toBeVisible();
+    await projectsMacroCrumb.click();
+    await expect(page).toHaveURL(/#\/office\/wing\/projects$/);
+    await expect(page.locator('.vo-macro-space.is-projects')).toHaveCount(1);
 
+    // Group scope: clickable Groups Wing breadcrumb drills up to `#/office/wing/groups`.
     await page.goto(`${relay.base}/#/office/group/${encodeURIComponent(plainGroup.id)}`);
     await expect(page.locator('.vo-room-group')).toHaveCount(1);
+    const groupsMacroCrumb = page.locator('.vo-breadcrumbs button.vo-crumb', { hasText: /Groups Wing|群組空間大區/ });
+    await expect(groupsMacroCrumb).toBeVisible();
+    await groupsMacroCrumb.click();
+    await expect(page).toHaveURL(/#\/office\/wing\/groups$/);
+    await expect(page.locator('.vo-macro-space.is-groups')).toHaveCount(1);
+
+    // Standalone conversation scope: clickable Standalone Wing breadcrumb drills up to `#/office/wing/standalone`.
+    await page.goto(`${relay.base}/#/office/wing/standalone`);
+    await expect(page.locator('.vo-macro-space.is-standalone')).toHaveCount(1);
+    await expect(page.locator('.vo-room-group')).toHaveCount(1);
+    await page.locator('.vo-room-plate').first().click();
+    await page
+      .locator('.vo-inspector')
+      .getByRole('button', { name: /Focus this room|只看這間對話室/ })
+      .click();
+    await expect(page).toHaveURL(/#\/office\/chat\//);
+    const standaloneMacroCrumb = page.locator('.vo-breadcrumbs button.vo-crumb', { hasText: /Standalone Wing|獨立對話大區/ });
+    await expect(standaloneMacroCrumb).toBeVisible();
+    await standaloneMacroCrumb.click();
+    await expect(page).toHaveURL(/#\/office\/wing\/standalone$/);
+    await expect(page.locator('.vo-macro-space.is-standalone')).toHaveCount(1);
 
     // 4. Verify Project Board embedded Office tab (`TaskBoard`).
     await page.goto(`${relay.base}/#/task/${encodeURIComponent(projGroup.id)}`);
@@ -154,7 +182,7 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
       }
     }
 
-    // Also verify zero horizontal overflow on a project sub-scope at narrow mobile widths (with breadcrumbs shown).
+    // Also verify zero horizontal overflow and single-row scrollable breadcrumbs on a project sub-scope at narrow mobile widths.
     await page.goto(`${relay.base}/#/office/project/${encodeURIComponent(projGroup.id)}`);
     await expect(page.locator('.vo-room-group')).toHaveCount(1);
     await expect(page.locator('.vo-breadcrumbs .vo-crumb').first()).toBeVisible();
@@ -165,6 +193,13 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
       await page.setViewportSize(vp);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow, `project office overflow at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
+      const crumbMids = await page
+        .locator('.vo-breadcrumbs .vo-crumb')
+        .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2));
+      expect(crumbMids.length).toBeGreaterThanOrEqual(3);
+      for (const mid of crumbMids) {
+        expect(Math.abs(mid - crumbMids[0]!), `single-row breadcrumbs at ${vp.width}`).toBeLessThanOrEqual(1.5);
+      }
     }
   });
 });

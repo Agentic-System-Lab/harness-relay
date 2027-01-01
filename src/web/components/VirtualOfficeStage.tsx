@@ -9,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { avatarSpeciesFor, avatarSrc, resolveAvatarOutfit } from '../../shared/avatar';
-import type { ProviderStatus, VirtualOfficeMember, VirtualOfficeRoom } from '../../shared/types';
+import type { ProviderStatus, VirtualOfficeMacroKind, VirtualOfficeMember, VirtualOfficeRoom } from '../../shared/types';
 import {
   isoPoint,
   isoPoly,
@@ -35,6 +35,7 @@ export interface VirtualOfficeStageProps {
   onSelectRoom?: (room: VirtualOfficeRoom) => void;
   onOpenRoom?: (room: VirtualOfficeRoom) => void;
   onEnterZone?: (zone: OfficeZone) => void;
+  onEnterMacro?: (macro: VirtualOfficeMacroKind) => void;
   variant?: 'full' | 'embedded' | 'compact';
   emptyMessage?: string;
 }
@@ -1135,6 +1136,7 @@ export function VirtualOfficeStage({
   onSelectRoom,
   onOpenRoom,
   onEnterZone,
+  onEnterMacro,
   variant = 'full',
   emptyMessage,
 }: VirtualOfficeStageProps) {
@@ -1163,7 +1165,14 @@ export function VirtualOfficeStage({
   // Auto-fit zoom & pan whenever the viewed scope, filter, or visible subset changes.
   const scopeKey = useMemo(() => {
     const s = sliced.scope;
-    const base = s.kind === 'all' ? 'all' : s.kind === 'conversation' ? `conv:${s.convId}` : `${s.kind}:${s.groupId}`;
+    const base =
+      s.kind === 'all'
+        ? 'all'
+        : s.kind === 'macro'
+          ? `macro:${s.macro}`
+          : s.kind === 'conversation'
+            ? `conv:${s.convId}`
+            : `${s.kind}:${s.groupId}`;
     const roomIds = sliced.zones.flatMap((z) => z.rooms.map((r) => r.id)).join(',');
     return `${base}|${sliced.filter}|${roomIds}`;
   }, [sliced]);
@@ -1575,7 +1584,7 @@ export function VirtualOfficeStage({
     const labelPt = isoPoint(gx, gy, wallH + 0.62);
     const labelStr = `${zoneTag(zone)}${zone.kind !== 'other' ? ` · ${trimLabel(zoneTitle(zone), 16)}` : ''}`;
     const labelW = Math.max(106, pillWidth(labelStr, 11.2, 14));
-    const canDrillZone = Boolean(onEnterZone && sliced.scope.kind === 'all' && zone.kind !== 'other');
+    const canDrillZone = Boolean(onEnterZone && (sliced.scope.kind === 'all' || sliced.scope.kind === 'macro') && zone.kind !== 'other');
     return (
       <g
         key={`lbl-zone-${zone.id}`}
@@ -1685,14 +1694,44 @@ export function VirtualOfficeStage({
         : kind === 'groups'
           ? `${t.office.macroGroups} · ${t.office.groupCount(zones.length)}`
           : `${t.office.macroStandalone} · ${t.office.zoneCount(zones.reduce((n, z) => n + z.rooms.length, 0))}`;
+    const canDrillMacro = Boolean(onEnterMacro && sliced.scope.kind === 'all');
     const bannerPt =
-      kind === 'standalone'
-        ? isoPoint(gx + gw * 0.65, gy + gd + 2.25, 0)
-        : kind === 'groups'
-          ? isoPoint(gx + gw * 0.5, gy - 0.65, 4.1)
-          : isoPoint(gx + gw * 0.25, gy - 0.65, 4.85);
+      sliced.scope.kind === 'macro'
+        ? isoPoint(gx + gw * 0.5, gy - 0.65, 4.1)
+        : kind === 'standalone'
+          ? isoPoint(gx + gw * 0.65, gy + gd + 2.25, 0)
+          : kind === 'groups'
+            ? isoPoint(gx + gw * 0.5, gy - 0.65, 4.1)
+            : isoPoint(gx + gw * 0.25, gy - 0.65, 4.85);
     return (
-      <g key={`lbl-macro-${kind}`} transform={`translate(${bannerPt.x.toFixed(1)}, ${bannerPt.y.toFixed(1)})`} pointerEvents="none">
+      <g
+        key={`lbl-macro-${kind}`}
+        className={canDrillMacro ? 'vo-macro-banner-btn' : undefined}
+        transform={`translate(${bannerPt.x.toFixed(1)}, ${bannerPt.y.toFixed(1)})`}
+        pointerEvents={canDrillMacro ? 'auto' : 'none'}
+        role={canDrillMacro ? 'button' : undefined}
+        tabIndex={canDrillMacro ? 0 : undefined}
+        aria-label={canDrillMacro ? `${t.office.enterZone}: ${heading}` : undefined}
+        onClick={
+          canDrillMacro
+            ? (e) => {
+                e.stopPropagation();
+                onEnterMacro?.(kind);
+              }
+            : undefined
+        }
+        onKeyDown={
+          canDrillMacro
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onEnterMacro?.(kind);
+                }
+              }
+            : undefined
+        }
+      >
         <text
           x="0"
           y="4"

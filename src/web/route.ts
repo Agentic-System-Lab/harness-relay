@@ -210,6 +210,9 @@ export function routeFromHash(hash: string): Route {
       const rawId = rest.slice(slash + 1);
       try {
         const id = decodeURIComponent(rawId);
+        if (kind === 'wing' && (id === 'projects' || id === 'groups' || id === 'standalone')) {
+          return { page: 'office', scope: { kind: 'macro', macro: id } };
+        }
         if (id && kind === 'project') return { page: 'office', scope: { kind: 'project', groupId: id } };
         if (id && kind === 'group') return { page: 'office', scope: { kind: 'group', groupId: id } };
         if (id && kind === 'chat') return { page: 'office', scope: { kind: 'conversation', convId: id } };
@@ -259,6 +262,7 @@ export function hashFor(r: Route): string {
   if (r.page === 'newProject') return '#/new-project';
   if (r.page === 'projectsMap') return '#/projects/map';
   if (r.page === 'office') {
+    if (r.scope.kind === 'macro') return `#/office/wing/${r.scope.macro}`;
     if (r.scope.kind === 'project') return `#/office/project/${encodeURIComponent(r.scope.groupId)}`;
     if (r.scope.kind === 'group') return `#/office/group/${encodeURIComponent(r.scope.groupId)}`;
     if (r.scope.kind === 'conversation') return `#/office/chat/${encodeURIComponent(r.scope.convId)}`;

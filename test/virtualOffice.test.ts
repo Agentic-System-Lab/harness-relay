@@ -125,6 +125,20 @@ describe('virtualOffice pure world & subset model', () => {
     expect(allSliced.showLounge).toBe(true);
     expect(allSliced.loungeGuests.length).toBeGreaterThan(0);
 
+    // Macro-space subsets partition Unified HQ disjointly (projects / groups / standalone)
+    const macroProj = sliceOfficeWorld(world, { kind: 'macro', macro: 'projects' });
+    expect(macroProj.showLounge).toBe(false);
+    expect(macroProj.zones.map((z) => z.id)).toEqual(['proj-1', 'proj-empty']);
+
+    const macroGrp = sliceOfficeWorld(world, { kind: 'macro', macro: 'groups' });
+    expect(macroGrp.showLounge).toBe(false);
+    expect(macroGrp.zones.map((z) => z.id)).toEqual(['grp-1']);
+
+    const macroSolo = sliceOfficeWorld(world, { kind: 'macro', macro: 'standalone' });
+    expect(macroSolo.showLounge).toBe(false);
+    expect(macroSolo.zones.map((z) => z.id)).toEqual([OTHER_ZONE_ID]);
+    expect(macroSolo.zones[0]!.rooms.map((r) => r.id)).toEqual(['c-solo']);
+
     // Project subset
     const projSliced = sliceOfficeWorld(world, { kind: 'project', groupId: 'proj-1' });
     expect(projSliced.showLounge).toBe(false);
@@ -399,9 +413,12 @@ describe('virtualOffice pure world & subset model', () => {
     expect(emptyLayout.lounge).toBeDefined();
   });
 
-  it('round-trips virtual office hash routes for all 4 scopes', () => {
+  it('round-trips virtual office hash routes for all scopes including macro wings', () => {
     const routes = [
       { page: 'office' as const, scope: { kind: 'all' as const } },
+      { page: 'office' as const, scope: { kind: 'macro' as const, macro: 'projects' as const } },
+      { page: 'office' as const, scope: { kind: 'macro' as const, macro: 'groups' as const } },
+      { page: 'office' as const, scope: { kind: 'macro' as const, macro: 'standalone' as const } },
       { page: 'office' as const, scope: { kind: 'project' as const, groupId: 'proj/1' } },
       { page: 'office' as const, scope: { kind: 'group' as const, groupId: 'grp-2' } },
       { page: 'office' as const, scope: { kind: 'conversation' as const, convId: 'conv-3' } },

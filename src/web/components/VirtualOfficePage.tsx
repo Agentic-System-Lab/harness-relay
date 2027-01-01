@@ -4,6 +4,7 @@ import type {
   ConversationSummary,
   ProviderStatus,
   VirtualOfficeFilter,
+  VirtualOfficeMacroKind,
   VirtualOfficeRoom,
   VirtualOfficeScope,
   VirtualOfficeSnapshot,
@@ -110,23 +111,31 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
     return world.zoneByRoomId.get(selectedRoom.id);
   }, [world, selectedRoom]);
 
+  const macroName = useCallback(
+    (macro: VirtualOfficeMacroKind) => (macro === 'projects' ? o.macroProjects : macro === 'groups' ? o.macroGroups : o.macroStandalone),
+    [o],
+  );
+
   const scopeName = useMemo(() => {
+    if (scope.kind === 'macro') return macroName(scope.macro);
     if (!world) return o.allSpace;
     if (scope.kind === 'all') return o.allSpace;
     if (scope.kind === 'project' || scope.kind === 'group') {
       return world.zones.find((z) => z.id === scope.groupId)?.name ?? o.title;
     }
     return world.roomsById.get(scope.convId)?.title ?? o.title;
-  }, [world, scope, o]);
+  }, [world, scope, o, macroName]);
 
   const scopeSelectValue =
     scope.kind === 'all'
       ? 'all'
-      : scope.kind === 'project'
-        ? `project:${scope.groupId}`
-        : scope.kind === 'group'
-          ? `group:${scope.groupId}`
-          : `conv:${scope.convId}`;
+      : scope.kind === 'macro'
+        ? `macro:${scope.macro}`
+        : scope.kind === 'project'
+          ? `project:${scope.groupId}`
+          : scope.kind === 'group'
+            ? `group:${scope.groupId}`
+            : `conv:${scope.convId}`;
 
   const onScopeSelect = (val: string) => {
     if (val === 'all') {
@@ -136,13 +145,20 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
     const idx = val.indexOf(':');
     const kind = val.slice(0, idx);
     const id = val.slice(idx + 1);
-    if (kind === 'project') navigate({ page: 'office', scope: { kind: 'project', groupId: id } });
+    if (kind === 'macro' && (id === 'projects' || id === 'groups' || id === 'standalone')) {
+      navigate({ page: 'office', scope: { kind: 'macro', macro: id } });
+    } else if (kind === 'project') navigate({ page: 'office', scope: { kind: 'project', groupId: id } });
     else if (kind === 'group') navigate({ page: 'office', scope: { kind: 'group', groupId: id } });
+  };
+
+  const onEnterMacro = (macro: VirtualOfficeMacroKind) => {
+    navigate({ page: 'office', scope: { kind: 'macro', macro } });
   };
 
   const onEnterZone = (zone: OfficeZone) => {
     if (zone.kind === 'project') navigate({ page: 'office', scope: { kind: 'project', groupId: zone.id } });
     else if (zone.kind === 'group') navigate({ page: 'office', scope: { kind: 'group', groupId: zone.id } });
+    else navigate({ page: 'office', scope: { kind: 'macro', macro: 'standalone' } });
   };
 
   const projectZones = world?.zones.filter((z) => z.kind === 'project') ?? [];
@@ -171,13 +187,33 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
         <div className="vo-head-top" data-scope={scope.kind}>
           <div className="vo-head-title-block">
             {scope.kind !== 'all' && (
-              <nav className="vo-breadcrumbs" aria-label={o.title}>
+              <nav
+                className="vo-breadcrumbs"
+                aria-label={o.title}
+                onWheel={(e) => {
+                  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+                }}
+              >
                 <button type="button" className="vo-crumb" onClick={() => navigate({ page: 'office', scope: { kind: 'all' } })}>
                   <OfficeIcon size={14} />
                   <span>{o.title}</span>
                 </button>
+                {scope.kind === 'macro' && (
+                  <>
+                    <span className="vo-crumb-sep" aria-hidden="true">
+                      ›
+                    </span>
+                    <span className="vo-crumb current">{scopeName}</span>
+                  </>
+                )}
                 {scope.kind === 'project' && (
                   <>
+                    <span className="vo-crumb-sep" aria-hidden="true">
+                      ›
+                    </span>
+                    <button type="button" className="vo-crumb" onClick={() => onEnterMacro('projects')}>
+                      {o.macroProjects}
+                    </button>
                     <span className="vo-crumb-sep" aria-hidden="true">
                       ›
                     </span>
@@ -188,6 +224,12 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
                 )}
                 {scope.kind === 'group' && (
                   <>
+                    <span className="vo-crumb-sep" aria-hidden="true">
+                      ›
+                    </span>
+                    <button type="button" className="vo-crumb" onClick={() => onEnterMacro('groups')}>
+                      {o.macroGroups}
+                    </button>
                     <span className="vo-crumb-sep" aria-hidden="true">
                       ›
                     </span>
@@ -202,11 +244,25 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
                       ›
                     </span>
                     {sliced.parentZone.kind === 'other' ? (
-                      <span className="vo-crumb">{o.openStudio}</span>
-                    ) : (
-                      <button type="button" className="vo-crumb" onClick={() => onEnterZone(sliced.parentZone!)}>
-                        {sliced.parentZone.name}
+                      <button type="button" className="vo-crumb" onClick={() => onEnterMacro('standalone')}>
+                        {o.macroStandalone}
                       </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="vo-crumb"
+                          onClick={() => onEnterMacro(sliced.parentZone!.kind === 'project' ? 'projects' : 'groups')}
+                        >
+                          {sliced.parentZone.kind === 'project' ? o.macroProjects : o.macroGroups}
+                        </button>
+                        <span className="vo-crumb-sep" aria-hidden="true">
+                          ›
+                        </span>
+                        <button type="button" className="vo-crumb" onClick={() => onEnterZone(sliced.parentZone!)}>
+                          {sliced.parentZone.name}
+                        </button>
+                      </>
                     )}
                     <span className="vo-crumb-sep" aria-hidden="true">
                       ›
@@ -245,6 +301,9 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
                   </option>
                 )}
                 <option value="all">{o.allSpace}</option>
+                <option value="macro:projects">{o.macroProjects}</option>
+                <option value="macro:groups">{o.macroGroups}</option>
+                <option value="macro:standalone">{o.macroStandalone}</option>
                 {projectZones.length > 0 && (
                   <optgroup label={o.projectSuite}>
                     {projectZones.map((z) => (
@@ -331,6 +390,7 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
                 onSelectRoom={(room) => setSelectedRoomId(room.id)}
                 onOpenRoom={(room) => navigate({ page: 'chat', id: room.id })}
                 onEnterZone={onEnterZone}
+                onEnterMacro={onEnterMacro}
                 variant="full"
                 emptyMessage={filter !== 'all' ? o.emptyFiltered : o.empty}
               />

@@ -5,6 +5,7 @@ import type {
   VirtualOfficeAgentState,
   VirtualOfficeAttentionKind,
   VirtualOfficeFilter,
+  VirtualOfficeMacroKind,
   VirtualOfficeMember,
   VirtualOfficeRoom,
   VirtualOfficeRoomState,
@@ -25,7 +26,7 @@ import type {
  */
 
 export type OfficeZoneKind = 'project' | 'group' | 'other';
-export type OfficeMacroKind = 'projects' | 'groups' | 'standalone';
+export type OfficeMacroKind = VirtualOfficeMacroKind;
 export type OfficeFurnishing = 'studio' | 'roundtable' | 'workbench';
 
 export interface OfficeZone {
@@ -301,7 +302,10 @@ export function sliceOfficeWorld(world: OfficeWorld, scope: VirtualOfficeScope, 
   }
 
   let candidateZones: OfficeZone[];
-  if (scope.kind === 'project') {
+  if (scope.kind === 'macro') {
+    const targetKind: OfficeZoneKind = scope.macro === 'projects' ? 'project' : scope.macro === 'groups' ? 'group' : 'other';
+    candidateZones = world.zones.filter((z) => z.kind === targetKind);
+  } else if (scope.kind === 'project') {
     candidateZones = world.zones.filter((z) => z.kind === 'project' && z.id === scope.groupId);
   } else if (scope.kind === 'group') {
     candidateZones = world.zones.filter((z) => z.kind === 'group' && z.id === scope.groupId);
@@ -894,6 +898,21 @@ export function layoutIsometricCampus(sliced: SlicedOfficeWorld): IsometricCampu
       outerRy: 0,
       spokes,
     };
+  } else if (sliced.scope.kind === 'macro') {
+    // Focused macro-space wing (projects / groups / standalone): render that wing cleanly centered.
+    const preferCols = sliced.scope.macro === 'standalone' ? 1 : 2;
+    const pack = packMacroInner(sliced.zones, preferCols);
+    const zList = pack.items.map(({ item, rx, ry }) => materializeZone(item, rx, ry));
+    zList.sort((a, b) => a.gx + a.gy - (b.gx + b.gy));
+    macroSpaces.push({
+      kind: sliced.scope.macro,
+      gx: 0,
+      gy: 0,
+      gw: pack.gw,
+      gd: pack.gd,
+      zones: zList,
+    });
+    placedZones = zList;
   } else {
     // Subset views (project / group / conversation): render the exact sliced zone cleanly centered.
     const sized = sliced.zones.map(sizeZone);

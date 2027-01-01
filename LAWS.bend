@@ -13096,25 +13096,84 @@ law mcp_full_access_auto_allows:
 law vo_all_scope_contains_every_subset:
   for s: VOffice.OfficeScopeKind
   for in_proj: Bool
+  for in_grp: Bool
   for m_grp: Bool
   for m_conv: Bool
-  {Bool.or(Bool.not(VOffice.room_in_scope(s, in_proj, m_grp, m_conv)), VOffice.room_in_scope(VOffice.ScopeAll{}, in_proj, m_grp, m_conv)) == True{} : Bool}
+  {Bool.or(Bool.not(VOffice.room_in_scope(s, in_proj, in_grp, m_grp, m_conv)), VOffice.room_in_scope(VOffice.ScopeAll{}, in_proj, in_grp, m_grp, m_conv)) == True{} : Bool}
 
 law vo_project_scope_never_includes_non_project:
+  for in_grp: Bool
   for m_grp: Bool
   for m_conv: Bool
-  {VOffice.room_in_scope(VOffice.ScopeProject{}, False{}, m_grp, m_conv) == False{} : Bool}
+  {VOffice.room_in_scope(VOffice.ScopeProject{}, False{}, in_grp, m_grp, m_conv) == False{} : Bool}
 
 law vo_group_scope_never_includes_project:
+  for in_grp: Bool
   for m_grp: Bool
   for m_conv: Bool
-  {VOffice.room_in_scope(VOffice.ScopeGroup{}, True{}, m_grp, m_conv) == False{} : Bool}
+  {VOffice.room_in_scope(VOffice.ScopeGroup{}, True{}, in_grp, m_grp, m_conv) == False{} : Bool}
+
+law vo_project_scope_subset_of_macro_projects:
+  for in_proj: Bool
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  {Bool.or(
+    Bool.not(VOffice.room_in_scope(VOffice.ScopeProject{}, in_proj, in_grp, m_grp, m_conv)),
+    VOffice.room_in_scope(VOffice.ScopeMacroProjects{}, in_proj, in_grp, m_grp, m_conv),
+  ) == True{} : Bool}
+
+law vo_group_scope_subset_of_macro_groups:
+  for in_proj: Bool
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  {Bool.or(
+    Bool.not(VOffice.room_in_scope(VOffice.ScopeGroup{}, in_proj, in_grp, m_grp, m_conv)),
+    VOffice.room_in_scope(VOffice.ScopeMacroGroups{}, in_proj, in_grp, m_grp, m_conv),
+  ) == True{} : Bool}
+
+law vo_macro_spaces_partition_all:
+  for in_proj: Bool
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  {Bool.or(
+    Bool.or(
+      VOffice.room_in_scope(VOffice.ScopeMacroProjects{}, in_proj, in_grp, m_grp, m_conv),
+      VOffice.room_in_scope(VOffice.ScopeMacroGroups{}, in_proj, in_grp, m_grp, m_conv),
+    ),
+    VOffice.room_in_scope(VOffice.ScopeMacroStandalone{}, in_proj, in_grp, m_grp, m_conv),
+  ) == True{} : Bool}
+
+law vo_macro_spaces_pairwise_disjoint:
+  for in_proj: Bool
+  for in_grp: Bool
+  for m_grp: Bool
+  for m_conv: Bool
+  {Bool.or(
+    Bool.or(
+      Bool.and(
+        VOffice.room_in_scope(VOffice.ScopeMacroProjects{}, in_proj, in_grp, m_grp, m_conv),
+        VOffice.room_in_scope(VOffice.ScopeMacroGroups{}, in_proj, in_grp, m_grp, m_conv),
+      ),
+      Bool.and(
+        VOffice.room_in_scope(VOffice.ScopeMacroProjects{}, in_proj, in_grp, m_grp, m_conv),
+        VOffice.room_in_scope(VOffice.ScopeMacroStandalone{}, in_proj, in_grp, m_grp, m_conv),
+      ),
+    ),
+    Bool.and(
+      VOffice.room_in_scope(VOffice.ScopeMacroGroups{}, in_proj, in_grp, m_grp, m_conv),
+      VOffice.room_in_scope(VOffice.ScopeMacroStandalone{}, in_proj, in_grp, m_grp, m_conv),
+    ),
+  ) == False{} : Bool}
 
 law vo_conversation_scope_exact_match:
   for in_proj: Bool
+  for in_grp: Bool
   for m_grp: Bool
   for m_conv: Bool
-  {VOffice.room_in_scope(VOffice.ScopeConversation{}, in_proj, m_grp, m_conv) == m_conv : Bool}
+  {VOffice.room_in_scope(VOffice.ScopeConversation{}, in_proj, in_grp, m_grp, m_conv) == m_conv : Bool}
 
 law vo_attention_precedes_all_other_states:
   for running: Bool
@@ -13148,13 +13207,14 @@ law vo_room_visible_is_subset_of_all_unfiltered:
   for s: VOffice.OfficeScopeKind
   for f: VOffice.OfficeFilterKind
   for in_proj: Bool
+  for in_grp: Bool
   for m_grp: Bool
   for m_conv: Bool
   for running: Bool
   for st: VOffice.OfficeRoomState
   {Bool.or(
-    Bool.not(VOffice.room_visible(s, f, in_proj, m_grp, m_conv, running, st)),
-    VOffice.room_visible(VOffice.ScopeAll{}, VOffice.FilterAll{}, in_proj, m_grp, m_conv, running, st),
+    Bool.not(VOffice.room_visible(s, f, in_proj, in_grp, m_grp, m_conv, running, st)),
+    VOffice.room_visible(VOffice.ScopeAll{}, VOffice.FilterAll{}, in_proj, in_grp, m_grp, m_conv, running, st),
   ) == True{} : Bool}
 
 law vo_lounge_only_in_unfiltered_all:
@@ -13170,6 +13230,16 @@ law vo_lounge_hidden_when_filtered_in_all:
 law vo_lounge_hidden_in_group_and_conv:
   for f: VOffice.OfficeFilterKind
   {Bool.or(VOffice.lounge_shown(VOffice.ScopeGroup{}, f), VOffice.lounge_shown(VOffice.ScopeConversation{}, f)) == False{} : Bool}
+
+law vo_lounge_hidden_in_macro_spaces:
+  for f: VOffice.OfficeFilterKind
+  {Bool.or(
+    Bool.or(
+      VOffice.lounge_shown(VOffice.ScopeMacroProjects{}, f),
+      VOffice.lounge_shown(VOffice.ScopeMacroGroups{}, f),
+    ),
+    VOffice.lounge_shown(VOffice.ScopeMacroStandalone{}, f),
+  ) == False{} : Bool}
 
 law vo_lounge_shown_in_all_unfiltered:
   {VOffice.lounge_shown(VOffice.ScopeAll{}, VOffice.FilterAll{}) == True{} : Bool}

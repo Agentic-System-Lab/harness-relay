@@ -189,10 +189,20 @@
 .vo-breadcrumbs {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   font-size: 12.5px;
   color: var(--muted);
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.vo-breadcrumbs::-webkit-scrollbar {
+  display: none;
 }
 
 .vo-crumb {
@@ -204,9 +214,28 @@
   color: var(--muted);
   font: inherit;
   padding: 2px 6px;
-  margin: -2px -6px;
+  margin: 0;
   border-radius: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+button.vo-crumb {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 3px 9px;
+  margin: 0;
   cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+button.vo-crumb:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--text) 28%, var(--border));
+  background: color-mix(in srgb, var(--text) 6%, var(--surface));
 }
 
 .vo-crumb svg {
@@ -215,21 +244,20 @@
   flex-shrink: 0;
 }
 
-.vo-crumb:hover {
-  color: var(--text);
-  background: var(--surface);
-}
-
 .vo-crumb.current {
   color: var(--text);
   font-weight: 600;
   cursor: default;
   background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  margin: 0;
 }
 
 .vo-crumb-sep {
   opacity: 0.55;
   user-select: none;
+  flex-shrink: 0;
 }
 
 .vo-title-row {
@@ -505,12 +533,18 @@
 
 /* --- SVG interactive room, zone & character styles ----------------------------- */
 
-.vo-zone-label-group {
+.vo-zone-label-group,
+.vo-macro-banner-btn {
   cursor: pointer;
 }
 
 .vo-zone-label-group:hover .vo-zone-pill {
   stroke: var(--text);
+}
+
+.vo-macro-banner-btn:hover text,
+.vo-macro-banner-btn:focus-visible text {
+  fill: var(--text);
 }
 
 .vo-room-group {
@@ -1077,22 +1111,10 @@
   .vo-breadcrumbs {
     flex-wrap: nowrap;
     min-width: 0;
-    overflow: hidden;
   }
 
-  .vo-crumb {
-    white-space: nowrap;
-    flex-shrink: 0;
-    margin: 0;
-    padding: 2px 4px;
-  }
-
-  .vo-crumb:not(:first-child) {
-    flex-shrink: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 220px;
+  button.vo-crumb {
+    padding: 3px 8px;
   }
 
   .vo-head-controls {

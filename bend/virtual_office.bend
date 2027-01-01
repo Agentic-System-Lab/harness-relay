@@ -14,6 +14,9 @@ import Base
 
 type OfficeScopeKind is Data:
   ScopeAll{}
+  ScopeMacroProjects{}
+  ScopeMacroGroups{}
+  ScopeMacroStandalone{}
   ScopeProject{}
   ScopeGroup{}
   ScopeConversation{}
@@ -58,21 +61,29 @@ def room_state_of(has_attention: Bool, running: Bool, last_status: LastStatusKin
 
 # Whether a room belongs to the selected scope (`sliceOfficeWorld` in `src/shared/virtualOffice.ts`).
 # - `in_project`: the room's group is a project (`group.task != undefined`)
+# - `in_group`: the room's group is a valid plain group (`group.task == undefined`)
 # - `matches_group`: the room's `groupId` equals the target scope's `groupId`
 # - `matches_conv`: the room's `id` equals the target scope's `convId`
 def room_in_scope(
   scope: OfficeScopeKind,
   in_project: Bool,
+  in_group: Bool,
   matches_group: Bool,
   matches_conv: Bool,
 ) -> Bool:
   match scope:
     case ScopeAll{}:
       True{}
+    case ScopeMacroProjects{}:
+      in_project
+    case ScopeMacroGroups{}:
+      Bool.and(Bool.not(in_project), in_group)
+    case ScopeMacroStandalone{}:
+      Bool.and(Bool.not(in_project), Bool.not(in_group))
     case ScopeProject{}:
       Bool.and(in_project, matches_group)
     case ScopeGroup{}:
-      Bool.and(Bool.not(in_project), matches_group)
+      Bool.and(Bool.and(Bool.not(in_project), in_group), matches_group)
     case ScopeConversation{}:
       matches_conv
 
@@ -110,6 +121,7 @@ def room_visible(
   scope: OfficeScopeKind,
   filter: OfficeFilterKind,
   in_project: Bool,
+  in_group: Bool,
   matches_group: Bool,
   matches_conv: Bool,
   running: Bool,
@@ -120,10 +132,16 @@ def room_visible(
       matches_conv
     case ScopeAll{}:
       room_matches_filter(filter, running, state)
+    case ScopeMacroProjects{}:
+      Bool.and(in_project, room_matches_filter(filter, running, state))
+    case ScopeMacroGroups{}:
+      Bool.and(Bool.and(Bool.not(in_project), in_group), room_matches_filter(filter, running, state))
+    case ScopeMacroStandalone{}:
+      Bool.and(Bool.and(Bool.not(in_project), Bool.not(in_group)), room_matches_filter(filter, running, state))
     case ScopeProject{}:
       Bool.and(Bool.and(in_project, matches_group), room_matches_filter(filter, running, state))
     case ScopeGroup{}:
-      Bool.and(Bool.and(Bool.not(in_project), matches_group), room_matches_filter(filter, running, state))
+      Bool.and(Bool.and(Bool.and(Bool.not(in_project), in_group), matches_group), room_matches_filter(filter, running, state))
 
 # Whether the campus Break Lounge is displayed (`showLounge` in `sliceOfficeWorld`).
 def lounge_shown(scope: OfficeScopeKind, filter: OfficeFilterKind) -> Bool:
@@ -136,6 +154,12 @@ def lounge_shown(scope: OfficeScopeKind, filter: OfficeFilterKind) -> Bool:
           False{}
         case FilterNeedsUser{}:
           False{}
+    case ScopeMacroProjects{}:
+      False{}
+    case ScopeMacroGroups{}:
+      False{}
+    case ScopeMacroStandalone{}:
+      False{}
     case ScopeProject{}:
       False{}
     case ScopeGroup{}:

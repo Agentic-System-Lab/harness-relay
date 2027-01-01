@@ -10745,9 +10745,16 @@ export type VirtualOfficeRoomState = 'needs-user' | 'working' | 'error' | 'done'
 export type VirtualOfficeAttentionKind =
   'approval' | 'confirm-team' | 'asking' | 'blocked' | 'handed-back' | 'policy-handoff' | 'reply-error';
 
+/** Top-level permanent wing inside the unified virtual office campus. */
+export type VirtualOfficeMacroKind = 'projects' | 'groups' | 'standalone';
+
 /** Which subset of the unified virtual office campus is shown. */
 export type VirtualOfficeScope =
-  { kind: 'all' } | { kind: 'project'; groupId: string } | { kind: 'group'; groupId: string } | { kind: 'conversation'; convId: string };
+  | { kind: 'all' }
+  | { kind: 'macro'; macro: VirtualOfficeMacroKind }
+  | { kind: 'project'; groupId: string }
+  | { kind: 'group'; groupId: string }
+  | { kind: 'conversation'; convId: string };
 
 /** Quick status filter on the virtual office floor. */
 export type VirtualOfficeFilter = 'all' | 'working' | 'needs-user';
