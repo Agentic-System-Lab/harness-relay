@@ -14252,17 +14252,21 @@ export class Orchestrator {
       let attention: VirtualOfficeAttentionKind | undefined;
       if (s.waiting) attention = 'approval';
       else if (s.confirmTeam) attention = 'confirm-team';
-      else if (s.asking) attention = 'asking';
-      else if (s.blocked) attention = 'blocked';
-      else if (s.handedBack) attention = 'handed-back';
-      else if (s.policyHandoff) attention = 'policy-handoff';
+      else if (!s.running && s.asking) attention = 'asking';
+      else if (!s.running && s.blocked) attention = 'blocked';
+      else if (!s.running && s.policyHandoff) attention = 'policy-handoff';
+      else if (!s.running && s.handedBack) attention = 'handed-back';
+      else if (!s.running && !s.lastSilent && (s.failedReply ?? s.lastStatus === 'error')) attention = 'reply-error';
 
+      const anyErrorAgent = attention === 'reply-error' && rawAgents.some((a) => statuses?.get(a.id) === 'error');
       const agents: VirtualOfficeMember[] = rawAgents.map((a) => {
         const working = Boolean(activeSet?.has(a.id));
         const msgStatus = statuses?.get(a.id);
         let state: VirtualOfficeAgentState = 'idle';
         if (working) state = 'working';
-        else if (attention && a.id === speakers?.lastSpeakerId) state = 'needs-user';
+        else if (attention === 'reply-error' && (msgStatus === 'error' || (!anyErrorAgent && a.id === speakers?.lastSpeakerId)))
+          state = 'needs-user';
+        else if (attention && attention !== 'reply-error' && a.id === speakers?.lastSpeakerId) state = 'needs-user';
         else if (msgStatus === 'error') state = 'error';
         else if (msgStatus === 'done') state = 'done';
         const activity = working ? tools?.get(a.id) : undefined;
@@ -14366,6 +14370,31 @@ export class Orchestrator {
       summary: e.summary,
       expiredAt: e.expiredAt,
     }));
+    const replyErrors: Record<string, string> = {};
+    for (const c of conversations) {
+      if (c.running || c.lastSilent || needsOf(c)) continue;
+      if (!(c.failedReply ?? c.lastStatus === 'error')) continue;
+      const full = this.store.get(c.id);
+      if (!full) continue;
+      let errLine: string | undefined;
+      const seenAgents = new Set<string>();
+      for (let i = full.messages.length - 1; i >= 0; i--) {
+        const m = full.messages[i]!;
+        if (m.author.kind === 'user') break;
+        if (m.author.kind !== 'agent') continue;
+        const authorAgentId = m.author.agentId;
+        const key = authorAgentId ?? '';
+        if (seenAgents.has(key)) continue;
+        seenAgents.add(key);
+        if (m.status === 'error' && !m.silent && m.limitRetryAt === undefined) {
+          const who = m.agentName ?? full.agents.find((a) => a.id === authorAgentId)?.name;
+          const why = m.error?.trim();
+          errLine = who && why ? `${who}: ${why}` : why || who;
+          break;
+        }
+      }
+      if (errLine) replyErrors[c.id] = errLine;
+    }
 
     return buildAttention(
       {
@@ -14376,6 +14405,7 @@ export class Orchestrator {
         briefs,
         ledgerPending,
         expiredApprovals,
+        ...(Object.keys(replyErrors).length ? { replyErrors } : {}),
         ...(memoryReview ? { memoryReview } : {}),
         ...(skillReview?.length ? { skillReview } : {}),
       },

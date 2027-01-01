@@ -110,10 +110,15 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
     await expect(page.locator('.vo-project-embed .vo-stage-shell')).toBeVisible();
     await expect(page.locator('.vo-project-embed .vo-room-group')).toHaveCount(1);
 
-    // 5. Verify zero horizontal overflow and mobile same-row header alignment across Desktop (1280),
+    // 5. Verify zero horizontal overflow, root icon-in-heading (no redundant All HQ breadcrumb),
+    // explicit dropdown chevron, and equal select/filter height across Desktop (1280),
     // Tablet (820), and Mobile (390 / 360 / 320), Light & Dark.
     await page.goto(`${relay.base}/#/office`);
     await expect(page.locator('.vo-svg')).toBeVisible();
+    await expect(page.locator('.vo-breadcrumbs')).toHaveCount(0);
+    await expect(page.locator('.vo-title-heading svg')).toBeVisible();
+    await expect(page.locator('.vo-scope-select-chevron')).toBeVisible();
+
     for (const theme of ['light', 'dark'] as const) {
       await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
       for (const vp of [
@@ -127,29 +132,32 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         expect(overflow, `horizontal overflow (${theme}) at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
 
+        const selectBox = await page.locator('.vo-scope-select').boundingBox();
+        const filterBox = await page.locator('.vo-filter-group').boundingBox();
+        expect(selectBox, `select box at ${vp.width}`).not.toBeNull();
+        expect(filterBox, `filter box at ${vp.width}`).not.toBeNull();
+        expect(Math.abs(selectBox!.height - filterBox!.height), `equal select/filter height at ${vp.width}`).toBeLessThanOrEqual(1);
+        expect(filterBox!.x, `filter right of select at ${vp.width}`).toBeGreaterThanOrEqual(selectBox!.x + selectBox!.width - 1);
+        expect(filterBox!.x + filterBox!.width, `filter within viewport at ${vp.width}`).toBeLessThanOrEqual(vp.width + 1);
+        const selectMid = selectBox!.y + selectBox!.height / 2;
+        const filterMid = filterBox!.y + filterBox!.height / 2;
+        expect(Math.abs(filterMid - selectMid), `select-filter vertical center at ${vp.width}`).toBeLessThanOrEqual(1);
+
         if (vp.width <= 820) {
-          const crumbBox = await page.locator('.vo-breadcrumbs .vo-crumb').first().boundingBox();
-          const selectBox = await page.locator('.vo-scope-select').boundingBox();
-          const filterBox = await page.locator('.vo-filter-group').boundingBox();
-          expect(crumbBox, `crumb box at ${vp.width}`).not.toBeNull();
-          expect(selectBox, `select box at ${vp.width}`).not.toBeNull();
-          expect(filterBox, `filter box at ${vp.width}`).not.toBeNull();
-          // Controls sit to the right of "All HQ / 全區總部" on the same row, vertically centered.
-          expect(selectBox!.x, `select right of crumb at ${vp.width}`).toBeGreaterThanOrEqual(crumbBox!.x + crumbBox!.width - 1);
-          expect(filterBox!.x, `filter right of select at ${vp.width}`).toBeGreaterThanOrEqual(selectBox!.x + selectBox!.width - 1);
-          const crumbMid = crumbBox!.y + crumbBox!.height / 2;
-          const selectMid = selectBox!.y + selectBox!.height / 2;
-          const filterMid = filterBox!.y + filterBox!.height / 2;
-          expect(Math.abs(selectMid - crumbMid), `select-crumb vertical center at ${vp.width}`).toBeLessThanOrEqual(1.5);
-          expect(Math.abs(filterMid - crumbMid), `filter-crumb vertical center at ${vp.width}`).toBeLessThanOrEqual(1.5);
-          expect(filterBox!.x + filterBox!.width, `filter within viewport at ${vp.width}`).toBeLessThanOrEqual(vp.width + 1);
+          const menuBox = await page.locator('.menu-button').boundingBox();
+          const titleBox = await page.locator('.vo-title-heading').boundingBox();
+          expect(menuBox, `menu button at ${vp.width}`).not.toBeNull();
+          expect(titleBox, `title heading at ${vp.width}`).not.toBeNull();
+          // Title clears the floating menu button horizontally without overlap.
+          expect(titleBox!.x, `title clears menu button at ${vp.width}`).toBeGreaterThanOrEqual(menuBox!.x + menuBox!.width + 2);
         }
       }
     }
 
-    // Also verify zero horizontal overflow on a project sub-scope at narrow mobile widths.
+    // Also verify zero horizontal overflow on a project sub-scope at narrow mobile widths (with breadcrumbs shown).
     await page.goto(`${relay.base}/#/office/project/${encodeURIComponent(projGroup.id)}`);
     await expect(page.locator('.vo-room-group')).toHaveCount(1);
+    await expect(page.locator('.vo-breadcrumbs .vo-crumb').first()).toBeVisible();
     for (const vp of [
       { width: 390, height: 844 },
       { width: 320, height: 640 },
@@ -164,7 +172,7 @@ test.describe('Agent Virtual Office (2.5D Isometric Studio)', () => {
 test.describe('Agent Virtual Office — mobile touch header alignment', () => {
   test.use({ hasTouch: true, isMobile: true });
 
-  test('places scope select and filters on the same row to the right of All HQ in both en and zh-TW with >= 44px touch targets', async ({
+  test('renders icon beside title, equal-height dropdown and filter controls, and >= 44px touch targets in en and zh-TW', async ({
     page,
     relay,
   }) => {
@@ -182,7 +190,11 @@ test.describe('Agent Virtual Office — mobile touch header alignment', () => {
       );
       await page.reload();
       await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
-      await expect(page.locator('.vo-breadcrumbs .vo-crumb').first()).toBeVisible();
+      await expect(page.locator('.vo-breadcrumbs')).toHaveCount(0);
+      await expect(page.locator('.vo-title-heading svg')).toBeVisible();
+      await expect(page.locator('.vo-scope-select option[value="all"]')).toHaveText(lang === 'zh-TW' ? '全部空間' : 'All spaces');
+      await expect(page.locator('.vo-filter-btn.is-warn')).toHaveText(lang === 'zh-TW' ? '需要你處理' : 'Needs you');
+      await expect(page.locator('.vo-scope-select-chevron')).toBeVisible();
 
       for (const vp of [
         { width: 412, height: 915 },
@@ -194,28 +206,30 @@ test.describe('Agent Virtual Office — mobile touch header alignment', () => {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         expect(overflow, `touch overflow (${lang}/${theme}) at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(1);
 
-        const crumbBox = await page.locator('.vo-breadcrumbs .vo-crumb').first().boundingBox();
+        const menuBox = await page.locator('.menu-button').boundingBox();
+        const titleBox = await page.locator('.vo-title-heading').boundingBox();
         const selectBox = await page.locator('.vo-scope-select').boundingBox();
         const filterBox = await page.locator('.vo-filter-group').boundingBox();
         const filterBtnBox = await page.locator('.vo-filter-btn').first().boundingBox();
-        expect(crumbBox).not.toBeNull();
+        expect(menuBox).not.toBeNull();
+        expect(titleBox).not.toBeNull();
         expect(selectBox).not.toBeNull();
         expect(filterBox).not.toBeNull();
         expect(filterBtnBox).not.toBeNull();
 
-        expect(crumbBox!.height, `crumb touch height (${lang}) at ${vp.width}`).toBeGreaterThanOrEqual(44);
+        expect(titleBox!.x, `title clears menu button (${lang}) at ${vp.width}`).toBeGreaterThanOrEqual(menuBox!.x + menuBox!.width + 2);
         expect(selectBox!.height, `select touch height (${lang}) at ${vp.width}`).toBeGreaterThanOrEqual(44);
         expect(filterBtnBox!.height, `filter btn touch height (${lang}) at ${vp.width}`).toBeGreaterThanOrEqual(44);
+        expect(Math.abs(selectBox!.height - filterBox!.height), `equal select/filter height (${lang}) at ${vp.width}`).toBeLessThanOrEqual(
+          1,
+        );
 
-        expect(selectBox!.x, `select right of crumb (${lang}) at ${vp.width}`).toBeGreaterThanOrEqual(crumbBox!.x + crumbBox!.width - 1);
         expect(filterBox!.x, `filter right of select (${lang}) at ${vp.width}`).toBeGreaterThanOrEqual(selectBox!.x + selectBox!.width - 1);
         expect(filterBox!.x + filterBox!.width, `filter inside viewport (${lang}) at ${vp.width}`).toBeLessThanOrEqual(vp.width + 1);
 
-        const crumbMid = crumbBox!.y + crumbBox!.height / 2;
         const selectMid = selectBox!.y + selectBox!.height / 2;
         const filterMid = filterBox!.y + filterBox!.height / 2;
-        expect(Math.abs(selectMid - crumbMid), `select-crumb center (${lang}) at ${vp.width}`).toBeLessThanOrEqual(1.5);
-        expect(Math.abs(filterMid - crumbMid), `filter-crumb center (${lang}) at ${vp.width}`).toBeLessThanOrEqual(1.5);
+        expect(Math.abs(filterMid - selectMid), `select-filter center (${lang}) at ${vp.width}`).toBeLessThanOrEqual(1);
       }
     }
   });

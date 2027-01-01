@@ -13,7 +13,7 @@ import { api } from '../api';
 import { navigate } from '../App';
 import { useT } from '../i18n';
 import { hashFor } from '../route';
-import { ArrowUpRightIcon, OfficeIcon } from './icons';
+import { ArrowUpRightIcon, ChevronIcon, OfficeIcon } from './icons';
 import { Loading } from './Loading';
 import { MemberIdentity } from './MemberAvatar';
 import { VirtualOfficeStage } from './VirtualOfficeStage';
@@ -64,7 +64,10 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
   const convSignature = useMemo(
     () =>
       conversations
-        .map((c) => `${c.id}:${c.updatedAt}:${c.running ? 1 : 0}:${c.waiting ? 1 : 0}:${c.asking ? 1 : 0}:${c.confirmTeam ? 1 : 0}`)
+        .map(
+          (c) =>
+            `${c.id}:${c.updatedAt}:${c.running ? 1 : 0}:${c.waiting ? 1 : 0}:${c.asking ? 1 : 0}:${c.confirmTeam ? 1 : 0}:${c.failedReply ? 1 : 0}:${c.lastStatus ?? ''}`,
+        )
         .join('|'),
     [conversations],
   );
@@ -167,57 +170,58 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
       <header className="vo-head">
         <div className="vo-head-top" data-scope={scope.kind}>
           <div className="vo-head-title-block">
-            <nav className="vo-breadcrumbs" aria-label={o.title}>
-              <button
-                type="button"
-                className={`vo-crumb${scope.kind === 'all' ? ' current' : ''}`}
-                onClick={() => navigate({ page: 'office', scope: { kind: 'all' } })}
-              >
-                <OfficeIcon size={14} />
-                <span>{o.backToAll}</span>
-              </button>
-              {scope.kind === 'project' && (
-                <>
-                  <span className="vo-crumb-sep" aria-hidden="true">
-                    ›
-                  </span>
-                  <span className="vo-crumb current">
-                    {o.projectSuite} · {scopeName}
-                  </span>
-                </>
-              )}
-              {scope.kind === 'group' && (
-                <>
-                  <span className="vo-crumb-sep" aria-hidden="true">
-                    ›
-                  </span>
-                  <span className="vo-crumb current">
-                    {o.groupWing} · {scopeName}
-                  </span>
-                </>
-              )}
-              {scope.kind === 'conversation' && sliced?.parentZone && (
-                <>
-                  <span className="vo-crumb-sep" aria-hidden="true">
-                    ›
-                  </span>
-                  {sliced.parentZone.kind === 'other' ? (
-                    <span className="vo-crumb">{o.openStudio}</span>
-                  ) : (
-                    <button type="button" className="vo-crumb" onClick={() => onEnterZone(sliced.parentZone!)}>
-                      {sliced.parentZone.name}
-                    </button>
-                  )}
-                  <span className="vo-crumb-sep" aria-hidden="true">
-                    ›
-                  </span>
-                  <span className="vo-crumb current">{scopeName}</span>
-                </>
-              )}
-            </nav>
+            {scope.kind !== 'all' && (
+              <nav className="vo-breadcrumbs" aria-label={o.title}>
+                <button type="button" className="vo-crumb" onClick={() => navigate({ page: 'office', scope: { kind: 'all' } })}>
+                  <OfficeIcon size={14} />
+                  <span>{o.title}</span>
+                </button>
+                {scope.kind === 'project' && (
+                  <>
+                    <span className="vo-crumb-sep" aria-hidden="true">
+                      ›
+                    </span>
+                    <span className="vo-crumb current">
+                      {o.projectSuite} · {scopeName}
+                    </span>
+                  </>
+                )}
+                {scope.kind === 'group' && (
+                  <>
+                    <span className="vo-crumb-sep" aria-hidden="true">
+                      ›
+                    </span>
+                    <span className="vo-crumb current">
+                      {o.groupWing} · {scopeName}
+                    </span>
+                  </>
+                )}
+                {scope.kind === 'conversation' && sliced?.parentZone && (
+                  <>
+                    <span className="vo-crumb-sep" aria-hidden="true">
+                      ›
+                    </span>
+                    {sliced.parentZone.kind === 'other' ? (
+                      <span className="vo-crumb">{o.openStudio}</span>
+                    ) : (
+                      <button type="button" className="vo-crumb" onClick={() => onEnterZone(sliced.parentZone!)}>
+                        {sliced.parentZone.name}
+                      </button>
+                    )}
+                    <span className="vo-crumb-sep" aria-hidden="true">
+                      ›
+                    </span>
+                    <span className="vo-crumb current">{scopeName}</span>
+                  </>
+                )}
+              </nav>
+            )}
 
             <div className="vo-title-row">
-              <h1>{scope.kind === 'all' ? o.title : scopeName}</h1>
+              <h1 className="vo-title-heading">
+                {scope.kind === 'all' && <OfficeIcon size={20} />}
+                <span>{scope.kind === 'all' ? o.title : scopeName}</span>
+              </h1>
               {sliced && (
                 <span className="vo-stats">
                   {o.stats(sliced.summary.totalRooms, sliced.summary.workingRooms, sliced.summary.needsUserRooms)}
@@ -228,37 +232,42 @@ export function VirtualOfficePage({ scope, conversations, groups, providers }: V
           </div>
 
           <div className="vo-head-controls">
-            <select
-              className="vo-scope-select"
-              aria-label={o.title}
-              value={scopeSelectValue}
-              onChange={(e) => onScopeSelect(e.target.value)}
-            >
-              {scope.kind === 'conversation' && (
-                <option value={`conv:${scope.convId}`} hidden>
-                  {scopeName}
-                </option>
-              )}
-              <option value="all">{o.allSpace}</option>
-              {projectZones.length > 0 && (
-                <optgroup label={o.projectSuite}>
-                  {projectZones.map((z) => (
-                    <option key={z.id} value={`project:${z.id}`}>
-                      {z.name} ({z.rooms.length})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {groupZones.length > 0 && (
-                <optgroup label={o.groupWing}>
-                  {groupZones.map((z) => (
-                    <option key={z.id} value={`group:${z.id}`}>
-                      {z.name} ({z.rooms.length})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
+            <div className="vo-scope-select-wrap">
+              <select
+                className="vo-scope-select"
+                aria-label={o.title}
+                value={scopeSelectValue}
+                onChange={(e) => onScopeSelect(e.target.value)}
+              >
+                {scope.kind === 'conversation' && (
+                  <option value={`conv:${scope.convId}`} hidden>
+                    {scopeName}
+                  </option>
+                )}
+                <option value="all">{o.allSpace}</option>
+                {projectZones.length > 0 && (
+                  <optgroup label={o.projectSuite}>
+                    {projectZones.map((z) => (
+                      <option key={z.id} value={`project:${z.id}`}>
+                        {z.name} ({z.rooms.length})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupZones.length > 0 && (
+                  <optgroup label={o.groupWing}>
+                    {groupZones.map((z) => (
+                      <option key={z.id} value={`group:${z.id}`}>
+                        {z.name} ({z.rooms.length})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              <span className="vo-scope-select-chevron" aria-hidden="true">
+                <ChevronIcon size={14} />
+              </span>
+            </div>
 
             {scope.kind !== 'conversation' && (
               <div className="vo-filter-group" role="radiogroup" aria-label={o.title}>

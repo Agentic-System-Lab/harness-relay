@@ -1473,6 +1473,24 @@ function hasPendingPolicyHandoff(messages: readonly ChatMessage[]): boolean {
   return false;
 }
 
+/**
+ * Whether any agent's latest reply in the current round (since the latest user message) ended with an error,
+ * was not kept quiet, and has no pending automatic `usage_reset` retry timer.
+ */
+function hasFailedRoundReply(messages: readonly ChatMessage[], limitRetryIds: ReadonlySet<string>): boolean {
+  const seenAgents = new Set<string>();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.author.kind === 'user') break;
+    if (m.author.kind !== 'agent') continue;
+    const key = m.author.agentId ?? '';
+    if (seenAgents.has(key)) continue;
+    seenAgents.add(key);
+    if (m.status === 'error' && !m.silent && !limitRetryIds.has(m.id)) return true;
+  }
+  return false;
+}
+
 /** The latest agent reply's id and status, from memory when the conversation is open (it may be streaming). */
 function statusOf(
   live: Conversation | undefined,
@@ -2318,6 +2336,34 @@ export class Store {
           .all() as { conversation_id: string }[]
       ).map((r) => r.conversation_id),
     );
+    // Conversations where at least one member's latest reply in the current round ended with an error,
+    // was not kept quiet, and has no pending automatic `usage_reset` retry timer.
+    const failedRoundReplies = new Set(
+      (
+        this.db
+          .prepare(
+            `SELECT DISTINCT m.conversation_id
+             FROM (SELECT conversation_id, MAX(CASE WHEN author_kind = 'user' THEN seq END) AS u FROM messages GROUP BY conversation_id) c
+             JOIN (
+               SELECT conversation_id, COALESCE(agent_id, '') AS aid, MAX(seq) AS seq
+               FROM messages
+               WHERE author_kind = 'agent'
+               GROUP BY conversation_id, COALESCE(agent_id, '')
+             ) latest ON latest.conversation_id = c.conversation_id AND latest.seq > COALESCE(c.u, -1)
+             JOIN messages m ON m.conversation_id = latest.conversation_id AND m.seq = latest.seq
+             WHERE m.status = 'error' AND (m.silent IS NULL OR m.silent = '')
+               AND NOT EXISTS (
+                 SELECT 1 FROM durable_timers t
+                 WHERE t.conversation_id = m.conversation_id
+                   AND t.kind = 'usage_reset'
+                   AND t.status IN ('pending', 'claimed')
+                   AND json_valid(t.payload)
+                   AND json_extract(t.payload, '$.messageId') = m.id
+               )`,
+          )
+          .all() as { conversation_id: string }[]
+      ).map((r) => r.conversation_id),
+    );
     const schedules = new Map(
       (
         this.db.prepare('SELECT conversation_id, enabled, next_run_at, last_result, time_zone, repeat, watch FROM schedules').all() as Pick<
@@ -2399,6 +2445,10 @@ export class Store {
           : 'initial';
         const completedDiscovery = discoveryIsCompleted(isDiscovery, discMode, isRunning || isWaiting || hasQueued);
         const { blocked: rawBlocked, ...restStatus } = statusOf(live, lastStatus.get(r.id));
+        const rawFailedReply = live
+          ? hasFailedRoundReply(live.messages, new Set(this.durable.limitRetries(r.id).keys()))
+          : failedRoundReplies.has(r.id);
+        const failedReply = !completedDiscovery && rawFailedReply;
         return {
           id: r.id,
           title: live?.title ?? r.title,
@@ -2414,6 +2464,7 @@ export class Store {
           ...(!completedDiscovery && reviewUndone ? { reviewUndone } : {}),
           ...(!completedDiscovery && reviewUnshared ? { reviewUnshared: true } : {}),
           ...restStatus,
+          ...(failedReply ? { failedReply: true } : restStatus.lastStatus === 'error' ? { failedReply: false } : {}),
           ...(!completedDiscovery && rawBlocked ? { blocked: true } : {}),
           ...(!completedDiscovery && (live ? hasPendingPolicyHandoff(live.messages) : pendingPolicyHandoffs.has(r.id))
             ? { policyHandoff: true }

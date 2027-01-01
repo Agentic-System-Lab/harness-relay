@@ -239,6 +239,43 @@ describe('virtualOffice pure world & subset model', () => {
       ],
     };
     expect(buildLiveConversationRoom({ conv: policyConv, activeAgentIds: [] }).attention).toBe('policy-handoff');
+
+    // Unresolved failed reply in the latest round requires user intervention -> needs-user (`reply-error`).
+    const failedConv: Conversation = {
+      ...conv,
+      messages: [
+        { id: 'u1', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Run' }], createdAt: 100, status: 'done' },
+        {
+          id: 'm-err',
+          author: { kind: 'agent', agentId: 'ag-1' },
+          parts: [],
+          createdAt: 150,
+          status: 'error',
+          error: 'Process crashed',
+        },
+        { id: 'm-ok', author: { kind: 'agent', agentId: 'ag-2' }, parts: [{ type: 'text', text: 'Done' }], createdAt: 160, status: 'done' },
+      ],
+    };
+    const failedRoom = buildLiveConversationRoom({ conv: failedConv, activeAgentIds: [] });
+    expect(failedRoom.attention).toBe('reply-error');
+    expect(failedRoom.state).toBe('needs-user');
+    expect(failedRoom.agents.find((a) => a.id === 'ag-1')?.state).toBe('needs-user');
+    expect(failedRoom.agents.find((a) => a.id === 'ag-2')?.state).toBe('done');
+
+    // A failed reply with an automatic usage_reset retry timer does NOT require user intervention.
+    const autoRetryConv: Conversation = {
+      ...failedConv,
+      messages: [failedConv.messages[0]!, { ...failedConv.messages[1]!, limitRetryAt: Date.now() + 60_000 }],
+    };
+    expect(buildLiveConversationRoom({ conv: autoRetryConv, activeAgentIds: [] }).attention).toBeUndefined();
+
+    // While running, stale non-blocking pause/asking does NOT mark the room needs-user.
+    const runningPaused = buildLiveConversationRoom({
+      conv: { ...conv, pause: { mode: 'relay', askers: ['ag-1'], rest: [], participants: ['ag-1', 'ag-2'], round: 1, rounds: 1 } },
+      activeAgentIds: ['ag-1'],
+    });
+    expect(runningPaused.attention).toBeUndefined();
+    expect(runningPaused.state).toBe('working');
   });
 
   it('produces non-overlapping 2.5D isometric campus geometry and stays fast under large scale (60 rooms / 240 agents)', () => {
@@ -494,9 +531,36 @@ describe('GET /api/office HTTP API', () => {
     // Scoped to activeConvIds -> returns the live tool name from `p.tool_name`
     const activeMeta = store.virtualOfficeMeta([cLive.id]);
     expect(activeMeta.streamingTools.get(cLive.id)?.get('a-live')).toBe('edit_file');
-    // When no conversations are running -> skips streaming tool query altogether
-    const idleMeta = store.virtualOfficeMeta([]);
-    expect(idleMeta.streamingTools.size).toBe(0);
+    // Failed reply without auto-retry surfaces in GET /api/office as needs-user (`reply-error`).
+    const cFailed: Conversation = {
+      id: 'conv-failed',
+      title: 'Failed Turn Room',
+      createdAt: now - 400,
+      updatedAt: now,
+      agents: [{ id: 'a-fail', name: 'Grok', provider: 'grok', role: 'Analyst' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 2, permission: 'read-only', cwd },
+      messages: [
+        { id: 'u-fail', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Check' }], createdAt: now - 300, status: 'done' },
+        {
+          id: 'm-fail',
+          author: { kind: 'agent', agentId: 'a-fail' },
+          parts: [],
+          createdAt: now - 100,
+          status: 'error',
+          error: 'Exit 1',
+        },
+      ],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(cFailed);
+    const snapWithFail = (await (await app.request('/api/office', { method: 'GET', headers: HOST })).json()) as VirtualOfficeSnapshot;
+    const rFail = snapWithFail.rooms.find((r) => r.id === cFailed.id)!;
+    expect(rFail.attention).toBe('reply-error');
+    expect(rFail.state).toBe('needs-user');
+    expect(rFail.agents[0]?.state).toBe('needs-user');
+    const needsFiltered = sliceOfficeWorld(buildUnifiedOffice(snapWithFail), { kind: 'all' }, 'needs-user');
+    expect(needsFiltered.zones.flatMap((z) => z.rooms.map((r) => r.id))).toContain(cFailed.id);
   });
 
   it('rejects unauthenticated requests when auth middleware is enabled', async () => {

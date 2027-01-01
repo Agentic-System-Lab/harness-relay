@@ -246,9 +246,11 @@ test.describe('the guided tour', () => {
     // The chat's computer is new since then: unread, not updated.
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
-    await expect(tour(page)).toContainText('Follow replies, listen, or stop; use Search or Ask lead to check progress.');
+    await expect(tour(page)).toContainText('Follow replies, open Virtual Office, Search, or Ask lead.');
     await expect(tour(page)).toContainText('Pin chats, groups & projects and drag to reorder them.');
     await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
+    await expect(tour(page).getByRole('link', { name: 'Open Virtual Office' })).toHaveAttribute('href', /#\/office$/);
+    await expect(tour(page).getByRole('link', { name: 'Open background jobs' })).toHaveAttribute('href', /#\/settings\/tools\/jobs$/);
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
     await expect(tour(page)).toContainText('Listen to replies');
@@ -267,15 +269,16 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
     await expect(tour(page).getByRole('link', { name: 'Install Cua' })).toHaveAttribute('href', /#\/settings\/apps\/computer$/);
-    // Projects: multi-folder support, scope clarification, verified cards, ledger, cross-project links & semi-auto lead relays, lead ask, project sharing, and auto-advance.
+    // Projects: multi-folder support, scope clarification, Map/Office/List views, cards, ledger, cross-project links, lead ask, project sharing, and auto-advance.
     await listed(page, 'Projects').click();
     await expect(tour(page)).toContainText('Share primary & extra folders');
-    await expect(tour(page)).toContainText('clarify scope plainly');
-    await expect(tour(page)).toContainText('skim tech defaults');
-    await expect(tour(page)).toContainText('verified cards & ledger');
-    await expect(tour(page)).toContainText('link projects for lead relays');
+    await expect(tour(page)).toContainText('clarify scope');
+    await expect(tour(page)).toContainText('switch Map/Office/List views');
+    await expect(tour(page)).toContainText('track cards & ledger');
+    await expect(tour(page)).toContainText('link projects');
     await expect(tour(page)).toContainText('ask the lead, or share');
     await expect(tour(page)).toContainText('tasks auto-advance');
+    await expect(tour(page).getByRole('link', { name: 'New project' })).toHaveAttribute('href', /#\/new-project$/);
     // Automations: schedules, mail, files, inbound channels, quiet runs, cross-chat outbox in Inbox, and soft budgets.
     await listed(page, 'Automations').click();
     await expect(tour(page)).toContainText('inbound channels');

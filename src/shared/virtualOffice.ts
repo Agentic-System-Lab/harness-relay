@@ -346,17 +346,35 @@ export function buildLiveConversationRoom(input: {
   const activeSet = new Set(activeAgentIds);
   const running = activeSet.size > 0;
 
-  // Determine attention kind from live conversation state (matching Orchestrator.virtualOffice precedence).
+  // Determine attention kind from live conversation state (matching Orchestrator.virtualOffice precedence:
+  // strictly states that require user intervention before the conversation can proceed).
   let attention: VirtualOfficeAttentionKind | undefined;
   const lastAgentMsg = [...conv.messages].reverse().find((m) => m.author.kind === 'agent');
   const awaitingPlan = conv.messages.some((m) => m.plan?.awaitingConfirmation);
   const pendingPolicyHandoff = conv.messages.some((m) => m.parts.some((p) => p.type === 'member-handoff' && p.status === 'pending'));
+  let hasFailedRoundReply = false;
+  if (!running) {
+    const seenAgents = new Set<string>();
+    for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
+      const m = conv.messages[i]!;
+      if (m.author.kind === 'user') break;
+      if (m.author.kind !== 'agent') continue;
+      const key = m.author.agentId ?? '';
+      if (seenAgents.has(key)) continue;
+      seenAgents.add(key);
+      if (m.status === 'error' && !m.silent && m.limitRetryAt === undefined) {
+        hasFailedRoundReply = true;
+        break;
+      }
+    }
+  }
   if (waitingApproval) attention = 'approval';
   else if (awaitingPlan) attention = 'confirm-team';
-  else if (conv.pause) attention = 'asking';
-  else if (lastAgentMsg?.parts.some((p) => p.type === 'progress' && p.status === 'blocked')) attention = 'blocked';
-  else if (!running && handBackReason(conv.messages)) attention = 'handed-back';
+  else if (!running && conv.pause) attention = 'asking';
+  else if (!running && lastAgentMsg?.parts.some((p) => p.type === 'progress' && p.status === 'blocked')) attention = 'blocked';
   else if (!running && pendingPolicyHandoff) attention = 'policy-handoff';
+  else if (!running && handBackReason(conv.messages)) attention = 'handed-back';
+  else if (!running && !lastAgentMsg?.silent && hasFailedRoundReply) attention = 'reply-error';
 
   // Find latest 2 distinct agent speakers for relay/handoff visualization.
   const speakers: string[] = [];
@@ -388,12 +406,14 @@ export function buildLiveConversationRoom(input: {
     }
   }
 
+  const anyErrorAgent = attention === 'reply-error' && conv.agents.some((a) => statusByAgent.get(a.id) === 'error');
   const agents: VirtualOfficeMember[] = conv.agents.map((a) => {
     const isWorking = activeSet.has(a.id);
     const msgStatus = statusByAgent.get(a.id);
     let state: VirtualOfficeAgentState = 'idle';
     if (isWorking) state = 'working';
-    else if (attention && a.id === lastSpeakerId) state = 'needs-user';
+    else if (attention === 'reply-error' && (msgStatus === 'error' || (!anyErrorAgent && a.id === lastSpeakerId))) state = 'needs-user';
+    else if (attention && attention !== 'reply-error' && a.id === lastSpeakerId) state = 'needs-user';
     else if (msgStatus === 'error') state = 'error';
     else if (msgStatus === 'done') state = 'done';
     return {

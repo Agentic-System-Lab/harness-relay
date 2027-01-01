@@ -6267,6 +6267,12 @@ export interface ConversationSummary {
   /** How the latest agent reply ended (absent before the first one). */
   lastStatus?: MessageStatus;
   /**
+   * Whether any member's latest reply in the current round (since the latest user message) ended with an
+   * error and has no pending automatic `usage_reset` retry timer, requiring the user to retry or intervene.
+   * Explicitly `false` when `lastStatus === 'error'` is suppressed (auto-retrying or completed discovery).
+   */
+  failedReply?: boolean;
+  /**
    * The latest agent reply's id: another one since the last look means the team replied, also in a
    * run shorter than the time between two looks (the alerts, `src/shared/notify.ts`).
    */
@@ -10735,8 +10741,9 @@ export type VirtualOfficeAgentState = 'working' | 'needs-user' | 'done' | 'error
 /** Visual urgency / activity state of a conversation room inside the virtual office. */
 export type VirtualOfficeRoomState = 'needs-user' | 'working' | 'error' | 'done' | 'idle';
 
-/** Reason a room needs the user's attention inside the virtual office. */
-export type VirtualOfficeAttentionKind = 'approval' | 'confirm-team' | 'asking' | 'blocked' | 'handed-back' | 'policy-handoff';
+/** Reason a room needs the user's attention inside the virtual office (strictly user-intervention-required states). */
+export type VirtualOfficeAttentionKind =
+  'approval' | 'confirm-team' | 'asking' | 'blocked' | 'handed-back' | 'policy-handoff' | 'reply-error';
 
 /** Which subset of the unified virtual office campus is shown. */
 export type VirtualOfficeScope =

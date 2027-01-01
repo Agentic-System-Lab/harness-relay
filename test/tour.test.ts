@@ -72,8 +72,10 @@ describe('guided tour', () => {
     }
     // Mindset topic opens the team workflow playbooks UI on Home.
     expect(TOPIC_LINKS.mindset).toEqual({ href: '#/', homeWorkflows: true });
-    // While the team works: the tool library's Background jobs row itself.
-    expect(TOPIC_LINKS.team).toEqual({ href: '#/settings/tools/jobs', item: 'jobs' });
+    // While the team works: Virtual Office HQ and the tool library's Background jobs row itself.
+    expect(TOPIC_LINKS.team).toEqual([{ href: '#/office' }, { href: '#/settings/tools/jobs', item: 'jobs' }]);
+    // Projects: New project flow.
+    expect(TOPIC_LINKS.tasks).toEqual({ href: '#/new-project' });
     expect(TOPIC_LINKS.computer).toEqual({ href: '#/settings/apps/computer', item: 'computer' });
     expect(TOPIC_LINKS.apps).toEqual({ href: '#/settings/apps', section: 'apps', anchor: 'recommended-tools' });
     expect(TOPIC_LINKS.labs).toEqual({ href: '#/settings/labs', section: 'labs' });
@@ -358,7 +360,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 102, fingerprint: 'ac3832671ec5' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 102, fingerprint: 'ebfd210077bc' });
     const mindsetIdx = TOUR_STEPS.findIndex((s) => s.id === 'mindset');
     expect(mindsetIdx).toBe(3);
     expect(en.tour.steps[mindsetIdx]!.body).toContain('sandboxed edits');
