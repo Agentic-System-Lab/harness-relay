@@ -417,8 +417,9 @@ function RelayApp() {
   const [newGroupToken, setNewGroupToken] = useState(0);
   /** Chat whose right-hand meeting panel (and optionally summary modal) should open on arrival. */
   const [openMeetingChat, setOpenMeetingChat] = useState<{ id: string; summarize?: boolean; token: number }>();
-  // A swipe right opens the drawer, a swipe left closes it; a wide screen closes it.
-  useSidebarDrawer(sidebarOpen, setSidebarOpen);
+  // A swipe right opens the drawer (disabled on Virtual Office so touch panning never opens it),
+  // a swipe left closes it, and a wide screen closes it.
+  useSidebarDrawer(sidebarOpen, setSidebarOpen, { allowOpen: route.page !== 'office' });
   /** Wide screens: the sidebar is collapsed (remembered in this browser). */
   const [collapsed, setCollapsedState] = useState(readCollapsed);
   const mobile = isIos(navigator) || /Android/.test(navigator.userAgent);

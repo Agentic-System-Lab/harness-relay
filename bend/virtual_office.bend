@@ -178,3 +178,61 @@ def reply_error_needs_user(
   last_silent: Bool,
 ) -> Bool:
   Bool.and(Bool.not(running), Bool.and(Bool.not(has_other_need), round_has_failed_reply))
+
+# Multi-floor office building partitioning (`partitionOfficeFloors` in `src/shared/virtualOffice.ts`):
+# - Non-conversation scopes with more than `OFFICE_MAX_ROOMS_PER_FLOOR` (50) rooms split into floors
+#   of at most 50 rooms each; single-conversation scopes never split into multiple floors.
+# - Opening a multi-floor scope starts on the lightweight Building Overview until the user picks a floor.
+# - Every floor in unfiltered `ScopeAll` keeps its own central Break Lounge (`floor_lounge_shown`).
+def multi_floor_enabled(scope: OfficeScopeKind, exceeds_floor_cap: Bool) -> Bool:
+  match scope:
+    case ScopeConversation{}:
+      False{}
+    case ScopeAll{}:
+      exceeds_floor_cap
+    case ScopeMacroProjects{}:
+      exceeds_floor_cap
+    case ScopeMacroGroups{}:
+      exceeds_floor_cap
+    case ScopeMacroStandalone{}:
+      exceeds_floor_cap
+    case ScopeProject{}:
+      exceeds_floor_cap
+    case ScopeGroup{}:
+      exceeds_floor_cap
+
+def building_overview_shown(multi_floor: Bool, has_selected_floor: Bool) -> Bool:
+  Bool.and(multi_floor, Bool.not(has_selected_floor))
+
+def floor_lounge_shown(scope: OfficeScopeKind, filter: OfficeFilterKind) -> Bool:
+  lounge_shown(scope, filter)
+
+# Screen-pixel adaptive Level of Detail (`computeOfficeLod` in `src/shared/virtualOffice.ts`):
+# - Single-room views and small offices (<= 16 rooms) always render at `LodFull`.
+# - Dense views (> 16 rooms) adapt by effective room CSS pixel width (`PxSmall` < 58, `PxMedium` < 112, `PxLarge` >= 112).
+type OfficeLodKind is Data:
+  LodOverview{}
+  LodMedium{}
+  LodFull{}
+
+type RoomPxBand is Data:
+  PxSmall{}
+  PxMedium{}
+  PxLarge{}
+
+def office_lod(is_single_room: Bool, is_small_office: Bool, px_band: RoomPxBand) -> OfficeLodKind:
+  match is_single_room:
+    case True{}:
+      LodFull{}
+    case False{}:
+      match is_small_office:
+        case True{}:
+          LodFull{}
+        case False{}:
+          match px_band:
+            case PxSmall{}:
+              LodOverview{}
+            case PxMedium{}:
+              LodMedium{}
+            case PxLarge{}:
+              LodFull{}

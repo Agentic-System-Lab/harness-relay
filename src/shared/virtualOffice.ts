@@ -506,6 +506,8 @@ export interface PositionedRoom {
   gy: number;
   gw: number;
   gd: number;
+  /** Precomputed 2D SVG bounding box (including walls, sprites, and room plates) for fast frustum culling. */
+  bounds: SvgRect;
   /** Normalized seat anchors inside the room for each agent (`u, v` in 0..1) plus deterministic stroll motion. */
   seats: { agent: VirtualOfficeMember; gx: number; gy: number; facing: 'se' | 'sw'; motion: AgentStrollMotion }[];
 }
@@ -516,6 +518,8 @@ export interface PositionedZone {
   gy: number;
   gw: number;
   gd: number;
+  /** Precomputed 2D SVG bounding box for fast frustum culling. */
+  bounds: SvgRect;
   rooms: PositionedRoom[];
 }
 
@@ -725,7 +729,7 @@ export function layoutIsometricCampus(sliced: SlicedOfficeWorld): IsometricCampu
 
   const sizeZone = (zone: OfficeZone) => {
     const count = Math.max(1, zone.rooms.length);
-    const cols = isSingleRoom ? 1 : Math.min(count <= 2 ? count : Math.ceil(Math.sqrt(count)), 3);
+    const cols = isSingleRoom ? 1 : count <= 2 ? count : Math.min(Math.ceil(Math.sqrt(count)), 8);
     const rows = Math.ceil(count / cols);
     const gw = zonePad * 2 + cols * roomW + (cols - 1) * roomGap;
     const gd = zonePad * 2 + rows * roomD + (rows - 1) * roomGap;
@@ -748,11 +752,20 @@ export function layoutIsometricCampus(sliced: SlicedOfficeWorld): IsometricCampu
         gy: ry,
         gw: roomW,
         gd: roomD,
+        bounds: isoBoxBounds2D(rx, ry, roomW, roomD, 2.3, 46),
         seats: roomAgentSeats(room, rx, ry, roomW, roomD, furnishing),
       };
     });
     positionedRooms.sort((a, b) => a.gx + a.gy - (b.gx + b.gy));
-    return { zone: item.zone, gx: zx, gy: zy, gw: item.gw, gd: item.gd, rooms: positionedRooms };
+    return {
+      zone: item.zone,
+      gx: zx,
+      gy: zy,
+      gw: item.gw,
+      gd: item.gd,
+      bounds: isoBoxBounds2D(zx, zy, item.gw, item.gd, 2.8, 56),
+      rooms: positionedRooms,
+    };
   };
 
   /** Pack child zones inside a dynamic macro-space container and return its footprint + relative offsets. */
@@ -847,8 +860,8 @@ export function layoutIsometricCampus(sliced: SlicedOfficeWorld): IsometricCampu
       };
     }
 
-    const pPack = packMacroInner(projectZones, projectZones.length <= 2 ? 1 : 2);
-    const gPack = packMacroInner(groupZones, groupZones.length <= 2 ? 2 : 2);
+    const pPack = packMacroInner(projectZones, projectZones.length <= 2 ? 1 : Math.min(Math.ceil(Math.sqrt(projectZones.length)), 4));
+    const gPack = packMacroInner(groupZones, groupZones.length <= 2 ? 2 : Math.min(Math.ceil(Math.sqrt(groupZones.length)), 4));
     const sPack = packMacroInner(standaloneZones, 1);
 
     // Mathematically disjoint 120° concentric placement around the center (0, 0):
@@ -931,7 +944,7 @@ export function layoutIsometricCampus(sliced: SlicedOfficeWorld): IsometricCampu
     };
   } else if (sliced.scope.kind === 'macro') {
     // Focused macro-space wing (projects / groups / standalone): render that wing cleanly centered.
-    const preferCols = sliced.scope.macro === 'standalone' ? 1 : 2;
+    const preferCols = sliced.scope.macro === 'standalone' ? 1 : Math.min(Math.max(2, Math.ceil(Math.sqrt(sliced.zones.length))), 4);
     const pack = packMacroInner(sliced.zones, preferCols);
     const zList = pack.items.map(({ item, rx, ry }) => materializeZone(item, rx, ry));
     zList.sort((a, b) => a.gx + a.gy - (b.gx + b.gy));
@@ -1011,4 +1024,290 @@ export function layoutIsometricCampus(sliced: SlicedOfficeWorld): IsometricCampu
       height: Math.ceil(maxY - minY + padTop + padBottom),
     },
   };
+}
+
+// --- Multi-Floor Office Building Partition & Viewport LOD / Frustum Culling ------
+
+/** Maximum number of conversation rooms placed on a single virtual office floor. */
+export const OFFICE_MAX_ROOMS_PER_FLOOR = 50;
+
+export interface SvgRect {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export type OfficeLod = 'overview' | 'medium' | 'full';
+
+export interface OfficeFloorHighlight {
+  id: string;
+  name: string;
+  kind: 'project' | 'group';
+  roomCount: number;
+  needsUserCount: number;
+  workingCount: number;
+}
+
+export interface OfficeFloor {
+  /** 1-based floor number (`1` = 1F, `2` = 2F, ...). */
+  floor: number;
+  /** Total number of floors in this building slice. */
+  totalFloors: number;
+  /** Exact `SlicedOfficeWorld` subset rendered on this floor (at most `maxRoomsPerFloor` rooms, with its own central Break Lounge when `sliced.showLounge` is true). */
+  sliced: SlicedOfficeWorld;
+  projectRooms: number;
+  groupRooms: number;
+  standaloneRooms: number;
+  /** Highlighted named projects/groups located on this floor (up to 4). */
+  highlights: OfficeFloorHighlight[];
+  /** Ordered room states on this floor (for compact mini-floorplan heat dots). */
+  roomStates: VirtualOfficeRoomState[];
+}
+
+export interface OfficeBuildingPlan {
+  /** `true` when the sliced view exceeds `maxRoomsPerFloor` and splits into multiple floors. */
+  multiFloor: boolean;
+  /** Maximum rooms allowed per floor for this plan. */
+  maxRoomsPerFloor: number;
+  /** Ordered floors `1F..NF`; always contains at least 1 entry. */
+  floors: OfficeFloor[];
+  /** Overall summary across all floors (matches `sliced.summary`). */
+  summary: OfficeWorldSummary;
+}
+
+function roomUrgencyRank(room: VirtualOfficeRoom): number {
+  if (room.state === 'needs-user') return 0;
+  if (room.running || room.state === 'working') return 1;
+  if (room.state === 'error') return 2;
+  return 3;
+}
+
+function buildFloorMetadata(floor: number, totalFloors: number, floorSliced: SlicedOfficeWorld): OfficeFloor {
+  let projectRooms = 0;
+  let groupRooms = 0;
+  let standaloneRooms = 0;
+  const highlights: OfficeFloorHighlight[] = [];
+  const roomStates: VirtualOfficeRoomState[] = [];
+
+  for (const z of floorSliced.zones) {
+    const count = z.rooms.length;
+    if (z.kind === 'project') projectRooms += count;
+    else if (z.kind === 'group') groupRooms += count;
+    else standaloneRooms += count;
+
+    if ((z.kind === 'project' || z.kind === 'group') && count > 0) {
+      highlights.push({
+        id: z.id,
+        name: z.name,
+        kind: z.kind,
+        roomCount: count,
+        needsUserCount: z.needsUserCount,
+        workingCount: z.workingCount,
+      });
+    }
+    for (const r of z.rooms) roomStates.push(r.state);
+  }
+
+  highlights.sort((a, b) => {
+    if (a.needsUserCount !== b.needsUserCount) return b.needsUserCount - a.needsUserCount;
+    if (a.workingCount !== b.workingCount) return b.workingCount - a.workingCount;
+    if (a.roomCount !== b.roomCount) return b.roomCount - a.roomCount;
+    return a.name.localeCompare(b.name);
+  });
+
+  // Sort status mosaic dots cleanly: urgent -> working -> error -> done -> idle.
+  const dotRank = (s: VirtualOfficeRoomState) => (s === 'needs-user' ? 0 : s === 'working' ? 1 : s === 'error' ? 2 : s === 'done' ? 3 : 4);
+  roomStates.sort((a, b) => dotRank(a) - dotRank(b));
+
+  return {
+    floor,
+    totalFloors,
+    sliced: floorSliced,
+    projectRooms,
+    groupRooms,
+    standaloneRooms,
+    highlights: highlights.slice(0, 4),
+    roomStates,
+  };
+}
+
+/**
+ * Partition any `SlicedOfficeWorld` into a multi-floor building where each floor holds at most
+ * `maxRoomsPerFloor` rooms (default 50) and keeps its own central Break Lounge when `sliced.showLounge`
+ * is active. Views with `<= maxRoomsPerFloor` rooms stay on a single floor (`multiFloor: false`)
+ * without modifying `sliced`.
+ *
+ * Rooms are ordered by urgency (`needs-user` -> `working` -> `error` -> `done/idle`) and recency so
+ * 1F always surfaces the rooms needing attention and the most recent work first.
+ */
+export function partitionOfficeFloors(sliced: SlicedOfficeWorld, maxRoomsPerFloor = OFFICE_MAX_ROOMS_PER_FLOOR): OfficeBuildingPlan {
+  const cap = Number.isFinite(maxRoomsPerFloor) ? Math.max(1, Math.floor(maxRoomsPerFloor)) : OFFICE_MAX_ROOMS_PER_FLOOR;
+  if (sliced.summary.totalRooms <= cap || sliced.scope.kind === 'conversation') {
+    return {
+      multiFloor: false,
+      maxRoomsPerFloor: cap,
+      floors: [buildFloorMetadata(1, 1, sliced)],
+      summary: sliced.summary,
+    };
+  }
+
+  // Gather every room along with its owning zone index so each floor reconstructs valid OfficeZones
+  // in original zone order without losing empty zones or duplicating rooms.
+  const entries: { room: VirtualOfficeRoom; zoneIdx: number }[] = [];
+  const emptyZoneIndices: number[] = [];
+  sliced.zones.forEach((z, zoneIdx) => {
+    if (z.rooms.length === 0) {
+      emptyZoneIndices.push(zoneIdx);
+      return;
+    }
+    for (const room of z.rooms) {
+      entries.push({ room, zoneIdx });
+    }
+  });
+
+  entries.sort((a, b) => {
+    const rankDiff = roomUrgencyRank(a.room) - roomUrgencyRank(b.room);
+    if (rankDiff !== 0) return rankDiff;
+    const timeDiff = b.room.updatedAt - a.room.updatedAt;
+    if (timeDiff !== 0) return timeDiff;
+    return a.room.id.localeCompare(b.room.id);
+  });
+
+  const totalFloors = Math.ceil(entries.length / cap);
+  const floors: OfficeFloor[] = [];
+
+  for (let f = 0; f < totalFloors; f += 1) {
+    const chunk = entries.slice(f * cap, (f + 1) * cap);
+    const byZone = new Map<number, VirtualOfficeRoom[]>();
+    for (const item of chunk) {
+      const list = byZone.get(item.zoneIdx);
+      if (list) list.push(item.room);
+      else byZone.set(item.zoneIdx, [item.room]);
+    }
+    // Preserve empty zones on the last floor so no project/group silently disappears from the building.
+    if (f === totalFloors - 1) {
+      for (const emptyIdx of emptyZoneIndices) {
+        if (!byZone.has(emptyIdx)) byZone.set(emptyIdx, []);
+      }
+    }
+
+    const floorZones: OfficeZone[] = [];
+    const orderedZoneIndices = [...byZone.keys()].sort((a, b) => a - b);
+    for (const zIdx of orderedZoneIndices) {
+      const orig = sliced.zones[zIdx]!;
+      const rooms = byZone.get(zIdx)!;
+      floorZones.push({
+        ...orig,
+        rooms,
+        workingCount: rooms.filter((r) => r.running).length,
+        needsUserCount: rooms.filter((r) => r.state === 'needs-user').length,
+      });
+    }
+
+    const localGuests = sliced.showLounge ? pickLoungeGuests(floorZones) : [];
+    const floorSliced: SlicedOfficeWorld = {
+      scope: sliced.scope,
+      filter: sliced.filter,
+      zones: floorZones,
+      ...(sliced.parentZone ? { parentZone: sliced.parentZone } : {}),
+      ...(sliced.focusRoom ? { focusRoom: sliced.focusRoom } : {}),
+      showLounge: sliced.showLounge,
+      loungeGuests: sliced.showLounge ? (localGuests.length > 0 ? localGuests : sliced.loungeGuests) : [],
+      summary: summarizeZones(floorZones),
+    };
+
+    floors.push(buildFloorMetadata(f + 1, totalFloors, floorSliced));
+  }
+
+  return {
+    multiFloor: true,
+    maxRoomsPerFloor: cap,
+    floors,
+    summary: sliced.summary,
+  };
+}
+
+/** Compute the 2D SVG bounding box of an isometric 3D box with an optional padding margin. */
+export function isoBoxBounds2D(gx: number, gy: number, gw: number, gd: number, maxZ = 2.4, pad = 0): SvgRect {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const corners: [number, number, number][] = [
+    [gx, gy, 0],
+    [gx + gw, gy, 0],
+    [gx, gy + gd, 0],
+    [gx + gw, gy + gd, 0],
+    [gx, gy, maxZ],
+    [gx + gw, gy, maxZ],
+    [gx, gy + gd, maxZ],
+    [gx + gw, gy + gd, maxZ],
+  ];
+  for (const [cx, cy, cz] of corners) {
+    const p = isoPoint(cx, cy, cz);
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+}
+
+/** Compute the dynamic maximum zoom factor so large floors remain zoomable down to individual rooms on mobile and desktop. */
+export function officeMaxZoom(viewBox: { width: number; height: number }): number {
+  const span = Math.max(viewBox.width, viewBox.height);
+  return Math.min(8, Math.max(2.6, Math.round((span / 520) * 10) / 10));
+}
+
+/**
+ * Determine the rendering Level of Detail (LOD) based on effective room width in CSS pixels and room count.
+ * Small offices (`<= 16` rooms) and single-room views always render in `'full'` detail.
+ */
+export function computeOfficeLod(input: { totalRooms: number; isSingleRoom: boolean; roomPx: number }): OfficeLod {
+  if (input.isSingleRoom || input.totalRooms <= 16) return 'full';
+  if (input.roomPx < 58) return 'overview';
+  if (input.roomPx < 112) return 'medium';
+  return 'full';
+}
+
+/**
+ * Compute the visible SVG coordinate rectangle for the current viewport size and camera `(zoom, panX, panY)`,
+ * expanded by `overscanRatio` on each side so panning does not expose blank edges before re-commit.
+ */
+export function visibleSvgBounds(input: {
+  viewBox: { minX: number; minY: number; width: number; height: number };
+  viewportW: number;
+  viewportH: number;
+  zoom: number;
+  panX: number;
+  panY: number;
+  overscanRatio?: number;
+}): SvgRect {
+  const { viewBox: vb, viewportW, viewportH, zoom, panX, panY, overscanRatio = 0.65 } = input;
+  const w = Math.max(1, viewportW);
+  const h = Math.max(1, viewportH);
+  const baseScale = Math.min(w / vb.width, h / vb.height);
+  const effScale = Math.max(1e-6, baseScale * zoom);
+  const halfSvgW = w / 2 / effScale;
+  const halfSvgH = h / 2 / effScale;
+  const cx = vb.minX + vb.width / 2;
+  const cy = vb.minY + vb.height / 2;
+  // Stage transform maps SVG (x, y) -> (cx + panX + (x - cx) * zoom, cy + panY + (y - cy) * zoom).
+  // Viewport center corresponds to SVG (cx - panX / zoom, cy - panY / zoom).
+  const visCenterX = cx - panX / zoom;
+  const visCenterY = cy - panY / zoom;
+  const padX = halfSvgW * 2 * overscanRatio;
+  const padY = halfSvgH * 2 * overscanRatio;
+  return {
+    minX: visCenterX - halfSvgW - padX,
+    maxX: visCenterX + halfSvgW + padX,
+    minY: visCenterY - halfSvgH - padY,
+    maxY: visCenterY + halfSvgH + padY,
+  };
+}
+
+/** Fast axis-aligned bounding box intersection test for SVG viewport frustum culling. */
+export function rectIntersects(a: SvgRect, b: SvgRect): boolean {
+  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
 }

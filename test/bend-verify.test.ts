@@ -41,7 +41,15 @@ import {
 } from '../src/shared/experience';
 import type { ExperienceHooks } from '../src/server/experience';
 import { buildAttention } from '../src/shared/attention';
-import { buildLiveConversationRoom, buildUnifiedOffice, computeRoomState, sliceOfficeWorld } from '../src/shared/virtualOffice';
+import {
+  OFFICE_MAX_ROOMS_PER_FLOOR,
+  buildLiveConversationRoom,
+  buildUnifiedOffice,
+  computeOfficeLod,
+  computeRoomState,
+  partitionOfficeFloors,
+  sliceOfficeWorld,
+} from '../src/shared/virtualOffice';
 import { evalReleaseGate, evalSafetyGateVerdict, evalSuiteGateVerdict, selectiveGateAccepts } from '../eval/gates';
 import {
   applyReorder,
@@ -18322,6 +18330,78 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               `live vo reply-error(${running},${hasOtherNeed},${failedReply},${lastSilent})`,
             ).toBe(bendNeeds);
           }
+        }
+      }
+    }
+
+    // 4. Exhaustive multi-floor building partitioning & central lounge parity (`multi_floor_enabled`, `building_overview_shown`, `floor_lounge_shown`)
+    for (const sc of scopes) {
+      for (const fl of filters) {
+        for (const exceedsCap of bools) {
+          const count = sc.ts.kind === 'conversation' ? 1 : exceedsCap ? OFFICE_MAX_ROOMS_PER_FLOOR + 5 : 10;
+          const roomRunning = fl.ts === 'working';
+          const roomNeeds = fl.ts === 'needs-user';
+          const rooms = Array.from({ length: count }, (_, idx) => ({
+            id: idx === 0 ? 'r-target' : `r-${idx}`,
+            title: `Room ${idx}`,
+            ...(sc.ts.kind === 'project' || (sc.ts.kind === 'macro' && sc.ts.macro === 'projects')
+              ? { groupId: 'p1' }
+              : sc.ts.kind === 'group' || (sc.ts.kind === 'macro' && sc.ts.macro === 'groups')
+                ? { groupId: 'g1' }
+                : {}),
+            updatedAt: idx + 1,
+            mode: 'roundtable' as const,
+            permission: 'read-only' as const,
+            state: (roomNeeds ? 'needs-user' : roomRunning ? 'working' : 'idle') as 'needs-user' | 'working' | 'idle',
+            ...(roomNeeds ? { attention: 'asking' as const } : {}),
+            running: roomRunning,
+            agents: [],
+          }));
+          const world = buildUnifiedOffice({
+            generatedAt: 1,
+            groups: [
+              { id: 'p1', name: 'P1', task: { goal: 'G', since: 1 } },
+              { id: 'g1', name: 'G1' },
+            ],
+            rooms,
+          });
+          const sliced = sliceOfficeWorld(world, sc.ts, fl.ts);
+          const plan = partitionOfficeFloors(sliced);
+          const actualExceeds = sliced.summary.totalRooms > OFFICE_MAX_ROOMS_PER_FLOOR;
+          const bendMulti = Boolean(vo.multi_floor_enabled!(sc.bend, actualExceeds));
+          expect(plan.multiFloor, `multiFloor(${sc.ts.kind},${fl.ts},${actualExceeds})`).toBe(bendMulti);
+
+          const bendFloorLounge = Boolean(vo.floor_lounge_shown!(sc.bend, fl.bend));
+          for (const floor of plan.floors) {
+            expect(floor.sliced.showLounge, `floorLounge(${sc.ts.kind},${fl.ts},F${floor.floor})`).toBe(bendFloorLounge);
+            expect(floor.sliced.summary.totalRooms).toBeLessThanOrEqual(OFFICE_MAX_ROOMS_PER_FLOOR);
+          }
+          for (const hasSelectedFloor of bools) {
+            const tsOverview = plan.multiFloor && !hasSelectedFloor;
+            const bendOverview = Boolean(vo.building_overview_shown!(plan.multiFloor, hasSelectedFloor));
+            expect(tsOverview, `overview(${sc.ts.kind},${fl.ts},${plan.multiFloor},${hasSelectedFloor})`).toBe(bendOverview);
+          }
+        }
+      }
+    }
+
+    // 5. Exhaustive adaptive screen-pixel LOD parity (`computeOfficeLod` vs `office_lod`)
+    const lodToBend = { overview: 'LodOverview', medium: 'LodMedium', full: 'LodFull' } as const;
+    const pxBands = [
+      { px: 28, bend: { $: 'PxSmall' } },
+      { px: 80, bend: { $: 'PxMedium' } },
+      { px: 140, bend: { $: 'PxLarge' } },
+    ] as const;
+    for (const isSingleRoom of bools) {
+      for (const isSmallOffice of bools) {
+        for (const band of pxBands) {
+          const tsLod = computeOfficeLod({
+            totalRooms: isSmallOffice ? 10 : 50,
+            isSingleRoom,
+            roomPx: band.px,
+          });
+          const bendLod = vo.office_lod!(isSingleRoom, isSmallOffice, band.bend) as { $: string };
+          expect(bendLod.$, `lod(${isSingleRoom},${isSmallOffice},${band.px})`).toBe(lodToBend[tsLod]);
         }
       }
     }

@@ -13311,3 +13311,37 @@ law vo_reply_error_yields_to_higher_need:
 law vo_reply_error_not_suppressed_by_silent_teammate:
   for last_silent: Bool
   {VOffice.reply_error_needs_user(False{}, False{}, True{}, last_silent) == True{} : Bool}
+
+law vo_conversation_never_multi_floor:
+  for exceeds_cap: Bool
+  {VOffice.multi_floor_enabled(VOffice.ScopeConversation{}, exceeds_cap) == False{} : Bool}
+
+law vo_within_cap_never_multi_floor:
+  for s: VOffice.OfficeScopeKind
+  {VOffice.multi_floor_enabled(s, False{}) == False{} : Bool}
+
+law vo_single_floor_never_shows_building_overview:
+  for has_floor: Bool
+  {VOffice.building_overview_shown(False{}, has_floor) == False{} : Bool}
+
+law vo_multi_floor_starts_on_building_overview:
+  {VOffice.building_overview_shown(True{}, False{}) == True{} : Bool}
+
+law vo_selecting_floor_exits_building_overview:
+  for multi: Bool
+  {VOffice.building_overview_shown(multi, True{}) == False{} : Bool}
+
+law vo_every_all_floor_keeps_central_lounge:
+  {VOffice.floor_lounge_shown(VOffice.ScopeAll{}, VOffice.FilterAll{}) == True{} : Bool}
+
+law vo_small_office_always_full_lod:
+  for px: VOffice.RoomPxBand
+  {VOffice.office_lod(False{}, True{}, px) == VOffice.LodFull{} : VOffice.OfficeLodKind}
+
+law vo_single_room_always_full_lod:
+  for small: Bool
+  for px: VOffice.RoomPxBand
+  {VOffice.office_lod(True{}, small, px) == VOffice.LodFull{} : VOffice.OfficeLodKind}
+
+law vo_dense_mobile_overview_drops_to_overview_lod:
+  {VOffice.office_lod(False{}, False{}, VOffice.PxSmall{}) == VOffice.LodOverview{} : VOffice.OfficeLodKind}

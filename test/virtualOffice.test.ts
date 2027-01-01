@@ -5,15 +5,21 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { removeTree } from '../src/server/fsRemove';
 import type { Conversation, ConversationGroup, VirtualOfficeRoom, VirtualOfficeSnapshot } from '../src/shared/types';
 import {
+  OFFICE_MAX_ROOMS_PER_FLOOR,
   OTHER_ZONE_ID,
   buildLiveConversationRoom,
   buildUnifiedOffice,
+  computeOfficeLod,
   computeRoomState,
   isoPoint,
   isoPoly,
   layoutIsometricCampus,
+  officeMaxZoom,
+  partitionOfficeFloors,
+  rectIntersects,
   roomFurnishing,
   sliceOfficeWorld,
+  visibleSvgBounds,
 } from '../src/shared/virtualOffice';
 import { hashFor, routeFromHash } from '../src/web/route';
 
@@ -426,6 +432,175 @@ describe('virtualOffice pure world & subset model', () => {
     for (const r of routes) {
       expect(routeFromHash(hashFor(r))).toEqual(r);
     }
+  });
+
+  it('partitions large 328-room offices into <= 50-room floors with a central Break Lounge on every floor', () => {
+    const groups: ConversationGroup[] = [
+      ...Array.from({ length: 10 }, (_, i) => ({
+        id: `proj-${i}`,
+        name: `Project ${i + 1}`,
+        task: { goal: `Goal ${i + 1}`, since: 1000 + i },
+      })),
+      { id: 'proj-empty', name: 'Empty Project', task: { goal: 'TBD', since: 2000 } },
+      ...Array.from({ length: 12 }, (_, i) => ({
+        id: `grp-${i}`,
+        name: `Group ${i + 1}`,
+      })),
+    ];
+    const rooms: VirtualOfficeRoom[] = Array.from({ length: 328 }, (_, i) => {
+      const groupId = i < 40 ? `proj-${i % 10}` : i < 100 ? `grp-${(i - 40) % 12}` : undefined;
+      const needsUser = i % 17 === 0 && i < 323; // 19 rooms
+      return {
+        id: `r-${i}`,
+        title: `Room ${i + 1}`,
+        ...(groupId ? { groupId } : {}),
+        updatedAt: 10_000 + i,
+        mode: i % 3 === 0 ? 'roundtable' : i % 3 === 1 ? 'parallel' : 'relay',
+        permission: 'edit',
+        state: needsUser ? 'needs-user' : i % 5 === 0 ? 'done' : 'idle',
+        ...(needsUser ? { attention: 'asking' as const } : {}),
+        running: false,
+        agents: [
+          {
+            id: `a-${i}-0`,
+            name: 'Claude',
+            provider: 'claude',
+            role: 'Engineer',
+            state: needsUser ? 'needs-user' : 'idle',
+          },
+          {
+            id: `a-${i}-1`,
+            name: 'Codex',
+            provider: 'codex',
+            role: 'Reviewer',
+            state: 'idle',
+          },
+        ],
+      };
+    });
+
+    const t0 = performance.now();
+    const world = buildUnifiedOffice({ generatedAt: Date.now(), groups, rooms });
+    const sliced = sliceOfficeWorld(world, { kind: 'all' });
+    const plan = partitionOfficeFloors(sliced);
+    const floor1Layout = layoutIsometricCampus(plan.floors[0]!.sliced);
+    const elapsedMs = performance.now() - t0;
+
+    expect(elapsedMs).toBeLessThan(120);
+    expect(plan.multiFloor).toBe(true);
+    expect(plan.maxRoomsPerFloor).toBe(OFFICE_MAX_ROOMS_PER_FLOOR);
+    expect(plan.floors).toHaveLength(7); // ceil(328 / 50)
+    expect(plan.floors.map((f) => f.sliced.summary.totalRooms)).toEqual([50, 50, 50, 50, 50, 50, 28]);
+
+    // 1F surfaces all 19 needs-user rooms first
+    expect(plan.floors[0]!.sliced.summary.needsUserRooms).toBe(19);
+    // Exact disjoint complete partition across all 7 floors, every floor keeps its central Break Lounge
+    const seen = new Set<string>();
+    let hasEmptyProj = false;
+    for (const fl of plan.floors) {
+      expect(fl.sliced.summary.totalRooms).toBeLessThanOrEqual(OFFICE_MAX_ROOMS_PER_FLOOR);
+      expect(fl.sliced.showLounge).toBe(true);
+      expect(fl.sliced.loungeGuests.length).toBeGreaterThan(0);
+      for (const z of fl.sliced.zones) {
+        if (z.id === 'proj-empty') hasEmptyProj = true;
+        for (const r of z.rooms) {
+          expect(seen.has(r.id)).toBe(false);
+          seen.add(r.id);
+        }
+      }
+    }
+    expect(seen.size).toBe(328);
+    expect(hasEmptyProj).toBe(true);
+
+    // Filtered Needs-you slice (19 rooms <= 50) stays single-floor without overview
+    const needsPlan = partitionOfficeFloors(sliceOfficeWorld(world, { kind: 'all' }, 'needs-user'));
+    expect(needsPlan.multiFloor).toBe(false);
+    expect(needsPlan.floors).toHaveLength(1);
+    expect(needsPlan.floors[0]!.sliced.summary.totalRooms).toBe(19);
+
+    // Single-floor layout has balanced dimensions & precomputed room culling bounds
+    expect(floor1Layout.lounge).toBeDefined();
+    expect(floor1Layout.zones.flatMap((z) => z.rooms).every((r) => r.bounds.maxX > r.bounds.minX && r.bounds.maxY > r.bounds.minY)).toBe(
+      true,
+    );
+  });
+
+  it('computes adaptive LOD, dynamic maxZoom, and viewport frustum culling accurately for desktop and mobile', () => {
+    // Small offices & single rooms always use full detail (exact boundary 16 vs 17)
+    expect(computeOfficeLod({ totalRooms: 3, isSingleRoom: false, roomPx: 20 })).toBe('full');
+    expect(computeOfficeLod({ totalRooms: 16, isSingleRoom: false, roomPx: 25 })).toBe('full');
+    expect(computeOfficeLod({ totalRooms: 17, isSingleRoom: false, roomPx: 57.9 })).toBe('overview');
+    expect(computeOfficeLod({ totalRooms: 17, isSingleRoom: false, roomPx: 58 })).toBe('medium');
+    expect(computeOfficeLod({ totalRooms: 17, isSingleRoom: false, roomPx: 111.9 })).toBe('medium');
+    expect(computeOfficeLod({ totalRooms: 17, isSingleRoom: false, roomPx: 112 })).toBe('full');
+    expect(computeOfficeLod({ totalRooms: 50, isSingleRoom: true, roomPx: 18 })).toBe('full');
+
+    // Exact floor cap boundaries (0, 50, 51 rooms, conversation scope, NaN cap guard, loungeGuests fallback when 1F is 100% busy)
+    const emptyPlan = partitionOfficeFloors(
+      sliceOfficeWorld(buildUnifiedOffice({ generatedAt: 1, groups: [], rooms: [] }), { kind: 'all' }),
+    );
+    expect(emptyPlan.multiFloor).toBe(false);
+    expect(emptyPlan.floors).toHaveLength(1);
+
+    const makeRooms = (n: number, busyCount = 0): VirtualOfficeRoom[] =>
+      Array.from({ length: n }, (_, i) => ({
+        id: `b-${i}`,
+        title: `B ${i}`,
+        updatedAt: 1000 + i,
+        mode: 'roundtable',
+        permission: 'read-only',
+        state: i < busyCount ? 'working' : 'idle',
+        running: i < busyCount,
+        agents: [{ id: `ag-${i}`, name: `Agent${i}`, provider: 'claude', role: 'Dev', state: i < busyCount ? 'working' : 'idle' }],
+      }));
+    const exact50 = partitionOfficeFloors(
+      sliceOfficeWorld(buildUnifiedOffice({ generatedAt: 1, groups: [], rooms: makeRooms(50) }), { kind: 'all' }),
+    );
+    expect(exact50.multiFloor).toBe(false);
+    expect(exact50.floors).toHaveLength(1);
+
+    const exact51 = partitionOfficeFloors(
+      sliceOfficeWorld(buildUnifiedOffice({ generatedAt: 1, groups: [], rooms: makeRooms(51, 50) }), { kind: 'all' }),
+    );
+    expect(exact51.multiFloor).toBe(true);
+    expect(exact51.floors).toHaveLength(2);
+    expect(exact51.floors.map((f) => f.sliced.summary.totalRooms)).toEqual([50, 1]);
+    // 1F has 50 busy rooms (0 local idle agents) -> falls back to building-level idle loungeGuests so 1F Break Lounge stays populated
+    expect(exact51.floors[0]!.sliced.loungeGuests.length).toBeGreaterThan(0);
+
+    // NaN cap falls back safely to default 50
+    const nanPlan = partitionOfficeFloors(
+      sliceOfficeWorld(buildUnifiedOffice({ generatedAt: 1, groups: [], rooms: makeRooms(51) }), { kind: 'all' }),
+      Number.NaN,
+    );
+    expect(nanPlan.maxRoomsPerFloor).toBe(OFFICE_MAX_ROOMS_PER_FLOOR);
+    expect(nanPlan.floors).toHaveLength(2);
+
+    // Dynamic maxZoom allows zooming into individual rooms on large floors
+    expect(officeMaxZoom({ width: 1000, height: 600 })).toBe(2.6);
+    expect(officeMaxZoom({ width: 2800, height: 1800 })).toBeGreaterThanOrEqual(5);
+    expect(officeMaxZoom({ width: 12000, height: 6000 })).toBeLessThanOrEqual(8);
+
+    // Frustum culling narrows visible bounds when zoomed in and shifts opposite panX/panY (dragging right reveals left SVG content)
+    const vb = { minX: -1500, minY: -800, width: 3000, height: 1600 };
+    const visZoom1 = visibleSvgBounds({ viewBox: vb, viewportW: 390, viewportH: 640, zoom: 1, panX: 0, panY: 0, overscanRatio: 0 });
+    const visZoom4 = visibleSvgBounds({ viewBox: vb, viewportW: 390, viewportH: 640, zoom: 4, panX: 0, panY: 0, overscanRatio: 0 });
+    expect(visZoom4.maxX - visZoom4.minX).toBeLessThan((visZoom1.maxX - visZoom1.minX) * 0.3);
+    expect(rectIntersects(visZoom4, { minX: -50, minY: -50, maxX: 50, maxY: 50 })).toBe(true);
+    expect(rectIntersects(visZoom4, { minX: 1300, minY: 600, maxX: 1450, maxY: 700 })).toBe(false);
+
+    const visPannedRight = visibleSvgBounds({
+      viewBox: vb,
+      viewportW: 800,
+      viewportH: 600,
+      zoom: 2,
+      panX: 600,
+      panY: -400,
+      overscanRatio: 0,
+    });
+    // Center moves to (cx - panX / zoom, cy - panY / zoom) = (-300, +200)
+    expect((visPannedRight.minX + visPannedRight.maxX) / 2).toBeCloseTo(-300, 3);
+    expect((visPannedRight.minY + visPannedRight.maxY) / 2).toBeCloseTo(200, 3);
   });
 });
 

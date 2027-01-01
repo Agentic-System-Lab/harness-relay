@@ -40,7 +40,7 @@ src/
   shared/modelLimits.ts    端點模型的上下文長度與輸出上限：「設定」接受哪些值，以及執行時用哪個（使用者的優先於伺服器的）
   shared/ollama.ts         本機 Ollama 共用純邏輯（模型名稱驗證、記憶體上限與估算、適配分類、單一準備鎖與安裝／移除／預熱關卡，於 bend/ollama.bend 證明、多模型合併／移除）
   shared/avatar.ts         零 token、確定性的成員卡通角色與動態著裝解析器（`avatarSpeciesFor`、`resolveAvatarOutfit`、`avatarAnimationFor`、`avatarSrc`；開關與可點擊不變量於 bend/avatars.bend 證明）
-  shared/virtualOffice.ts  2.5D 等距 Agent 虛擬辦公室純邏輯世界建構、嚴格子集切片（`buildUnifiedOffice`、`sliceOfficeWorld`、`buildLiveConversationRoom`）、同心圓連貫工作室佈局與房內有界散步動畫（子集與可見性不變量於 bend/virtual_office.bend 證明，測試見 test/virtualOffice.test.ts）
+  shared/virtualOffice.ts  2.5D 等距 Agent 虛擬辦公室純邏輯世界建構、嚴格子集切片（`buildUnifiedOffice`、`sliceOfficeWorld`、`buildLiveConversationRoom`）、多樓層辦公大樓分割（`partitionOfficeFloors`，每層最多 50 間）、同心圓連貫工作室佈局、房內有界散步動畫與螢幕像素自適應 LOD／視窗裁切工具（子集、多樓層與 LOD 不變量於 bend/virtual_office.bend 證明，測試見 test/virtualOffice.test.ts）
   shared/memberPause.ts    成員暫停／恢復共用規則（新隊伍指派、討論發言、首席執行、隊伍編輯與總覽顯示：`memberCanJoinNewTeam`、`memberCanSpeak`、`leadCanRun`、`memberCanBeAssigned`、`memberStaysInOverview`、`memberOverviewState`、`firstDisallowedPausedProvider`、`activeSpeakers`；於 bend/member_pause.bend 證明）
   shared/scan.ts           只讀一遍文字的搜尋，給讀取 agent 或工具寫出內容的程式用：每次從上次結束的地方接著找，所以一則塞滿 `[` 的回覆也拖不住伺服器（test/linear-text.test.ts）
   shared/search.ts         搜尋的詞、不分大小寫的比對、摘錄、標示關鍵字（伺服器與介面共用）
@@ -431,7 +431,7 @@ src/
                            NewSchedule（「新自動任務」頁面）、NewProject（「新專案」頁面）、
                            ReportDialog（側邊欄的「回報問題」）、StarDialog（它旁邊的星星：到 GitHub 給 repo 一顆星星）、
                            VersionSettings（設定 → 進階 → 版本）、UpdateDialog（新版本，只提示一次）、
-                           TaskBoard（專案看板，#/task/<id>；樣式在 src/web/taskBoard.css）、TaskMap（它的任務地圖，由 src/web/taskMap.ts 排版）、CrossProjectPanel（專案看板上的關聯專案、對外共享帳本與半自動首席對首席通訊面板）、CrossProjectRelayList（具限定高度捲動、搜尋、意圖／狀態過濾與排序的跨專案往來紀錄元件，供 CrossProjectPanel 與 ProjectsMapView 共用）、ProjectsMapView（全站跨專案關聯地圖 #/projects/map，具備 SVG 連線路由、縮放／全覽／拖曳、精簡詳細切換與全螢幕檢視，由 src/web/projectsMap.ts 排版）、VirtualOfficeStage／VirtualOfficePage／VirtualOfficeEmbeds（2.5D 手繪等距 Agent 虛擬辦公室，支援全部空間 #/office 與三大區 #/office/wing/:macro、專案／群組／對話子空間切片，由 src/shared/virtualOffice.ts、GET /api/office 與 bend/virtual_office.bend 支撐）、
+                           TaskBoard（專案看板，#/task/<id>；樣式在 src/web/taskBoard.css）、TaskMap（它的任務地圖，由 src/web/taskMap.ts 排版）、CrossProjectPanel（專案看板上的關聯專案、對外共享帳本與半自動首席對首席通訊面板）、CrossProjectRelayList（具限定高度捲動、搜尋、意圖／狀態過濾與排序的跨專案往來紀錄元件，供 CrossProjectPanel 與 ProjectsMapView 共用）、ProjectsMapView（全站跨專案關聯地圖 #/projects/map，具備 SVG 連線路由、縮放／全覽／拖曳、精簡詳細切換與全螢幕檢視，由 src/web/projectsMap.ts 排版）、VirtualOfficeBuilding／VirtualOfficeStage／VirtualOfficePage／VirtualOfficeEmbeds（2.5D 手繪等距 Agent 虛擬辦公室，支援全部空間 #/office——超過 50 間時自動切分為整棟樓層預覽與每層最多 50 間之樓層並搭配 GPU 合成平移／雙指捏合縮放、自適應 LOD 與視窗裁切——以及三大區 #/office/wing/:macro、專案／群組／對話子空間切片，由 src/shared/virtualOffice.ts、GET /api/office 與 bend/virtual_office.bend 支撐）、
                            TaskDepends（DependsPicker 與 DependsEditor：任務依賴哪些任務）、TaskDialogs（轉成專案、專案設定、移動警告，以及新專案共用的欄位）、ProjectAdjustments（看板上 lead 建議的調整）、
                            ChecksEditor、ChecksCard（團隊檢查：設定，以及對話裡的檢查卡片）、PublishDialog、PublishSettings（發布到雲端，以及設定 → 進階 → 發布到雲端）、
                            ResultCard（成果卡片，經 filePlaces.ts 開啟）、PdfPreview（檔案面板裡的 PDF，用 pdf.js 繪製）、AgentEnvSettings（設定 → 成員 → 各登入成員卡片裡的環境變數摺疊區）、createMenu（新對話 ▾ 和首頁的選項）、
