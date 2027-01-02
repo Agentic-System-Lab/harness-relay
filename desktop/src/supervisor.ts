@@ -70,7 +70,12 @@ export type ServerRequest = Extract<
       | 'pick-folder'
       | 'phone-address'
       | 'tailscale-status'
-      | 'tailscale-setup';
+      | 'tailscale-setup'
+      | 'proactive-config'
+      | 'proactive-frame-ack'
+      | 'proactive-toast'
+      | 'proactive-status'
+      | 'proactive-capture-now';
   }
 >;
 const REQUESTS: ServerRequest['type'][] = [
@@ -86,6 +91,11 @@ const REQUESTS: ServerRequest['type'][] = [
   'phone-address',
   'tailscale-status',
   'tailscale-setup',
+  'proactive-config',
+  'proactive-frame-ack',
+  'proactive-toast',
+  'proactive-status',
+  'proactive-capture-now',
 ];
 
 export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [string]; request: [ServerRequest] }> {
@@ -246,10 +256,25 @@ export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [st
   tell(
     message: Extract<
       DesktopToServer,
-      { type: 'update' | 'wsl' | 'picked-folder' | 'phone-address' | 'tailscale-status' | 'tailscale-setup' }
+      {
+        type:
+          | 'update'
+          | 'wsl'
+          | 'picked-folder'
+          | 'phone-address'
+          | 'tailscale-status'
+          | 'tailscale-setup'
+          | 'proactive-frame'
+          | 'proactive-host-state'
+          | 'proactive-user-action';
+      }
     >,
-  ): void {
-    if (this.child && this.state.kind === 'running') this.child.postMessage(message);
+  ): boolean {
+    if (this.child && this.state.kind === 'running') {
+      this.child.postMessage(message);
+      return true;
+    }
+    return false;
   }
 
   /**

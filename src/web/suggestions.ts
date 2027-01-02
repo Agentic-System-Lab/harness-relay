@@ -100,8 +100,10 @@ export function passStatus(t: Messages, view: Pick<SuggestionsView, 'looking' | 
   return m.lastPass(when(last.at), last.made, last.chats, last.outside);
 }
 
-/** The bell's total count: exact sum of Needs attention, unread Notifications, and active Suggestions. */
-export function inboxCount(summary: Pick<InboxSummary, 'unread' | 'attentionCount' | 'suggestions' | 'suggestionsCount'>): number {
+/** The bell's total count: exact sum of Needs attention, unread Notifications, active Suggestions, and waiting proactive items. */
+export function inboxCount(
+  summary: Pick<InboxSummary, 'unread' | 'attentionCount' | 'suggestions' | 'suggestionsCount' | 'proactive'>,
+): number {
   return inboxCounts(summary).total;
 }
 

@@ -1663,6 +1663,48 @@ const MIGRATIONS: string[] = [
   ALTER TABLE workspace_ask_messages_v114 RENAME TO workspace_ask_messages;
   CREATE INDEX IF NOT EXISTS workspace_ask_messages_by_thread ON workspace_ask_messages(thread_id, seq);
   DROP TABLE IF EXISTS workspace_ask_state;`,
+  // 115: Labs Proactive assistant — waiting/answered items (never storing raw screenshots),
+  //      implicit/explicit feedback events, and local EMA threshold calibration buckets.
+  `CREATE TABLE IF NOT EXISTS proactive_items (
+    id TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    trigger_kind TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    dimensions_json TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    app_category TEXT NOT NULL,
+    body TEXT,
+    prompt TEXT,
+    route_json TEXT,
+    delivery_level INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+    read_at INTEGER,
+    answered_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_proactive_items_state_created ON proactive_items(state, created_at DESC);
+  CREATE TABLE IF NOT EXISTS proactive_feedback (
+    id TEXT PRIMARY KEY,
+    item_id TEXT,
+    created_at INTEGER NOT NULL,
+    app_category TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    primary_dimension TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    dwell_ms INTEGER,
+    reason TEXT,
+    digested_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_proactive_feedback_created ON proactive_feedback(created_at DESC);
+  CREATE TABLE IF NOT EXISTS proactive_calibration (
+    bucket_key TEXT PRIMARY KEY,
+    sample_count INTEGER NOT NULL,
+    ema_score REAL NOT NULL,
+    context_weight REAL NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
 ];
 
 /**
@@ -1778,13 +1820,50 @@ function repairEarlyCrossProjectNumbering(db: Database, version: number): number
   return 108;
 }
 
+/**
+ * On the `labs-proactive` branch before `main`'s migrations 105–114 were merged in, the proactive
+ * tables migration had number 105 (before 105–114), 111 (before 111–114), or 112 (before 112–114).
+ * A data folder migrated by those earlier builds is at `user_version = 105`, `111`, or `112` with
+ * `proactive_items` already present, without `conversation_groups.task_extra_roots` (105),
+ * `conversations.tech_depth` (111), or `action_guard_rules` (112). Apply the missing migration
+ * (`MIGRATIONS[104]`, `MIGRATIONS[110]`, or `MIGRATIONS[111]`) so subsequent migrations (where 115
+ * is idempotent) run cleanly without skipping them.
+ */
+function repairEarlyProactiveNumbering(db: Database, version: number): number {
+  if (version !== 105 && version !== 111 && version !== 112) return version;
+  const has = (sql: string) => Boolean(db.prepare(sql).get());
+  if (!has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'proactive_items'")) return version;
+  if (version === 105) {
+    if (has("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'task_extra_roots'")) return version;
+    transaction(db, () => {
+      db.exec(MIGRATIONS[104]!);
+    });
+    return 105;
+  }
+  if (version === 111) {
+    if (has("SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'tech_depth'")) return version;
+    transaction(db, () => {
+      db.exec(MIGRATIONS[110]!);
+    });
+    return 111;
+  }
+  if (has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'action_guard_rules'")) return version;
+  transaction(db, () => {
+    db.exec(MIGRATIONS[111]!);
+  });
+  return 112;
+}
+
 function migrate(db: Database): void {
   const initial = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-  const current = repairEarlyCrossProjectNumbering(
+  const current = repairEarlyProactiveNumbering(
     db,
-    repairEarlyHarnessImprovementsNumbering(
+    repairEarlyCrossProjectNumbering(
       db,
-      repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial))),
+      repairEarlyHarnessImprovementsNumbering(
+        db,
+        repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial))),
+      ),
     ),
   );
   for (let v = current; v < MIGRATIONS.length; v++) {

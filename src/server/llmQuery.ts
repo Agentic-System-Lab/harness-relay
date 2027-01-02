@@ -3,7 +3,7 @@ import type { RunBackends } from './agents/types';
 import { API_BACKEND_HOST } from './backends';
 import type { ProviderRequest } from './oauth/broker';
 import { pinnedSend, resolveAddresses, SYSTEM_NET, type McpNet } from './oauth/net';
-import { isLocalHost, localAddresses, relayPorts } from './relaySandbox';
+import { isLocalHost, isLoopbackHost, localAddresses, relayPorts } from './relaySandbox';
 
 /*
  * The sub-model RLM mode's `llm_query()` asks (`RELAY_RLM=<backend>/<model>`, `runCode.ts`): one plain
@@ -28,11 +28,19 @@ export interface LlmTarget {
   key?: string;
 }
 
+/** One inline image attached to a multimodal `LlmRequest` (never written to disk). */
+export interface LlmImage {
+  mime: 'image/jpeg' | 'image/png';
+  base64: string;
+}
+
 /** One question to the sub-model. */
 export interface LlmRequest {
   prompt: string;
   system?: string;
   maxTokens: number;
+  /** Optional inline images for multimodal VLM calls (e.g. Labs Proactive Observer). */
+  images?: readonly LlmImage[];
 }
 
 /**
@@ -98,7 +106,17 @@ export function llmTarget(backends: RunBackends, id: string): LlmTarget {
 /** The request for `req` in the backend's own API: Anthropic's Messages, else OpenAI's Chat Completions. */
 export function llmRequest(target: LlmTarget, req: LlmRequest): ProviderRequest {
   const json = { 'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Encoding': 'identity' };
+  const images = req.images && req.images.length > 0 ? req.images : undefined;
   if (target.kind === 'anthropic') {
+    const content = images
+      ? [
+          ...images.map((img) => ({
+            type: 'image',
+            source: { type: 'base64', media_type: img.mime, data: img.base64 },
+          })),
+          { type: 'text', text: req.prompt },
+        ]
+      : req.prompt;
     return {
       method: 'POST',
       headers: { ...json, 'x-api-key': target.key ?? '', 'anthropic-version': '2023-06-01' },
@@ -106,23 +124,61 @@ export function llmRequest(target: LlmTarget, req: LlmRequest): ProviderRequest 
         model: target.model,
         max_tokens: req.maxTokens,
         ...(req.system ? { system: req.system } : {}),
-        messages: [{ role: 'user', content: req.prompt }],
+        messages: [{ role: 'user', content }],
       }),
       timeoutMs: LLM_TIMEOUT_MS,
     };
   }
+  const content = images
+    ? [
+        { type: 'text', text: req.prompt },
+        ...images.map((img) => ({
+          type: 'image_url',
+          image_url: { url: `data:${img.mime};base64,${img.base64}` },
+        })),
+      ]
+    : req.prompt;
   return {
     method: 'POST',
     headers: { ...json, ...(target.key ? { Authorization: `Bearer ${target.key}` } : {}) },
     body: JSON.stringify({
       model: target.model,
-      messages: [...(req.system ? [{ role: 'system', content: req.system }] : []), { role: 'user', content: req.prompt }],
+      messages: [...(req.system ? [{ role: 'system', content: req.system }] : []), { role: 'user', content }],
       // OpenAI's own API takes the newer name; xAI's and the endpoints (vLLM, Ollama…) the older one.
       ...(target.kind === 'openai' ? { max_completion_tokens: req.maxTokens } : { max_tokens: req.maxTokens }),
       stream: false,
     }),
     timeoutMs: LLM_TIMEOUT_MS,
   };
+}
+
+/**
+ * Resolves `target` and verifies all resolved IP addresses are loopback on this machine.
+ * Returns the pinned loopback address list (to pass into `llmComplete(..., { pinnedAddresses })`
+ * so a `*.localhost` DNS rebinding resolver cannot swap IPs between check and send), or
+ * `undefined` if the target is hosted/remote or resolves to any non-loopback address.
+ */
+export async function resolveLoopbackLlmAddresses(
+  target: LlmTarget,
+  deps: Pick<LlmDeps, 'net'> = defaultDeps,
+): Promise<string[] | undefined> {
+  if (target.kind !== 'endpoint') return undefined;
+  if (!isLoopbackHost(target.url.hostname)) return undefined;
+  try {
+    const addrs = await resolveAddresses(target.url, deps.net);
+    return addrs.length > 0 && addrs.every((a) => isLoopbackHost(a)) ? addrs : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Checks whether `target` resolves strictly to loopback addresses on this machine.
+ * Hosted API backends (`openai`, `anthropic`, `xai`) are always non-local; custom endpoints
+ * must have a loopback hostname AND resolve only to loopback addresses (preventing DNS rebinding).
+ */
+export async function isLocalLlmTarget(target: LlmTarget, deps: Pick<LlmDeps, 'net'> = defaultDeps): Promise<boolean> {
+  return (await resolveLoopbackLlmAddresses(target, deps)) !== undefined;
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
@@ -217,6 +273,7 @@ export async function llmComplete(
   req: LlmRequest,
   signal: AbortSignal,
   deps: LlmDeps = defaultDeps,
+  opts?: { pinnedAddresses?: readonly string[] },
 ): Promise<LlmAnswer> {
   // The run's end ends the request itself (its connection closed, so the backend stops), not only the wait.
   let stop!: (err: Error) => void;
@@ -227,10 +284,10 @@ export async function llmComplete(
   signal.addEventListener('abort', onAbort, { once: true });
   try {
     const port = Number(target.url.port || (target.url.protocol === 'https:' ? 443 : 80));
-    let addresses: string[] | undefined;
+    let addresses: string[] | undefined = opts?.pinnedAddresses ? [...opts.pinnedAddresses] : undefined;
     if (target.kind === 'endpoint' && deps.relayPorts().includes(port)) {
       // A name that leads to this computer on one of Harness Relay's own ports, as Settings refuses it.
-      addresses = await Promise.race([resolveAddresses(target.url, deps.net), stopped]);
+      addresses ??= await Promise.race([resolveAddresses(target.url, deps.net), stopped]);
       const own = deps.own();
       if (addresses.some((a) => isLocalHost(a, own))) throw new Error(`${target.id}'s endpoint is one of Harness Relay's own ports`);
     }

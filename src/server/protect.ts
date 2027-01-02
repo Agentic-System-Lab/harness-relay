@@ -310,6 +310,7 @@ export const RUN_TMP_PREFIXES = {
   ask: 'ask-',
   dryRun: 'dry-run-',
   interactive: 'interactive-',
+  proactive: 'proactive-',
   teams: 'relay-teams-',
   diarize: 'relay-diarize-',
   tts: 'relay-tts-',

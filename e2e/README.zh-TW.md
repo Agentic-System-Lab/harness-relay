@@ -75,6 +75,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [長期記憶](#長期記憶) | [`memory.spec.ts`](specs/memory.spec.ts) | 7 | [使用指南 → 長期記憶](../docs/user-guide.zh-TW.md#長期記憶)、[架構 → 長期記憶](../docs/architecture.zh-TW.md#長期記憶) |
 | 設定調校、注意力摘要與專案狀態帳本 | [`harness-improvements.spec.ts`](specs/harness-improvements.spec.ts) | 2 | [架構 → 長期記憶](../docs/architecture.zh-TW.md#長期記憶)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [主動提議探索](#主動提議探索) | [`suggestions.spec.ts`](specs/suggestions.spec.ts) | 4 | [使用指南 → 主動提議探索](../docs/user-guide.zh-TW.md#主動提議探索)、[架構 → 主動提議探索](../docs/architecture.zh-TW.md#主動提議探索) |
+| [實驗室主動助理](#實驗室主動助理) | [`labs-proactive.spec.ts`](specs/labs-proactive.spec.ts) | 2 | [使用指南 → 實驗室](../docs/user-guide.zh-TW.md)、[架構 → 實驗室](../docs/architecture.zh-TW.md) |
 | [草稿中可用的 App](#草稿中可用的-app) | [`draft-apps.spec.ts`](specs/draft-apps.spec.ts) | 8 | [使用者說明 → 常用 App](../docs/user-guide.zh-TW.md#常用-app) |
 | [App 設定與確認](#app-設定與確認) | [`app-confirmation.spec.ts`](specs/app-confirmation.spec.ts) | 12 | [使用者說明 → 常用 App](../docs/user-guide.zh-TW.md#常用-app) |
 | [聊天中的 App 存取權](#聊天中的-app-存取權) | [`app-lifecycle.spec.ts`](specs/app-lifecycle.spec.ts) | 7 | [使用者說明 → 常用 App](../docs/user-guide.zh-TW.md#常用-app) |
@@ -672,6 +673,10 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 「探索」開一個自己的對話，唯讀，由首席成員為它組隊 | Claude Code | 在收件匣按 **Explore** 會關掉收件匣，開一個以主題為名的新對話，裡面有說明為什麼提議的提示，並以提議的 prompt 作為使用者的訊息；它是唯讀、自動組隊並自動確認，團隊會回覆；首席成員卡片的 **Explored 1** 分頁有連到它的 **Open chat**。 |
 | 允許讀外部對話並開啟「不先問我，直接探索」時，使用者自己的對話會立刻被探索 | Claude Code | 伺服器的 `~/.claude/projects` 裡有一段使用者自己的 Claude Code 對話（`entrypoint: cli`）和一段程式執行的（`sdk-cli`），在首席成員卡片打開這項功能、「也讀取我在 Harness Relay 以外…的對話」與「不先問我，直接探索」（每項開關皆立即自動儲存，無需手動按儲存按鈕）並列出資料夾後，**立即找**顯示 *1 outside session, 1 suggestion*：只讀了使用者自己的那段，它的提議沒有自己的資料夾，所以立刻在一個唯讀、拒絕核准的對話中探索，側邊欄列出這個對話；收件匣顯示 **Explored for you**、*From: Claude Code (site)*，按 **Open chat** 打開它。 |
 | 在手機上，收件匣的卡片放得下，按鈕有手指的高度 | Claude Code | 在縮成 360px 寬的 Pixel 7 螢幕上，`#/inbox` 連結在首頁上打開收件匣（網址回到 `#/`）；**Explore** 和 **Not interested** 至少 44px 高，頁面和卡片都不會左右捲動。 |
+
+### 實驗室主動助理
+
+[`labs-proactive.spec.ts`](specs/labs-proactive.spec.ts)：設定 → 進階 → 實驗室 → 主動助理：預設關閉、展開收合列、驗證選擇雲端視覺模型未勾選同意時鎖住儲存、本機 Ollama 視覺模型顯示本機隱私徽章並可跨重新整理保留，以及在 1280px、768px、390px、320px 與中英文雙語下確認無橫向溢位且窄螢幕按鈕高度 ≥ 44px。
 
 ## 草稿中可用的 App
 

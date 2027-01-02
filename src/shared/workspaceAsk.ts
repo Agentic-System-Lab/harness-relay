@@ -45,7 +45,6 @@ export const WORKSPACE_ASK_SETTINGS_SECTIONS = [
   'theme',
   'advanced',
   'version',
-  'plan',
   'cwd',
   'voice',
   'tts',
@@ -59,6 +58,7 @@ export const WORKSPACE_ASK_SETTINGS_SECTIONS = [
   'shares',
   'browsers',
   'labs',
+  'plan',
 ] as const;
 
 export const WORKSPACE_ASK_APPS_ITEMS = [

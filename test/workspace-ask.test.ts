@@ -1387,7 +1387,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     const tmpDb = join(project, 'v95-migrate.db');
     const migrated = openDatabase(tmpDb);
     try {
-      // Simulate a v95 database before migrations 96..114 ran.
+      // Simulate a v95 database before migrations 96..115 ran.
       migrated.exec(`
         DROP INDEX IF EXISTS workspace_ask_messages_by_thread; DROP TABLE IF EXISTS workspace_ask_messages;
         DROP INDEX IF EXISTS workspace_ask_threads_by_updated; DROP TABLE IF EXISTS workspace_ask_threads;
@@ -1396,6 +1396,8 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
         CREATE INDEX workspace_ask_messages_by_seq ON workspace_ask_messages(seq);
         INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at) VALUES (1, 'claude', 'Claude Code', 100);
         INSERT INTO workspace_ask_messages (id, seq, role, text, status, created_at) VALUES ('u1', 1, 'user', 'Hi', 'done', 100);
+        DROP INDEX IF EXISTS idx_proactive_feedback_created; DROP INDEX IF EXISTS idx_proactive_items_state_created;
+        DROP TABLE IF EXISTS proactive_calibration; DROP TABLE IF EXISTS proactive_feedback; DROP TABLE IF EXISTS proactive_items;
         DROP INDEX IF EXISTS experience_digests_updated; DROP TABLE IF EXISTS experience_digests;
         DROP INDEX IF EXISTS experience_dream_runs_started; DROP TABLE IF EXISTS experience_dream_runs;
         DROP INDEX IF EXISTS experience_patterns_state; DROP TABLE IF EXISTS experience_patterns;

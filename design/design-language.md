@@ -866,7 +866,13 @@ App 預覽的工具列是「重新整理」「在新視窗開啟」「發布」�
 - **首次使用光影聚焦引導（`FirstRunSpotlight.tsx`）**：全新使用者在送出第一個新對話前，以四塊半透明暗化遮罩（`.spotlight-scrim`）包圍目前應操作的單一元件並加上柔和光暈框（`.spotlight-ring`，`prefers-reduced-motion: reduce` 靜止），阻擋遮罩外誤觸、保留亮區內原生點擊與輸入；依序引導「步驟 1 / 3 連接第一位成員（首頁主鈕 → 設定可用成員／個別成員卡）」→「步驟 2 / 3 前往新對話」→「步驟 3 / 3 送出第一個新對話」，送出後自動全面解鎖。懸浮提示卡（`.spotlight-popover`）始終提供「跳過引導」次要鈕（觸控 ≥ 44px），目標不在畫面時提供直接前往主鈕，並在高表單上自動停靠頂部以免遮住底部送出鍵。
 - **多裝置與觸控規範**：320px、390px、768px、1280px 皆維持零橫向溢位；`@media (pointer: coarse)` 觸控裝置上，所有按鈕、連結與關閉鈕（`.coaching-card button`、`.coaching-card a.small-button`、`.coaching-playbook-btn`、`.focus-coaching-tip button/a`、`.spotlight-popover button/a`）最小高度 ≥ 44px。
 
-### 11.9 方案與授權（`Settings → 方案與授權`，`LicenseSettings.tsx`）
+### 11.9 實驗室 → 主動助理（`#labs-proactive`、`ProactiveCard` 與懸浮建議卡）
+
+- 設定頁收在「設定 → 進階 → 實驗室」第三個摺疊列（`LibraryCategory`，預設關閉），兩段單選（關閉／背景主動觀察）沿用 `.labs-option` 與 `.labs-tradeoffs` 樣式；視覺模型欄位旁即時標示本機／雲端隱私膠囊（`.proactive-privacy-badge.local` 綠色、`.cloud` 琥珀色），選到雲端模型時強制顯示警告框與外送同意核取方塊，未勾選不可儲存。獨立伺服器原生擷取模式（`captureHost: 'native'`）會顯示說明橫幅（`.proactive-notice`）、隱藏桌面專屬全域快捷鍵欄位，並在啟用狀態提供「立即觀察」操作鈕。
+- 收件匣（`InboxDialog`）中的 `ProactiveCard` 位於「值得探索」上方，標頭顯示類型膠囊（「可直接貼上」／「委派處理」）、即時路由預覽（「自動組隊・隔離工作樹」／「唯讀模式」）與相對時間；主要動作按鈕（複製內容／交給團隊處理）＋次要動作（關閉／沒幫助）在窄螢幕（≤ 600px）與粗指標裝置皆維持 ≥ 44px 觸控高度且全寬無橫向溢位。
+- 桌面版 Phase 2 懸浮建議卡（`desktop/src/proactiveToast.ts`）：右上角 360×212 透明無框卡片、`focusable: false` 不搶打字焦點、滑鼠移入（hover）暫停自動消失計時器、遵循系統深淺色主題且所有螢幕文字皆純文字渲染不解析 HTML。
+
+### 11.10 方案與授權（`Settings → 方案與授權`，`LicenseSettings.tsx`）
 
 延用設定頁 `.card`、`.input-row`、`.primary`、`.ghost`、`.small-button` 與 `.warn-text` 既定視覺語彙，獨立作為設定頁第七個分類置於 **進階** 下方最底部（`#/settings/plan`，`#settings-plan`），絕不以促銷彈窗或橫幅強迫推銷（僅在實際觸發 HTTP `402 LICENSE_QUOTA_EXCEEDED` 時由 `LicenseQuotaDialog` 引導前往 `#/settings/plan`）：
 

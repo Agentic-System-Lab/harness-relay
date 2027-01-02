@@ -1308,7 +1308,12 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     ...steeredOf(r.steered),
     ...autoFixOf(r.auto_fix),
     ...taskWakeOf(r.task_wake),
-    ...(r.suggested ? { suggested: true, openingSource: r.suggested === 2 ? ('project' as const) : ('exploration' as const) } : {}),
+    ...(r.suggested
+      ? {
+          suggested: true,
+          openingSource: r.suggested === 3 ? ('proactive' as const) : r.suggested === 2 ? ('project' as const) : ('exploration' as const),
+        }
+      : {}),
     ...(r.usage_question_id ? { usageQuestionId: r.usage_question_id } : {}),
     ...(r.asked ? { asked: true, ...(r.asked === 2 ? { designClarify: true as const } : {}) } : {}),
     ...(r.interrupted ? { interrupted: true } : {}),
@@ -3902,7 +3907,7 @@ export class Store {
         m.autoFix ? JSON.stringify(m.autoFix) : null,
         m.taskWake ? JSON.stringify(m.taskWake) : null,
         nul(m.usageQuestionId),
-        m.suggested ? (m.openingSource === 'project' ? 2 : 1) : null,
+        m.suggested ? (m.openingSource === 'proactive' ? 3 : m.openingSource === 'project' ? 2 : 1) : null,
         m.uiReply ? JSON.stringify(m.uiReply) : null,
         m.cardAnswer ? 1 : null,
         m.decisions?.length ? JSON.stringify(m.decisions) : null,
