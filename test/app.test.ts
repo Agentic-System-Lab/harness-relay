@@ -3128,7 +3128,7 @@ describe('a team design waiting for confirmation', () => {
     runners.claude = {
       provider: 'claude',
       async run(o) {
-        if (o.systemPrompt === REVISER_BRIEFING) {
+        if (o.systemPrompt === REVISER_BRIEFING || o.systemPrompt?.startsWith(`${REVISER_BRIEFING}\n\n`)) {
           const team = {
             agents: [
               { name: 'Alice', provider: 'claude' },

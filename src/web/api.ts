@@ -36,6 +36,11 @@ import type {
   OpsAuditEntry,
   OutboxStatus,
   TechDepth,
+  ExperienceDryRunPreview,
+  ExperienceScope,
+  ExperienceSettings,
+  ExperienceView,
+  VirtualOfficeSnapshot,
 } from '../shared/types';
 import { parsePreviewStartEvent, sseMessages } from './appPreview';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
@@ -91,6 +96,7 @@ import type {
   ProjectAskStartResponse,
   ProjectAskThread,
   ProjectBriefSynthesis,
+  WorkspaceAskListItem,
   WorkspaceAskThread,
   ProjectStart,
   TaskReview,
@@ -786,7 +792,7 @@ export const api = {
     request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan`, { mode, ...(ask ? { request: ask } : {}) }),
   /** Reads the saved lossless requirements brief (`project-brief.md`) for a project, when present. */
   projectBrief: (id: string) => request<{ brief: string }>('GET', `/api/groups/${encodeURIComponent(id)}/task/brief`),
-  /** Starts a read-only 1-on-1 requirements-clarification chat with the lead member inside the project. */
+  /** Starts a 1-on-1 requirements-clarification chat with the lead member inside the project. */
   startProjectClarification: (id: string, fromPlan = false) =>
     request<{ conversationId: string }>('POST', `/api/groups/${encodeURIComponent(id)}/task/clarify`, fromPlan ? { fromPlan: true } : {}),
   /** Starts (or reuses an in-flight) read-only background synthesis of a clarification chat into a draft goal and brief. */
@@ -907,7 +913,14 @@ export const api = {
     request<ProjectAskThread>('POST', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/stop`),
   deleteProjectAsk: (id: string, askId: string) =>
     request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`),
-  workspaceAskThread: (signal?: AbortSignal) => request<WorkspaceAskThread>('GET', '/api/workspace/ask', undefined, signal),
+  workspaceAskThreads: (signal?: AbortSignal) => request<WorkspaceAskListItem[]>('GET', '/api/workspace/asks', undefined, signal),
+  workspaceAskThread: (askId?: string, signal?: AbortSignal) =>
+    request<WorkspaceAskThread>(
+      'GET',
+      askId ? `/api/workspace/asks/${encodeURIComponent(askId)}` : '/api/workspace/ask',
+      undefined,
+      signal,
+    ),
   coaching: (conversationId?: string, signal?: AbortSignal) =>
     request<CoachingSnapshot>(
       'GET',
@@ -915,7 +928,7 @@ export const api = {
       undefined,
       signal,
     ),
-  /** Live SSE stream for global Ask-the-Lead text deltas and thread updates (uses header auth via fetch). */
+  /** Live SSE stream for global Ask-the-Lead text deltas, thread updates, and thread list updates (uses header auth via fetch). */
   workspaceAskEvents: async (signal: AbortSignal, resent = false): Promise<Response> => {
     const key = readKey();
     const res = await fetch('/api/workspace/ask/events', {
@@ -931,18 +944,37 @@ export const api = {
     }
     return res;
   },
-  askWorkspace: (question: string, attachments?: AttachmentUpload[], coachingStage?: import('../shared/types').CoachingStageId) =>
+  askWorkspace: (
+    question: string,
+    attachments?: AttachmentUpload[],
+    coachingStage?: import('../shared/types').CoachingStageId,
+    threadId?: string,
+  ) =>
     request<WorkspaceAskThread>('POST', '/api/workspace/ask', {
       question,
+      ...(threadId ? { threadId } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(coachingStage ? { coachingStage } : {}),
     }),
-  editWorkspaceAsk: (messageId: string, question: string) =>
-    request<WorkspaceAskThread>('PUT', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}`, { question }),
-  retryWorkspaceAsk: (messageId: string) =>
-    request<WorkspaceAskThread>('POST', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}/retry`),
+  editWorkspaceAsk: (messageId: string, question: string, askId?: string) =>
+    request<WorkspaceAskThread>(
+      'PUT',
+      askId
+        ? `/api/workspace/asks/${encodeURIComponent(askId)}/messages/${encodeURIComponent(messageId)}`
+        : `/api/workspace/ask/messages/${encodeURIComponent(messageId)}`,
+      { question },
+    ),
+  retryWorkspaceAsk: (messageId: string, askId?: string) =>
+    request<WorkspaceAskThread>(
+      'POST',
+      askId
+        ? `/api/workspace/asks/${encodeURIComponent(askId)}/messages/${encodeURIComponent(messageId)}/retry`
+        : `/api/workspace/ask/messages/${encodeURIComponent(messageId)}/retry`,
+    ),
   workspaceAskAttachmentUrl: (attachmentId: string) => `/api/workspace/ask/attachments/${encodeURIComponent(attachmentId)}`,
-  stopWorkspaceAsk: () => request<WorkspaceAskThread>('POST', '/api/workspace/ask/stop'),
+  stopWorkspaceAsk: (askId?: string) =>
+    request<WorkspaceAskThread>('POST', askId ? `/api/workspace/asks/${encodeURIComponent(askId)}/stop` : '/api/workspace/ask/stop'),
+  deleteWorkspaceAsk: (askId: string) => request<{ ok: true }>('DELETE', `/api/workspace/asks/${encodeURIComponent(askId)}`),
   clearWorkspaceAsk: () => request<WorkspaceAskThread>('DELETE', '/api/workspace/ask'),
   handleTaskMessage: (id: string, messageId: string) =>
     request<{ ok: true }>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/messages/${encodeURIComponent(messageId)}`, {
@@ -1454,6 +1486,35 @@ export const api = {
     request<SuggestionsView>('POST', `/api/suggestions/${encodeURIComponent(id)}/decline`, reason ? { reason } : {}),
   forgetSuggestion: (id: string) => request<SuggestionsView>('DELETE', `/api/suggestions/${encodeURIComponent(id)}`),
   readSuggestions: (ids: string[]) => request<{ read: number }>('POST', '/api/suggestions/read', { ids }),
+  // Experience distillation (Settings → Members → Lead member): periodic skill dreaming.
+  experience: () => request<ExperienceView>('GET', '/api/experience'),
+  experienceSettings: (s: Partial<ExperienceSettings>) => request<ExperienceView>('PUT', '/api/experience/settings', s),
+  dreamExperience: () => request<ExperienceView>('POST', '/api/experience/dream', {}),
+  dryRunExperience: () =>
+    request<{ preview: ExperienceDryRunPreview; view: ExperienceView }>('POST', '/api/experience/dream', { dryRun: true }),
+  approveExperienceSkill: (id: string) => request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/approve`),
+  declineExperienceSkill: (id: string, reason?: string) =>
+    request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/decline`, reason ? { reason } : {}),
+  editExperienceSkill: (
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      whenToUse?: string;
+      doNotUseWhen?: string;
+      body?: string;
+      scope?: ExperienceScope;
+      cwd?: string | null;
+    },
+  ) => request<ExperienceView>('PATCH', `/api/experience/skills/${encodeURIComponent(id)}`, patch),
+  archiveExperienceSkill: (id: string) => request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/archive`),
+  restoreExperienceSkill: (id: string) => request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/restore`),
+  rollbackExperienceSkill: (id: string, version: number) =>
+    request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/rollback`, { version }),
+  feedbackExperienceSkill: (id: string) => request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/feedback`),
+  removeExperienceSkill: (id: string) => request<ExperienceView>('DELETE', `/api/experience/skills/${encodeURIComponent(id)}`),
+  promoteExperiencePattern: (id: string) => request<ExperienceView>('POST', `/api/experience/patterns/${encodeURIComponent(id)}/promote`),
+  dismissExperiencePattern: (id: string) => request<ExperienceView>('POST', `/api/experience/patterns/${encodeURIComponent(id)}/dismiss`),
   startAppSignIn: (app: keyof typeof import('../shared/apps').APP_SERVERS) =>
     request<OAuthSignInView>('POST', `/api/apps/${app}/signin`, { origin: location.origin }),
   addObsidianVaults: (paths: string[]) => request<ToolLibraryView>('POST', '/api/apps/obsidian', { paths }),
@@ -1958,4 +2019,7 @@ export const api = {
       ...(licenseKey ? { licenseKey } : {}),
     }),
   licensePortal: () => request<{ url: string }>('POST', '/api/license/portal', {}),
+
+  // Unified Agent Virtual Office (read-only snapshot)
+  virtualOffice: () => request<VirtualOfficeSnapshot>('GET', '/api/office'),
 };

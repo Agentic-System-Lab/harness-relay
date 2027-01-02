@@ -48,6 +48,7 @@ import {
   attachmentLabel,
 } from '../shared/types';
 import { DESIGN_CLARIFY_QUESTIONS_MAX } from '../shared/designClarify';
+import { distilledSkillMatchesCwds } from '../shared/experience';
 import { MAX_PLAN_RECOMMENDATIONS, canAttachOnDemandTool, canProposeRecommendation, recommendedToolById } from '../shared/recommendedTools';
 import { unknownMentions } from '../shared/mentions';
 import { roundUsd } from '../shared/budget';
@@ -55,6 +56,7 @@ import { uiPlainText } from '../shared/ui';
 import { dataAttr, dataBody, dataLine } from './gateway';
 import { CONFIG } from './config';
 import { currentLang, t } from './i18n';
+import { normalizeMemoryCwds, normalizeMemoryPath } from './memoryScope';
 import { probeCompleteness, type NativeProblem } from './native';
 import { guideMark, guidesForLead, resolveRoleGuide, roleGuidesForLead, unlistedFamily } from './roleGuides';
 import { validateAgents } from './validate';
@@ -186,10 +188,12 @@ export function cliToolsForLead(setup: Pick<NativeSetup, 'skills' | 'mcpServers'
   };
 }
 
-/** The tool library's items members can be given, as the lead names them (unusable skills and unsigned-in OAuth apps are left out). */
+/** The tool library's items members can be given, as the lead names them (unusable skills, out-of-scope project skills, and unsigned-in OAuth apps are left out). */
 export function libraryForLead(
   view: Pick<ToolLibraryView, 'mcpServers' | 'skills' | 'memory'> & Partial<Pick<ToolLibraryView, 'relayTools' | 'gateway'>>,
+  convCwds?: readonly string[],
 ): LibraryItem[] {
+  const normConvCwds = convCwds ? normalizeMemoryCwds(convCwds) : undefined;
   const items: LibraryItem[] = [
     ...view.mcpServers
       .filter((m) => !m.app || m.oauth?.status === 'signed-in')
@@ -200,7 +204,13 @@ export function libraryForLead(
         ...(m.onDemand && !m.providers.length ? { onDemand: true } : {}),
       })),
     ...view.skills
-      .filter((sk) => !sk.problem)
+      .filter((sk) => {
+        if (sk.problem) return false;
+        if (sk.cwd && normConvCwds !== undefined) {
+          return distilledSkillMatchesCwds('project', normalizeMemoryPath(sk.cwd), normConvCwds);
+        }
+        return true;
+      })
       .map((sk) => ({
         name: `skill:${sk.name}`,
         key: toolKey('skill', sk.path),
@@ -571,7 +581,8 @@ export async function plannerContext(
   });
   let library: LibraryItem[] | undefined;
   try {
-    library = libraryForLead(src.library());
+    const convCwds = [cwd, ...(addDirs ?? [])].filter((c): c is string => Boolean(c));
+    library = libraryForLead(src.library(), convCwds);
   } catch (err) {
     console.warn('[planner] could not read the tool library:', (err as Error).message);
   }
@@ -1273,7 +1284,7 @@ ${templates}
 How to decide: read ${current ? 'the current team and ' : ''}the templates first, then pick exactly one of these ${choices.length}.
 ${choices.map((c, i) => `${i + 1}. ${c}`).join('\n')}
 
-Whichever you pick, keep it proportionate: simple work needs 1-2 members and one round; reserve big teams and several rounds for hard or open-ended problems. At most ${memberCount(newTeamLimit(ctx))}.
+Whichever you pick, keep it proportionate: a single self-contained conceptual explanation, quick Q&A, or straightforward single-skill task needs 1 member and one round; simple work needing a second perspective takes 2 members; reserve big teams and several rounds for hard or open-ended problems. At most ${memberCount(newTeamLimit(ctx))}.
 
 For an adapted or custom team:
 - Mixing coding agents helps: different models catch different things.
@@ -2329,7 +2340,15 @@ export function decideRevision(
   const listed = raw.agents.slice(0, teamLimit(ctx)).map((a: unknown) => {
     const m = a && typeof a === 'object' ? (a as Record<string, unknown>) : {};
     const role = typeof m.role === 'string' && m.role.trim() ? m.role : undefined;
-    return { m, name: handle(m.name), provider: String(m.provider ?? '').toLowerCase(), was: handle(m.was).toLowerCase(), role };
+    return {
+      m,
+      name: handle(m.name),
+      provider: String(m.provider ?? '')
+        .trim()
+        .toLowerCase(),
+      was: handle(m.was).toLowerCase(),
+      role,
+    };
   });
   type Listed = (typeof listed)[number];
   // The drawer member each listed member is, found in passes (see above).
@@ -2367,7 +2386,8 @@ export function decideRevision(
 
   const members = listed.map(({ m, name, provider, role: given }: Listed, i: number) => {
     const same = match[i];
-    const sameCli = same?.provider === provider;
+    const effectiveProvider = provider || same?.provider || '';
+    const sameCli = same?.provider === effectiveProvider;
     // Left out (or null): as it was on the same CLI; otherwise (a new member, another CLI) the default.
     // "" is the default.
     const kept = (key: 'model' | 'effort') =>
@@ -2401,7 +2421,7 @@ export function decideRevision(
       // Its account stays while it stays on the same CLI.
       ...(sameCli && same?.account ? { account: same.account } : {}),
       name,
-      provider,
+      provider: effectiveProvider,
       role: same && role.trim() === same.role.trim() ? same.role : role,
       model: kept('model'),
       effort: kept('effort').toLowerCase(),

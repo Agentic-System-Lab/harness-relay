@@ -36,7 +36,14 @@ import {
   projectAskDeleteAllowed,
   projectAskHasContent,
 } from '../shared/projectAsk';
-import { workspaceAskCanSend, workspaceAskCommitAllowed, workspaceAskHasContent } from '../shared/workspaceAsk';
+import {
+  workspaceAskCanSend,
+  workspaceAskCommitAllowed,
+  workspaceAskDeleteAllowed,
+  workspaceAskEditAllowed,
+  workspaceAskFollowUpAllowed,
+  workspaceAskHasContent,
+} from '../shared/workspaceAsk';
 import { sanitizeAskHistory } from './projectAsk';
 import {
   canApplyPlanRecommendation,
@@ -144,10 +151,17 @@ import type {
   StepsPart,
   TaskUndone,
   WorkspaceAskHistoryEntry,
+  WorkspaceAskListItem,
   WorkspaceAskReply,
   WorkspaceAskStreamEvent,
   WorkspaceAskThread,
+  VirtualOfficeAgentState,
+  VirtualOfficeAttentionKind,
+  VirtualOfficeMember,
+  VirtualOfficeRoom,
+  VirtualOfficeSnapshot,
 } from '../shared/types';
+import { computeRoomState } from '../shared/virtualOffice';
 import { titleFrom } from '../shared/conversationTitle';
 import {
   BUDGET_EXCEEDED,
@@ -332,6 +346,7 @@ import { approvalKeys, exactLineRule, isAllowed } from './approvals';
 import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { draftsDir, LeadDrafts } from './leadDrafts';
+import { applyLeadPromptOverlay } from './leadProfile';
 import { projectInputs } from './projectInputs';
 import {
   countTrailingDesignClarifies,
@@ -355,8 +370,11 @@ import {
   syncedDiscoveryLeadAgent,
 } from './projectDiscovery';
 import {
+  chatAllowsApplyWork,
+  chatRequiresOwnWorktree,
   discoveryCanStartSynthesis,
   discoveryClarifyAction,
+  discoveryPermissionLevel,
   hasUserAnsweredDiscoveryLead,
   projectClarificationBlocksPlan,
 } from '../shared/projectDiscovery';
@@ -369,6 +387,7 @@ import { assignSkills, leadOnlySkills, skillOf, skillRequestOf, skillsOf, skillT
 import type { SkillInfo } from './tools';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
+import { ExperienceDistillation } from './experience';
 import { collectTurnRecalledNotes, mergeRecalledMemoryNotes, splitMemory, type MemoryOp } from '../shared/memory';
 import { mayReviewAgain, reviewStart, unfinishedReview } from '../shared/review';
 import { findThread, splitTask, type TaskOp } from '../shared/task';
@@ -2312,6 +2331,7 @@ export class Orchestrator {
   readonly memory: LongTermMemory;
   /** Suggestions to explore: topics the lead agent finds in the user's chats, and the chats that explore them. */
   readonly suggestions: Suggestions;
+  readonly experience: ExperienceDistillation;
   /**
    * The lead agent changing a team at the user's request (team drawer), by conversation: the latest
    * request, and any it replaced whose lead process has not ended yet. Only the latest one answers.
@@ -2552,10 +2572,14 @@ export class Orchestrator {
   private crossProjectJobs = new Set<Promise<void>>();
   /** Tracks the most recent cross-project relay thread delivered to a task conversation so follow-up `<task-relay>` inherits hop/cycle tracking. */
   private lastCrossProjectThreadByConv = new Map<string, string>();
-  /** In-flight background global Ask-the-Lead run (single-flight), with live partial answer buffer. */
-  private workspaceAskRun?: { messageId: string; abort: AbortController; streamingText: string };
+  /** In-flight background global Ask-the-Lead runs keyed by thread ID, with live partial answer buffers. */
+  private workspaceAskRuns = new Map<string, { messageId: string; abort: AbortController; streamingText: string }>();
   private workspaceAskJobs = new Set<Promise<void>>();
-  private workspaceAskListeners = new Set<(ev: WorkspaceAskStreamEvent) => void>();
+  private workspaceAskListeners = new Set<{
+    threadId?: string;
+    onEvent: (ev: WorkspaceAskStreamEvent) => void;
+    onClose?: () => void;
+  }>();
 
   private readonly planner: PlannerSource;
   private readonly hasPlanner: boolean;
@@ -2659,6 +2683,11 @@ export class Orchestrator {
       announce: (made) => this.onSuggestions?.(made),
       modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
       effortFor: (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
+    });
+    this.experience = new ExperienceDistillation(store, settings, {
+      modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
+      effortFor: (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
+      onChanged: () => this.hub.emitGlobal({ type: 'attention_changed', conversationId: '', at: Date.now() }),
     });
     this.useJobs(new JobManager({ ...defaultJobDeps(), limits: () => this.settings.limits() }));
     this.jobs.onPersist = (rec) => this.store.saveBackgroundJob(rec);
@@ -2794,6 +2823,9 @@ export class Orchestrator {
       // The lead agent looking through the chats for topics to suggest, which no conversation owns either (once it
       // is asked: a pass a run's end starts by itself reads first, and often stops there).
       ...(this.suggestions.asking ? ['suggestions'] : []),
+      // The lead agent distilling experience into skills, which no conversation owns either (once it is asked:
+      // a pass a run's end starts by itself reads first, and often stops there).
+      ...(this.experience.asking ? ['experience'] : []),
       // A fixed command's run (Try it, the outbox, a schedule): an update would stop it halfway, a post half sent.
       ...[...this.commandRuns.entries()].map(([id, r]) => r.convId ?? `command:${id}`),
       // A background job: an update would stop it, and its work with it.
@@ -2823,7 +2855,8 @@ export class Orchestrator {
       this.drafts.busy ||
       this.revisions.size > 0 ||
       this.memory.tidying ||
-      this.suggestions.looking
+      this.suggestions.looking ||
+      this.experience.dreaming
     );
   }
 
@@ -2988,6 +3021,7 @@ export class Orchestrator {
       this.workspaceAsksSettled(),
       this.memory.settled(),
       this.suggestions.settled(),
+      this.experience.settled(),
     ]);
     await Promise.race([all, new Promise((r) => setTimeout(r, ms).unref())]);
   }
@@ -4570,7 +4604,8 @@ export class Orchestrator {
     }
     if (!ops.length) return none;
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once, however many.
-    const shares = finished ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
+    // Requirements-clarification (`discovery`) chats never share worktree changes into the project folder.
+    const shares = finished && conv.taskRole !== 'discovery' ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
     const known = await getKnownSecrets();
     const done = applyTaskOps(
       this.store,
@@ -5470,7 +5505,11 @@ export class Orchestrator {
         ...this.settings.leadRunNative(lead, 'approve'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: buildApprovalPrompt(input),
-        systemPrompt: APPROVAL_REVIEWER_BRIEFING,
+        systemPrompt: applyLeadPromptOverlay(APPROVAL_REVIEWER_BRIEFING, 'approve', {
+          provider: lead.provider,
+          model: leadModel,
+          effort: leadEffort,
+        }),
         outputSchema: APPROVAL_SCHEMA,
         cwd: dirs[0] ?? conv.settings.cwd,
         permission: 'read-only',
@@ -5555,7 +5594,11 @@ export class Orchestrator {
         ...this.settings.leadRunNative(lead, 'approve'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: buildApprovalExplainPrompt(input),
-        systemPrompt: APPROVAL_EXPLAINER_BRIEFING,
+        systemPrompt: applyLeadPromptOverlay(APPROVAL_EXPLAINER_BRIEFING, 'approve', {
+          provider: lead.provider,
+          model: leadModel,
+          effort: leadEffort,
+        }),
         ...(toolless ? { toolless: true } : { outputSchema: APPROVAL_EXPLAIN_SCHEMA }),
         cwd: own.cwd,
         permission: 'read-only',
@@ -6829,6 +6872,7 @@ export class Orchestrator {
     const labels = projectRootLabels([root, ...currentExtra]);
     const unsharedHits: string[] = [];
     for (const conv of affectedChats) {
+      if (conv.taskRole === 'discovery') continue;
       for (const removed of removedRoots) {
         const wts = Object.values(conv.worktrees ?? {})
           .flat()
@@ -7241,6 +7285,13 @@ export class Orchestrator {
       return { known, blanked, result };
     };
     if (!conv || !group || !roots.length) return (await said()).result({ status: 'skipped', reason: 'no-folder' });
+    if (conv.taskRole === 'discovery') {
+      return (await said()).result({
+        status: 'refused',
+        reason: 'failed',
+        detail: 'Requirements-clarification chats cannot share changes into the project folder.',
+      });
+    }
     if (by && (turn?.permission === 'read-only' || !sharesWithProject(this.store, conv, by))) {
       return (await said()).result({
         status: 'refused',
@@ -7813,8 +7864,10 @@ export class Orchestrator {
   }
 
   /**
-   * Starts (or continues an existing) read-only 1-on-1 requirements-clarification chat with the configured lead
+   * Starts (or continues an existing) 1-on-1 requirements-clarification chat with the configured lead
    * member inside a project (`start: 'clarify'`, or pivoting from a proposed PlanCard's assumptions and open questions).
+   * Defaults to "Approve for me" (`permission: 'edit', approvals: 'auto'` in an isolated project worktree, capped
+   * by the project's permission and falling back to `'read-only'` when edit mode is refused on the workspace folders).
    * A project never spawns a duplicate discovery chat when one already exists: re-clarifying from a proposed plan
    * returns the existing discovery chat and, when the plan carries direction/assumptions/open questions, posts a
    * seeded follow-up message there to continue the same conversation.
@@ -7883,17 +7936,18 @@ export class Orchestrator {
     const where = projectRoots.length
       ? cwdSettings(projectRoots)
       : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
-    const settings = validateSettings(
-      {
-        mode: 'roundtable',
-        rounds: 1,
-        maxHops: 8,
-        permission: 'read-only',
-        autoTeam: false,
-        leadReview: false,
-      },
-      where,
-    );
+    const base = {
+      mode: 'roundtable' as const,
+      rounds: 1,
+      maxHops: 8,
+      autoTeam: false,
+      leadReview: false,
+    };
+    const tentative = validateSettings({ ...base, ...levelSettings(discoveryPermissionLevel(group.task.permission, false), {}) }, where);
+    const editRefused =
+      tentative.permission !== 'read-only' && relayFolderRefusal(tentative, agentFolderOptions(this.settings)) !== undefined;
+    const level = discoveryPermissionLevel(group.task.permission, editRefused);
+    const settings = editRefused ? validateSettings({ ...base, ...levelSettings(level, {}) }, where) : tentative;
     const now = Date.now();
     const chat: Conversation = {
       id: randomUUID(),
@@ -9208,9 +9262,13 @@ export class Orchestrator {
       await this.giveProjectFolder(id, joined, copyFrom, extraRoots).catch((err) =>
         console.warn('[orchestrator] could not give a branch its project folder:', (err as Error).message),
       );
-      // Its source's worktree copied: it has to share what its source had not.
-      const source = conv.settings.cwd === joined ? this.store.taskUnshared(conv.id) : undefined;
-      if (source !== undefined) this.store.setTaskUnshared(id, source);
+      // Its source's worktree copied: it has to share what its source had not (discovery chats never share).
+      if (chat.taskRole === 'discovery') {
+        this.store.setTaskUnshared(id, false);
+      } else {
+        const source = conv.settings.cwd === joined ? this.store.taskUnshared(conv.id) : undefined;
+        if (source !== undefined) this.store.setTaskUnshared(id, source);
+      }
       chat = this.store.get(id) ?? chat;
     }
     // The diffs of the copied replies stay viewable here, also once the original is deleted.
@@ -9465,12 +9523,13 @@ export class Orchestrator {
 
   /** The tool library's skills a member gets, when it can read them (they are read from their SKILL.md). */
   private librarySkills(
-    settings: Pick<ConversationSettings, 'permission'>,
+    settings: Pick<ConversationSettings, 'permission'> & Partial<Pick<ConversationSettings, 'cwd' | 'extraCwds'>>,
     agent: Pick<AgentConfig, 'provider' | 'tools' | 'account' | 'permission'>,
   ): SkillInfo[] {
     const memberPerm = effectiveMemberPermission(settings.permission, agent.permission);
     const { nativeOff, nativeItems } = this.settings.runNative(agent.provider, agent.account, memberPerm);
-    return canReadFiles(agent.provider, nativeOff, nativeItems) ? this.settings.tools.forAgent(agent).skills : [];
+    const cwds = settings.cwd ? cwdsOf({ cwd: settings.cwd, extraCwds: settings.extraCwds }) : [];
+    return canReadFiles(agent.provider, nativeOff, nativeItems) ? this.settings.tools.forAgent(agent, cwds).skills : [];
   }
 
   /**
@@ -9819,7 +9878,7 @@ export class Orchestrator {
             : undefined;
         // What the library gives them: each member's own tools, all of it; a CLI with no member here, its defaults.
         const given = (members.length ? members : [{ provider, account: account || undefined }]).map((m) => ({
-          tools: this.settings.tools.forAgent(m),
+          tools: this.settings.tools.forAgent(m, cwdsOf(conv.settings)),
           skills: this.librarySkills(conv.settings, m).map((k) => k.name),
         }));
         const union = <T>(lists: T[][]): T[] => [...new Set(lists.flat())];
@@ -10197,8 +10256,13 @@ export class Orchestrator {
       // A chat that explores a suggestion, which may run with no one watching, never takes the folders from the
       // user's own chats: its team works in its own worktree, and what it changes reaches them once applied. A
       // project's chat working in its folder never writes there either: its team works in its own worktree of
-      // it, which it shares back (`shareWork()`).
-      const ownWorktree = exploresSuggestion(conv) || projectFolderOf(this.store, conv) !== undefined;
+      // it, which it shares back (`shareWork()`). A requirements-clarification (`discovery`) chat always works in
+      // its own isolated worktree too (even in folderless projects), and never shares or applies changes back.
+      const ownWorktree = chatRequiresOwnWorktree(
+        exploresSuggestion(conv),
+        projectFolderOf(this.store, conv) !== undefined,
+        conv.taskRole === 'discovery',
+      );
       // The review alone writes nothing: it takes no folder, and reads the team's work where it is.
       if (writes && isReadOnlyReview) ws.isolated = ws.team = pending || ownWorktree;
       else if (writes) decide(writes, pending || ownWorktree);
@@ -10588,6 +10652,8 @@ export class Orchestrator {
             if (!this.closing) this.memory.maybeTidy();
             // And looks through the chats for topics to suggest, once a day at most, when enough is new.
             if (!this.closing) this.suggestions.maybeLook();
+            // And distills recurring work patterns into reusable skills when enough new episodes accumulate.
+            if (!this.closing) this.experience.maybeDream();
             // What its end starts (`afterRunEnd()`). A stopped run's own next steps (a design's answer, a fix) never start;
             // what waits starts as wherever the chat comes free, which the Stop holds until the user goes on (a message
             // they sent as it wound down).
@@ -11145,13 +11211,14 @@ export class Orchestrator {
     for (const c of this.crossProjectRelays.values()) c.abort.abort();
     this.crossProjectRelays.clear();
     this.lastCrossProjectThreadByConv.clear();
-    this.workspaceAskRun?.abort.abort();
-    this.workspaceAskRun = undefined;
+    for (const r of this.workspaceAskRuns.values()) r.abort.abort();
+    this.workspaceAskRuns.clear();
     this.clearWakeTimers();
     this.grouper.stopAll();
     this.drafts.stopAll();
     this.memory.stopAll();
     this.suggestions.stopAll();
+    this.experience.stopAll();
     this.stopInteractive();
     for (const r of this.commandRuns.values()) r.abort.abort();
     for (const entry of this.costProxyRoutes.values()) entry.handle.close();
@@ -11532,8 +11599,10 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     const team = agentId === TEAM_WORKTREE;
-    // A project's chat puts its team's work into the project's folder by sharing it (`shareWork()`), checked first.
-    if (team && projectFolderOf(this.store, conv)) throw new HttpError(409, t().projectApplyShares);
+    // Discovery chats never apply changes; a project's chat puts its team's work into the project's folder via `shareWork()`.
+    if (!chatAllowsApplyWork(conv.taskRole === 'discovery', team, Boolean(projectFolderOf(this.store, conv)))) {
+      throw new HttpError(409, conv.taskRole === 'discovery' ? t().discoveryCannotApply : t().projectApplyShares);
+    }
     if (!conv.worktrees[agentId]?.length) throw new HttpError(404, team ? t().noTeamWorktree : t().noWorktree);
     if (conv.worktrees[agentId]!.some((w) => w.needsReset)) throw new HttpError(409, t().resultStale);
     const abort = new AbortController();
@@ -11853,6 +11922,17 @@ export class Orchestrator {
           ...(e.agent ? { agent: e.agent } : {}),
           ...(e.model ? { model: e.model } : {}),
         });
+        if (e.detail && e.detail.includes('SKILL.md')) {
+          const normDetail = e.detail.replace(/\\/g, '/');
+          for (const sk of this.store.distilledSkills()) {
+            if (sk.state !== 'active' || !sk.skillPath) continue;
+            const normSkillDir = sk.skillPath.replace(/\\/g, '/').replace(/\/+$/, '');
+            if (normDetail.includes(`${normSkillDir}/SKILL.md`)) {
+              this.experience.recordUsedByPath(sk.skillPath);
+              break;
+            }
+          }
+        }
         this.hub.emit(convId, { type: 'message', message: msg });
         break;
       }
@@ -12191,7 +12271,11 @@ export class Orchestrator {
                   ...this.settings.leadRunNative(attemptLead, 'design'),
                   sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
                   prompt: planPrompt,
-                  systemPrompt: PLANNER_BRIEFING,
+                  systemPrompt: applyLeadPromptOverlay(PLANNER_BRIEFING, 'design', {
+                    provider: lead.provider,
+                    model: leadModel,
+                    effort: leadEffort,
+                  }),
                   outputSchema: planOutputSchema,
                   cwd: conv.settings.cwd,
                   permission: 'read-only',
@@ -12395,6 +12479,7 @@ export class Orchestrator {
             const agent = agents.find((a) => a.name === memberName);
             if (agent && agent.tools?.[key] !== false) {
               agent.tools = { ...(agent.tools ?? {}), [key]: true };
+              if (key.startsWith('skill:')) this.experience.recordAttachedByPath(key.slice('skill:'.length));
             }
           }
         }
@@ -12611,7 +12696,11 @@ export class Orchestrator {
                     team,
                     resolveTechDepth(conv.settings.techDepth, this.store.taskGroupOf(conv.id)?.task?.techDepth, this.settings.techDepth),
                   ),
-                  systemPrompt: REVIEWER_BRIEFING,
+                  systemPrompt: applyLeadPromptOverlay(REVIEWER_BRIEFING, 'review', {
+                    provider: lead.provider,
+                    model: reviewModel,
+                    effort: reviewEffort,
+                  }),
                   outputSchema: REVIEW_SCHEMA,
                   cwd: conv.settings.cwd,
                   ...(addDirs.length ? { addDirs } : {}),
@@ -14166,6 +14255,93 @@ export class Orchestrator {
     return { projects, links, relays };
   }
 
+  /**
+   * Read-only snapshot of the unified Agent Virtual Office (`GET /api/office`).
+   * Zero LLM calls and zero database writes: combines all groups, projects, conversations,
+   * full member outfits/roles, and live in-memory run activity.
+   */
+  virtualOffice(): VirtualOfficeSnapshot {
+    const groups = this.listGroups();
+    const summaries = this.store.list(
+      (id) => this.isRunning(id),
+      (id) => this.isWaiting(id),
+      (id) => this.grouper.isSorting(id),
+    );
+    const meta = this.store.virtualOfficeMeta(this.runs.keys());
+
+    const attentionByConv = new Map<string, VirtualOfficeAttentionKind | undefined>();
+    const replyErrorConvIds: string[] = [];
+    for (const s of summaries) {
+      let attention: VirtualOfficeAttentionKind | undefined;
+      if (s.waiting) attention = 'approval';
+      else if (s.confirmTeam) attention = 'confirm-team';
+      else if (!s.running && s.asking) attention = 'asking';
+      else if (!s.running && s.blocked) attention = 'blocked';
+      else if (!s.running && s.policyHandoff) attention = 'policy-handoff';
+      else if (!s.running && s.handedBack) attention = 'handed-back';
+      else if (!s.running && (s.failedReply ?? (!s.lastSilent && s.lastStatus === 'error'))) attention = 'reply-error';
+      attentionByConv.set(s.id, attention);
+      if (attention === 'reply-error') replyErrorConvIds.push(s.id);
+    }
+    const roundErrors = replyErrorConvIds.length > 0 ? this.store.currentRoundErrorAgents(replyErrorConvIds) : undefined;
+
+    const rooms: VirtualOfficeRoom[] = summaries.map((s) => {
+      const activeSet = this.runs.get(s.id)?.active;
+      const cfg = meta.settings.get(s.id) ?? { mode: 'roundtable' as const, permission: 'read-only' as const };
+      const rawAgents = meta.agents.get(s.id) ?? [];
+      const statuses = meta.agentStatus.get(s.id);
+      const speakers = meta.recentSpeakers.get(s.id);
+      const tools = meta.streamingTools.get(s.id);
+      const attention = attentionByConv.get(s.id);
+      const currentErrorAgents = attention === 'reply-error' ? roundErrors?.get(s.id) : undefined;
+      const anyRoundErrorAgent = Boolean(currentErrorAgents && rawAgents.some((a) => currentErrorAgents.has(a.id)));
+
+      const agents: VirtualOfficeMember[] = rawAgents.map((a) => {
+        const working = Boolean(activeSet?.has(a.id));
+        const msgStatus = statuses?.get(a.id);
+        let state: VirtualOfficeAgentState = 'idle';
+        if (working) state = 'working';
+        else if (
+          attention === 'reply-error' &&
+          (currentErrorAgents?.has(a.id) || (!anyRoundErrorAgent && a.id === speakers?.lastSpeakerId))
+        )
+          state = 'needs-user';
+        else if (attention && attention !== 'reply-error' && a.id === speakers?.lastSpeakerId) state = 'needs-user';
+        else if (msgStatus === 'error') state = 'error';
+        else if (msgStatus === 'done') state = 'done';
+        const activity = working ? tools?.get(a.id) : undefined;
+        return {
+          id: a.id,
+          name: a.name,
+          provider: a.provider,
+          role: a.role,
+          ...(a.isLead ? { isLead: true } : {}),
+          state,
+          ...(activity ? { activity } : {}),
+        };
+      });
+
+      return {
+        id: s.id,
+        title: s.title,
+        ...(s.groupId ? { groupId: s.groupId } : {}),
+        updatedAt: s.updatedAt,
+        mode: cfg.mode,
+        permission: cfg.permission,
+        ...(s.taskRole ? { taskRole: s.taskRole } : {}),
+        ...(s.taskPurpose ? { taskPurpose: s.taskPurpose } : {}),
+        state: computeRoomState({ running: s.running, attention, lastStatus: s.lastStatus }),
+        ...(attention ? { attention } : {}),
+        running: s.running,
+        agents,
+        ...(speakers?.lastSpeakerId ? { lastSpeakerId: speakers.lastSpeakerId } : {}),
+        ...(speakers?.handoffFromId ? { handoffFromId: speakers.handoffFromId } : {}),
+      };
+    });
+
+    return { generatedAt: Date.now(), groups, rooms };
+  }
+
   /** Lightweight read-only board slice for `attentionDigest()` (zero DB writes, no budget-usage flush). */
   private attentionBoard(groupId: string): Pick<TaskBoard, 'threads' | 'pendingForUser' | 'adjustmentPlan'> | undefined {
     const board = this.store.taskBoardForAttention(groupId);
@@ -14210,6 +14386,7 @@ export class Orchestrator {
       scope.kind === 'project' ? { groupId: scope.groupId, convIds: convIds ?? [] } : undefined,
     );
     const memoryReview = scope.kind === 'all' ? this.store.pendingMemoryReviewSummary() : undefined;
+    const skillReview = scope.kind === 'all' ? this.store.pendingSkillReviewItems() : undefined;
     const ledgerPending = boards.flatMap(({ groupId, groupName }) =>
       this.store
         .projectLedger(groupId)
@@ -14233,6 +14410,31 @@ export class Orchestrator {
       summary: e.summary,
       expiredAt: e.expiredAt,
     }));
+    const replyErrors: Record<string, string> = {};
+    for (const c of conversations) {
+      if (c.running || needsOf(c)) continue;
+      if (!(c.failedReply ?? (!c.lastSilent && c.lastStatus === 'error'))) continue;
+      const full = this.store.get(c.id);
+      if (!full) continue;
+      let errLine: string | undefined;
+      const seenAgents = new Set<string>();
+      for (let i = full.messages.length - 1; i >= 0; i--) {
+        const m = full.messages[i]!;
+        if (m.author.kind === 'user') break;
+        if (m.author.kind !== 'agent') continue;
+        const authorAgentId = m.author.agentId;
+        const key = authorAgentId ?? '';
+        if (seenAgents.has(key)) continue;
+        seenAgents.add(key);
+        if (m.status === 'error' && !m.silent && m.limitRetryAt === undefined) {
+          const who = m.agentName ?? full.agents.find((a) => a.id === authorAgentId)?.name;
+          const why = m.error?.trim();
+          errLine = who && why ? `${who}: ${why}` : why || who;
+          break;
+        }
+      }
+      if (errLine) replyErrors[c.id] = errLine;
+    }
 
     return buildAttention(
       {
@@ -14243,7 +14445,9 @@ export class Orchestrator {
         briefs,
         ledgerPending,
         expiredApprovals,
+        ...(Object.keys(replyErrors).length ? { replyErrors } : {}),
         ...(memoryReview ? { memoryReview } : {}),
+        ...(skillReview?.length ? { skillReview } : {}),
       },
       scope,
       this.clock(),
@@ -14741,28 +14945,39 @@ export class Orchestrator {
     return { provider: lead.provider, name: providerLabel(lead.provider, this.settings.customAcp.list()) };
   }
 
-  /** Subscribes to live global Ask-the-Lead stream events (text deltas and thread transitions). */
-  subscribeWorkspaceAsk(listener: (ev: WorkspaceAskStreamEvent) => void): () => void {
-    this.workspaceAskListeners.add(listener);
+  /** Subscribes to live global Ask-the-Lead stream events (text deltas, thread transitions, and thread list updates). */
+  subscribeWorkspaceAsk(listener: (ev: WorkspaceAskStreamEvent) => void, opts?: { threadId?: string; onClose?: () => void }): () => void {
+    const entry = { threadId: opts?.threadId, onEvent: listener, onClose: opts?.onClose };
+    this.workspaceAskListeners.add(entry);
     return () => {
-      this.workspaceAskListeners.delete(listener);
+      this.workspaceAskListeners.delete(entry);
     };
   }
 
   private emitWorkspaceAsk(ev: WorkspaceAskStreamEvent): void {
-    for (const listener of this.workspaceAskListeners) {
+    const targetId = ev.type === 'thread' ? ev.thread.id : ev.type === 'delta' ? ev.threadId : undefined;
+    for (const entry of [...this.workspaceAskListeners]) {
+      if (entry.threadId && targetId && entry.threadId !== targetId) continue;
       try {
-        listener(ev);
+        entry.onEvent(ev);
       } catch {
         /* isolate subscriber errors */
       }
     }
   }
 
-  /** Reads the persisted global Ask-the-Lead thread, merging any in-flight live streamed text (`GET /api/workspace/ask`). */
-  workspaceAskThread(): WorkspaceAskThread {
-    const thread = this.store.workspaceAskThread(this.workspaceAskFallbackLead());
-    const active = this.workspaceAskRun;
+  private emitWorkspaceAskList(): void {
+    this.emitWorkspaceAsk({ type: 'threads', threads: this.workspaceAskThreads() });
+  }
+
+  /** Lists all persisted global Ask-the-Lead threads ordered newest first (`GET /api/workspace/asks`). */
+  workspaceAskThreads(): WorkspaceAskListItem[] {
+    return this.store.workspaceAskList();
+  }
+
+  private mergeActiveWorkspaceAskText(thread: WorkspaceAskThread): WorkspaceAskThread {
+    if (!thread.id) return thread;
+    const active = this.workspaceAskRuns.get(thread.id);
     if (!active?.streamingText) return thread;
     return {
       ...thread,
@@ -14773,16 +14988,31 @@ export class Orchestrator {
   }
 
   /**
+   * Reads a persisted global Ask-the-Lead thread (`GET /api/workspace/ask` or `GET /api/workspace/asks/:askId`),
+   * merging any in-flight live streamed text. Throws 404 when an explicit `threadId` does not exist.
+   */
+  workspaceAskThread(threadId?: string): WorkspaceAskThread {
+    if (threadId !== undefined) {
+      const found = this.store.workspaceAskThreadById(threadId);
+      if (!found) throw new HttpError(404, t().workspaceAskNotFound);
+      return this.mergeActiveWorkspaceAskText(found);
+    }
+    return this.mergeActiveWorkspaceAskText(this.store.workspaceAskThread(this.workspaceAskFallbackLead()));
+  }
+
+  /**
    * Starts a persisted background global Ask-the-Lead run (`POST /api/workspace/ask`):
-   * immediately saves the user's question + streaming lead placeholder and returns the updated thread
-   * so closing the side panel, navigating, or reloading never interrupts the run. Streams partial
-   * answer deltas live over SSE, and records/announces inbox & push notifications when finished.
+   * when `threadId` is omitted (or `coachingStage` is set), creates a brand-new independent Q&A thread
+   * even if another thread is answering in the background; when `threadId` is provided, appends a
+   * follow-up turn to that thread. Streams partial answer deltas live over SSE, and records/announces
+   * inbox & push notifications when finished.
    */
   startWorkspaceAsk(
     question: string,
     voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
     attachments?: AttachmentUpload[],
     coachingStage?: import('../shared/types').CoachingStageId,
+    threadId?: string,
   ): WorkspaceAskThread {
     const decoded = decodeAttachments(attachments);
     if (!workspaceAskHasContent(Boolean(question.trim()), decoded.length > 0)) {
@@ -14791,17 +15021,22 @@ export class Orchestrator {
     const lead = this.settings.lead;
     const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
     const leadPaused = this.settings.isProviderPaused(lead.provider);
-    const isStreaming = this.store.workspaceAskRunning();
-    if (!workspaceAskCanSend(isStreaming, leadPaused, this.closing)) {
+    // Interactive stage coaching always starts a fresh independent thread so prior history never carries over
+    // while keeping the user's earlier Ask-Lead threads intact.
+    const effectiveThreadId = coachingStage ? undefined : threadId;
+    if (effectiveThreadId) {
+      const existing = this.store.workspaceAskThreadById(effectiveThreadId);
+      const isStreaming = Boolean(existing?.messages.some((m) => m.status === 'streaming')) || this.workspaceAskRuns.has(effectiveThreadId);
+      if (!workspaceAskFollowUpAllowed(Boolean(existing), isStreaming, leadPaused, this.closing)) {
+        if (this.closing) throw new HttpError(503, t().shuttingDown);
+        if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
+        if (!existing) throw new HttpError(404, t().workspaceAskNotFound);
+        throw new HttpError(409, t().workspaceAskBusy);
+      }
+    } else if (!workspaceAskCanSend(false, leadPaused, this.closing)) {
       if (this.closing) throw new HttpError(503, t().shuttingDown);
       if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
       throw new HttpError(409, t().workspaceAskBusy);
-    }
-    // Interactive stage coaching always starts from a clean slate so prior Ask Lead history never carries over.
-    if (coachingStage) {
-      const cleared = this.store.clearWorkspaceAsk(this.workspaceAskFallbackLead());
-      if (!cleared.ok) throw new HttpError(409, t().workspaceAskBusy);
-      removeWorkspaceAskAttachments();
     }
     // Write isolated attachments before persisting the turn so any disk error leaves no orphan DB row.
     const savedFiles = decoded.length ? writeAttachmentsIn(workspaceAskAttachmentsDir(), decoded) : [];
@@ -14809,6 +15044,7 @@ export class Orchestrator {
     let appended: ReturnType<Store['appendWorkspaceAskTurn']>;
     try {
       appended = this.store.appendWorkspaceAskTurn({
+        ...(effectiveThreadId ? { threadId: effectiveThreadId } : {}),
         question,
         ...(savedFiles.length ? { attachments: savedFiles } : {}),
         leadProvider: lead.provider,
@@ -14821,32 +15057,51 @@ export class Orchestrator {
     }
     if (!appended.ok) {
       if (savedFiles.length) removeWorkspaceAskAttachments(savedFiles);
+      if (appended.reason === 'not-found') throw new HttpError(404, t().workspaceAskNotFound);
       throw new HttpError(409, t().workspaceAskBusy);
     }
     return this.runWorkspaceAskTurn(question, appended.thread, appended.agentMessageId, leadName, voice, savedFiles, lang, coachingStage);
   }
 
   /**
-   * Edits a previous user question in the global Ask-the-Lead thread, drops its answer and any later turns,
-   * keeps any attachments on the edited message, removes dropped turns' attachments from disk, and starts a
-   * fresh background read-only run (`PUT /api/workspace/ask/messages/:messageId`).
+   * Edits a previous user question in a global Ask-the-Lead thread, drops its answer and any later turns
+   * in that thread, keeps any attachments on the edited message, removes dropped turns' attachments from
+   * disk, and starts a fresh background read-only run (`PUT /api/workspace/asks/:askId/messages/:messageId`
+   * or legacy `PUT /api/workspace/ask/messages/:messageId`).
    */
   editWorkspaceAsk(
     messageId: string,
     question: string,
     voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
+    threadId?: string,
   ): WorkspaceAskThread {
     const lead = this.settings.lead;
     const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
     const leadPaused = this.settings.isProviderPaused(lead.provider);
-    const isStreaming = this.store.workspaceAskRunning();
-    if (!workspaceAskCanSend(isStreaming, leadPaused, this.closing)) {
-      if (this.closing) throw new HttpError(503, t().shuttingDown);
-      if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
-      throw new HttpError(409, t().workspaceAskBusy);
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
+    const resolvedThreadId = threadId ?? this.store.workspaceAskThreadIdForMessage(messageId);
+    const existing = resolvedThreadId ? this.store.workspaceAskThreadById(resolvedThreadId) : undefined;
+    const target = existing?.messages.find((m) => m.id === messageId);
+    const isStreaming =
+      Boolean(existing?.messages.some((m) => m.status === 'streaming')) ||
+      Boolean(resolvedThreadId && this.workspaceAskRuns.has(resolvedThreadId));
+    const hasContent = workspaceAskHasContent(Boolean(question.trim()), Boolean(target?.attachments?.length));
+    if (!workspaceAskEditAllowed(Boolean(existing), target?.role === 'user', isStreaming, leadPaused, this.closing, hasContent)) {
+      if (!existing) throw new HttpError(404, threadId ? t().workspaceAskNotFound : t().messageNotFound);
+      if (isStreaming) throw new HttpError(409, t().workspaceAskBusy);
+      if (target?.role !== 'user') throw new HttpError(404, t().messageNotFound);
+      throw new HttpError(400, t().workspaceAskEmpty);
     }
     const lang = currentLang();
-    const edited = this.store.editWorkspaceAskTurn({ messageId, question, leadProvider: lead.provider, leadName, lang });
+    const edited = this.store.editWorkspaceAskTurn({
+      threadId: resolvedThreadId,
+      messageId,
+      question,
+      leadProvider: lead.provider,
+      leadName,
+      lang,
+    });
     if (!edited.ok) {
       if (edited.reason === 'notFound') throw new HttpError(404, t().messageNotFound);
       if (edited.reason === 'empty') throw new HttpError(400, t().workspaceAskEmpty);
@@ -14857,30 +15112,35 @@ export class Orchestrator {
   }
 
   /**
-   * Retries a failed or stopped agent reply in the global Ask-the-Lead thread (`POST /api/workspace/ask/messages/:messageId/retry`),
+   * Retries a failed or stopped agent reply in a global Ask-the-Lead thread
+   * (`POST /api/workspace/asks/:askId/messages/:messageId/retry` or legacy `POST /api/workspace/ask/messages/:messageId/retry`),
    * atomically replacing that agent message with a fresh streaming placeholder while keeping the user's question,
    * attachments, and surrounding turns intact.
    */
   retryWorkspaceAsk(
     messageId: string,
     voice: { mode: 'local' | 'cloud'; ready: boolean } = { mode: 'local', ready: false },
+    threadId?: string,
   ): WorkspaceAskThread {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
     const lead = this.settings.lead;
     const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
     const leadPaused = this.settings.isProviderPaused(lead.provider);
     if (leadPaused) throw new HttpError(409, t().leadPaused(leadName));
-    const current = this.store.workspaceAskThread(this.workspaceAskFallbackLead());
-    const isStreaming = this.store.workspaceAskRunning() || Boolean(this.workspaceAskRun);
-    const idx = current.messages.findIndex((m) => m.id === messageId);
-    const target = idx >= 0 ? current.messages[idx] : undefined;
-    const userBefore = idx > 0 ? current.messages[idx - 1] : undefined;
+    const resolvedThreadId = threadId ?? this.store.workspaceAskThreadIdForMessage(messageId);
+    const current = resolvedThreadId ? this.store.workspaceAskThreadById(resolvedThreadId) : undefined;
+    const isStreaming =
+      Boolean(current?.messages.some((m) => m.status === 'streaming')) ||
+      Boolean(resolvedThreadId && this.workspaceAskRuns.has(resolvedThreadId));
+    const idx = current ? current.messages.findIndex((m) => m.id === messageId) : -1;
+    const target = idx >= 0 ? current!.messages[idx] : undefined;
+    const userBefore = idx > 0 ? current!.messages[idx - 1] : undefined;
     const hasUserQuestion = Boolean(
       userBefore && userBefore.role === 'user' && (userBefore.text.trim() || (userBefore.attachments?.length ?? 0) > 0),
     );
     if (
       !askRetryAllowed({
-        threadExists: true,
+        threadExists: Boolean(current),
         sameOwner: true,
         targetIsAgent: target?.role === 'agent',
         targetRetryable: target?.status === 'error' || target?.status === 'aborted',
@@ -14890,12 +15150,19 @@ export class Orchestrator {
         closingOrDeleting: this.closing,
       })
     ) {
+      if (!current) throw new HttpError(404, threadId ? t().workspaceAskNotFound : t().messageNotFound);
       if (isStreaming) throw new HttpError(409, t().workspaceAskBusy);
       if (!target) throw new HttpError(404, t().messageNotFound);
       throw new HttpError(409, t().askNotRetryable);
     }
     const lang = currentLang();
-    const retried = this.store.retryWorkspaceAskTurn({ messageId, leadProvider: lead.provider, leadName, lang });
+    const retried = this.store.retryWorkspaceAskTurn({
+      threadId: resolvedThreadId,
+      messageId,
+      leadProvider: lead.provider,
+      leadName,
+      lang,
+    });
     if (!retried.ok) {
       if (retried.reason === 'notFound') throw new HttpError(404, t().messageNotFound);
       if (retried.reason === 'busy') throw new HttpError(409, t().workspaceAskBusy);
@@ -14914,17 +15181,19 @@ export class Orchestrator {
     explicitLang?: Lang,
     coachingStage?: import('../shared/types').CoachingStageId,
   ): WorkspaceAskThread {
+    const threadId = thread.id!;
     const controller = new AbortController();
     const runState = { messageId: agentMessageId, abort: controller, streamingText: '' };
-    this.workspaceAskRun = runState;
+    this.workspaceAskRuns.set(threadId, runState);
     const lang = explicitLang ?? currentLang();
     this.emitWorkspaceAsk({ type: 'thread', thread });
+    this.emitWorkspaceAskList();
 
     const mine = () =>
       workspaceAskCommitAllowed(
-        !controller.signal.aborted && this.workspaceAskRun?.abort === controller,
+        !controller.signal.aborted && this.workspaceAskRuns.get(threadId)?.abort === controller,
         !this.closing,
-        this.store.workspaceAskMessageStatus(agentMessageId) === 'streaming',
+        this.store.workspaceAskMessageStatus(agentMessageId, threadId) === 'streaming',
       );
 
     let lastEmitAt = 0;
@@ -14937,33 +15206,34 @@ export class Orchestrator {
         lastEmitAt = now;
         clearTimeout(flushTimer);
         flushTimer = undefined;
-        this.emitWorkspaceAsk({ type: 'delta', messageId: agentMessageId, text });
+        this.emitWorkspaceAsk({ type: 'delta', threadId, messageId: agentMessageId, text });
       } else if (!flushTimer) {
         flushTimer = setTimeout(() => {
           flushTimer = undefined;
           if (!mine()) return;
           lastEmitAt = Date.now();
-          this.emitWorkspaceAsk({ type: 'delta', messageId: agentMessageId, text: runState.streamingText });
+          this.emitWorkspaceAsk({ type: 'delta', threadId, messageId: agentMessageId, text: runState.streamingText });
         }, 40);
       }
     };
     const onNotice = (text: string) => {
       if (!mine()) return;
       if (!this.store.appendWorkspaceAskNotice(agentMessageId, text)) return;
-      this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
+      const current = this.store.workspaceAskThreadById(threadId);
+      if (current) this.emitWorkspaceAsk({ type: 'thread', thread: this.mergeActiveWorkspaceAskText(current) });
     };
     const onResetStream = () => {
       if (!mine()) return;
       clearTimeout(flushTimer);
       flushTimer = undefined;
       runState.streamingText = '';
-      this.emitWorkspaceAsk({ type: 'delta', messageId: agentMessageId, text: '' });
+      this.emitWorkspaceAsk({ type: 'delta', threadId, messageId: agentMessageId, text: '' });
     };
 
     const job = withLang(lang, async () => {
       try {
         if (!mine()) return;
-        const rawHistory = this.store.workspaceAskHistory(agentMessageId);
+        const rawHistory = this.store.workspaceAskHistory(threadId, agentMessageId);
         const history = sanitizeWorkspaceAskHistory(rawHistory);
         const reply = await this.askWorkspace(
           question,
@@ -14973,6 +15243,7 @@ export class Orchestrator {
           emitDelta,
           attachments,
           {
+            threadId,
             onNotice,
             onResetStream,
           },
@@ -14988,8 +15259,10 @@ export class Orchestrator {
           meta: reply.meta,
         });
         if (!committed) return;
-        if (this.workspaceAskRun?.abort === controller) this.workspaceAskRun = undefined;
-        this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
+        if (this.workspaceAskRuns.get(threadId)?.abort === controller) this.workspaceAskRuns.delete(threadId);
+        const updated = this.store.workspaceAskThreadById(threadId);
+        if (updated) this.emitWorkspaceAsk({ type: 'thread', thread: updated });
+        this.emitWorkspaceAskList();
         const detail = snippet(reply.answer);
         const notificationId = randomUUID();
         this.store.addNotification({
@@ -15017,8 +15290,10 @@ export class Orchestrator {
           error: detail,
         });
         if (!committed) return;
-        if (this.workspaceAskRun?.abort === controller) this.workspaceAskRun = undefined;
-        this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
+        if (this.workspaceAskRuns.get(threadId)?.abort === controller) this.workspaceAskRuns.delete(threadId);
+        const updated = this.store.workspaceAskThreadById(threadId);
+        if (updated) this.emitWorkspaceAsk({ type: 'thread', thread: updated });
+        this.emitWorkspaceAskList();
         const shortErr = snippet(detail);
         const notificationId = randomUUID();
         this.store.addNotification({
@@ -15041,33 +15316,105 @@ export class Orchestrator {
       clearTimeout(flushTimer);
       flushTimer = undefined;
       this.workspaceAskJobs.delete(job);
-      if (this.workspaceAskRun?.abort === controller) this.workspaceAskRun = undefined;
+      if (this.workspaceAskRuns.get(threadId)?.abort === controller) this.workspaceAskRuns.delete(threadId);
     });
     this.workspaceAskJobs.add(job);
     return thread;
   }
 
-  /** Stops an in-flight background global Ask-the-Lead run and returns the updated thread (`POST /api/workspace/ask/stop`). */
-  stopWorkspaceAsk(): WorkspaceAskThread {
-    let partialText: string | undefined;
-    const hadActive = Boolean(this.workspaceAskRun) || this.store.workspaceAskRunning();
-    if (this.workspaceAskRun) {
-      const active = this.workspaceAskRun;
-      partialText = active.streamingText || undefined;
-      this.workspaceAskRun = undefined;
+  /** Stops an in-flight background global Ask-the-Lead run (`POST /api/workspace/asks/:askId/stop` or legacy `/api/workspace/ask/stop`). */
+  stopWorkspaceAsk(threadId?: string): WorkspaceAskThread {
+    if (threadId !== undefined) {
+      const existing = this.store.workspaceAskThreadById(threadId);
+      if (!existing) throw new HttpError(404, t().workspaceAskNotFound);
+      const active = this.workspaceAskRuns.get(threadId);
+      const hadActive = Boolean(active) || existing.messages.some((m) => m.status === 'streaming');
+      let partialText: string | undefined;
+      if (active) {
+        partialText = active.streamingText || undefined;
+        this.workspaceAskRuns.delete(threadId);
+        active.abort.abort();
+      }
+      const updated = this.store.stopWorkspaceAskThread(threadId, Date.now(), partialText) ?? existing;
+      if (hadActive) {
+        this.emitWorkspaceAsk({ type: 'thread', thread: updated });
+        this.emitWorkspaceAskList();
+      }
+      return updated;
+    }
+    const partials = new Map<string, string | undefined>();
+    const streamingIds = new Set<string>();
+    for (const [id, active] of [...this.workspaceAskRuns.entries()]) {
+      streamingIds.add(id);
+      partials.set(id, active.streamingText || undefined);
+      this.workspaceAskRuns.delete(id);
       active.abort.abort();
     }
-    const thread = this.store.stopWorkspaceAsk(this.workspaceAskFallbackLead(), Date.now(), partialText);
-    if (hadActive) this.emitWorkspaceAsk({ type: 'thread', thread });
-    return thread;
+    for (const item of this.store.workspaceAskList()) {
+      if (item.status === 'streaming') streamingIds.add(item.id);
+    }
+    const now = Date.now();
+    const stoppedThreads: WorkspaceAskThread[] = [];
+    for (const id of streamingIds) {
+      const stopped = this.store.stopWorkspaceAskThread(id, now, partials.get(id));
+      if (stopped) stoppedThreads.push(stopped);
+    }
+    if (stoppedThreads.length) {
+      for (const stopped of stoppedThreads) {
+        this.emitWorkspaceAsk({ type: 'thread', thread: stopped });
+      }
+      this.emitWorkspaceAskList();
+    }
+    return this.store.workspaceAskThread(this.workspaceAskFallbackLead());
   }
 
-  /** Clears persisted global Ask-the-Lead history (and its uploaded attachments) unless a run is currently streaming (`DELETE /api/workspace/ask`). */
+  /**
+   * Deletes one persisted global Ask-the-Lead thread (`DELETE /api/workspace/asks/:askId`), aborting
+   * any in-flight run for that thread, closing thread-scoped SSE subscribers, removing its messages
+   * and disk attachments, and broadcasting the updated thread list.
+   */
+  deleteWorkspaceAsk(threadId: string): void {
+    const existing = this.store.workspaceAskThreadById(threadId);
+    if (!workspaceAskDeleteAllowed(Boolean(existing), this.closing)) {
+      if (this.closing) throw new HttpError(503, t().shuttingDown);
+      throw new HttpError(404, t().workspaceAskNotFound);
+    }
+    const active = this.workspaceAskRuns.get(threadId);
+    if (active) {
+      this.workspaceAskRuns.delete(threadId);
+      active.abort.abort();
+    }
+    for (const sub of [...this.workspaceAskListeners]) {
+      if (sub.threadId !== threadId) continue;
+      this.workspaceAskListeners.delete(sub);
+      try {
+        sub.onClose?.();
+      } catch {
+        /* isolate subscriber errors */
+      }
+    }
+    const deleted = this.store.deleteWorkspaceAskThread(threadId);
+    if (!deleted.ok) throw new HttpError(404, t().workspaceAskNotFound);
+    if (deleted.attachments.length) removeWorkspaceAskAttachments(deleted.attachments);
+    this.emitWorkspaceAskList();
+  }
+
+  /** Clears all persisted global Ask-the-Lead threads (and uploaded attachments) unless any run is currently streaming (`DELETE /api/workspace/ask`). */
   clearWorkspaceAsk(): WorkspaceAskThread {
     const res = this.store.clearWorkspaceAsk(this.workspaceAskFallbackLead());
     if (!res.ok) throw new HttpError(409, t().workspaceAskBusy);
     removeWorkspaceAskAttachments();
+    for (const sub of [...this.workspaceAskListeners]) {
+      if (sub.threadId === undefined) continue;
+      this.workspaceAskListeners.delete(sub);
+      try {
+        sub.onClose?.();
+      } catch {
+        /* isolate subscriber errors */
+      }
+    }
     this.emitWorkspaceAsk({ type: 'thread', thread: res.thread });
+    this.emitWorkspaceAskList();
     return res.thread;
   }
 
@@ -15089,7 +15436,7 @@ export class Orchestrator {
     signal?: AbortSignal,
     onPartialAnswer?: (text: string) => void,
     attachments?: readonly AttachmentPart[],
-    opts: { onNotice?: (text: string) => void; onResetStream?: () => void } = {},
+    opts: { threadId?: string; onNotice?: (text: string) => void; onResetStream?: () => void } = {},
     coachingStage?: import('../shared/types').CoachingStageId,
   ): Promise<WorkspaceAskReply> {
     const conversations = this.store.list(
@@ -16845,7 +17192,11 @@ export class Orchestrator {
                   ...this.settings.leadRunNative(attemptLead, 'design'),
                   sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
                   prompt: revisePrompt,
-                  systemPrompt: REVISER_BRIEFING,
+                  systemPrompt: applyLeadPromptOverlay(REVISER_BRIEFING, 'design', {
+                    provider: lead.provider,
+                    model: leadModel,
+                    effort: leadEffort,
+                  }),
                   outputSchema: reviseOutputSchema,
                   cwd: conv.settings.cwd,
                   stateKey: stateKeys.revise(conv.id),
@@ -17726,9 +18077,9 @@ export class Orchestrator {
     const leadName = providerLabel(lead.provider, this.settings.customAcp.list());
     const leadPaused = this.settings.isProviderPaused(lead.provider);
 
-    // 1. Sidebar global Ask-the-Lead
-    const ws = this.store.interruptedWorkspaceAsk();
-    if (ws && !this.workspaceAskRun) {
+    // 1. Sidebar global Ask-the-Lead (all interrupted threads)
+    for (const ws of this.store.interruptedWorkspaceAsks()) {
+      if (this.workspaceAskRuns.has(ws.threadId)) continue;
       const lang: Lang = ws.lang === 'en' ? 'en' : 'zh-TW';
       const hasInput = Boolean(ws.question.trim() || ws.attachments.length > 0);
       const step = backgroundResumeStep({
@@ -17742,7 +18093,8 @@ export class Orchestrator {
       withLang(lang, () => {
         if (step === 'resume') {
           if (!this.store.bumpWorkspaceAskResume(ws.agentMessageId, t().askResumedAfterRestart)) return;
-          const thread = this.workspaceAskThread();
+          const thread = this.store.workspaceAskThreadById(ws.threadId);
+          if (!thread) return;
           const voice = this.voiceStatus?.() ?? { mode: 'local', ready: false };
           this.runWorkspaceAskTurn(ws.question, thread, ws.agentMessageId, leadName, voice, ws.attachments, lang);
         } else {
@@ -17752,7 +18104,9 @@ export class Orchestrator {
               ? t().askNotResumedAfterRestart(limit)
               : t().workspaceAskInterrupted;
           if (!this.store.finishWorkspaceAskMessage(ws.agentMessageId, { status: 'error', error })) return;
-          this.emitWorkspaceAsk({ type: 'thread', thread: this.workspaceAskThread() });
+          const updated = this.store.workspaceAskThreadById(ws.threadId);
+          if (updated) this.emitWorkspaceAsk({ type: 'thread', thread: updated });
+          this.emitWorkspaceAskList();
           const shortErr = snippet(error);
           const notificationId = randomUUID();
           this.store.addNotification({
@@ -19635,7 +19989,12 @@ export class Orchestrator {
         const sharedNow = msg.parts.some(
           (p) => p.type === 'task' && p.actions.some((a) => a.kind === 'share' && (a.status === 'shared' || a.reason === 'nothing')),
         );
-        if (msg.changes?.some((c) => c.isolated && c.files.length) && !sharedNow && projectFolderOf(this.store, conv))
+        if (
+          conv.taskRole !== 'discovery' &&
+          msg.changes?.some((c) => c.isolated && c.files.length) &&
+          !sharedNow &&
+          projectFolderOf(this.store, conv)
+        )
           this.store.setTaskUnshared(conv.id, true);
         // Recorded again (the run that asked for left-out cards changed files too): the first snapshot is not kept.
         for (const c of earlier ?? []) {
@@ -20343,7 +20702,7 @@ export class Orchestrator {
       // Read on every turn, so library changes reach agents at their next turn. Its MCP servers that
       // signed in themselves get an access token each, good for a while yet; one whose sign-in needs
       // renewing is left out, with a note the agent (its briefing) and the user (the reply) see.
-      const tools = await this.settings.mcpOAuth.forTurn(this.settings.tools.forAgent(agent));
+      const tools = await this.settings.mcpOAuth.forTurn(this.settings.tools.forAgent(agent, cwdsOf(conv.settings)));
       /** Said in the reply by an attempt before this one, which failed: not said again (this attempt's own may repeat). */
       const earlier = new Set(msg.parts.flatMap((p) => (p.type === 'notice' ? [p.text] : [])));
       const told = (text: string) => earlier.has(text);

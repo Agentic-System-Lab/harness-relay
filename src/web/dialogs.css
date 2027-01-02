@@ -265,6 +265,91 @@
 }
 
 /* Global Ask-the-Lead right-hand side panel (inherits unified .side-follow-up-head & composer). */
+.lead-ask-new-btn {
+  gap: 4px;
+}
+
+.lead-ask-history {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 24px 8px 14px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  flex-shrink: 0;
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+}
+
+.lead-ask-history::-webkit-scrollbar {
+  display: none;
+}
+
+.lead-ask-history-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 5px;
+  max-width: 13rem;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+@media (hover: hover) {
+  .lead-ask-history-pill:hover:not(.active) {
+    border-color: color-mix(in srgb, var(--text) 30%, var(--border));
+    background: var(--surface-2);
+  }
+}
+
+.lead-ask-history-pill:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.lead-ask-history-pill.active {
+  border-color: color-mix(in srgb, var(--text) 38%, var(--border));
+  background: var(--bg);
+  font-weight: 600;
+}
+
+.lead-ask-history-pill.unread {
+  font-weight: 600;
+}
+
+.lead-ask-pill-dot {
+  flex: none;
+}
+
+.lead-ask-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.lead-ask-pill-turns {
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
 .lead-ask-welcome {
   display: flex;
   flex-direction: column;
@@ -811,6 +896,7 @@
 
   .lead-ask-starter,
   .lead-ask-route-card,
+  .lead-ask-history-pill,
   .lead-ask-empty-actions > * {
     min-height: 44px;
   }

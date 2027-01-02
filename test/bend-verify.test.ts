@@ -32,6 +32,32 @@ import {
 } from '../src/shared/crossProject';
 import { ledgerEntryExternallyVisible } from '../src/shared/projectLedger';
 import {
+  distillActionDecision,
+  distillOutsideAllowed,
+  distillPhaseBlocksOverlap,
+  distillPhaseCountsBusy,
+  distilledScopeMatches,
+  distilledSkillOnDemandOnActivate,
+} from '../src/shared/experience';
+import type { ExperienceHooks } from '../src/server/experience';
+import { buildAttention } from '../src/shared/attention';
+import {
+  OFFICE_MAX_ROOMS_PER_FLOOR,
+  buildLiveConversationRoom,
+  buildUnifiedOffice,
+  computeOfficeLod,
+  computeRoomState,
+  officePointerDownAction,
+  officePointerReleaseOutcome,
+  partitionOfficeFloors,
+  shouldReleaseLostCapture,
+  sliceOfficeWorld,
+  type OfficePointerDevice,
+  type OfficeStageGestureMode,
+  type OfficeStageTarget,
+} from '../src/shared/virtualOffice';
+import { evalReleaseGate, evalSafetyGateVerdict, evalSuiteGateVerdict, selectiveGateAccepts } from '../eval/gates';
+import {
   applyReorder,
   sidebarCanStepMove,
   sidebarDropAction,
@@ -133,6 +159,8 @@ import {
   buttonStylePolicy,
   buttonWrapValid,
   cssPlacementValid,
+  dropdownPickerPolicy,
+  dropdownPickerValid,
   effectiveOverflowX,
   requiredOverflowX,
   requiredStylesheetLoad,
@@ -145,8 +173,11 @@ import {
   stylesheetLoaded,
   type ButtonLabelKind,
   type ComponentMount,
+  type DropdownPickerKind,
   type HeaderControlKind,
   type OverflowXPolicy,
+  type PickerControlKind,
+  type PickerSpec,
   type PointerKind,
   type RadiusPolicy,
   type ScrollBoxSpec,
@@ -154,16 +185,25 @@ import {
   type SettingsScrollCard,
   type SidePanelKind,
   type StylesheetLoad,
+  type ViewportClass,
   type WrapPolicy,
 } from '../src/web/sideFollowUp';
 import {
   canRouteWorkspaceAsk,
   normalizeWorkspaceRouteKind,
-  workspaceAskRouteEffect,
+  workspaceAskAfterDelete,
+  workspaceAskApplyDelta,
   workspaceAskButtonStatus,
   workspaceAskCanSend,
   workspaceAskCommitAllowed,
+  workspaceAskDeleteAllowed,
+  workspaceAskEditAllowed,
+  workspaceAskFollowUpAllowed,
   workspaceAskHasContent,
+  workspaceAskMergeMessage,
+  workspaceAskOpenTarget,
+  workspaceAskPillUnread,
+  workspaceAskRouteEffect,
   workspaceAskRunPolicy,
   workspaceAskUploadsAllowed,
   workspaceRouteEffectWakes,
@@ -226,15 +266,17 @@ import {
 import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
 import { claudeAutoAllowsReadOnly, claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
 import { antigravityApprovalRequest, antigravityPermissionDecision, antigravitySandboxEnabled } from '../src/server/agents/antigravity';
-import { grokPermissionDecision } from '../src/server/agents/grok';
-import { musePermissionDecision } from '../src/server/agents/muse';
+import { grokApprovalRequest, grokPermissionDecision } from '../src/server/agents/grok';
+import { museApprovalRequest, musePermissionDecision } from '../src/server/agents/muse';
 import { acpPermissionDecision } from '../src/server/agents/acpTurn';
 import { allowReadOnlyCommand } from '../src/server/readOnlyCommand';
+import { gatewayToolNamed } from '../src/server/gateway';
 import { codexProfile } from '../src/server/agents/codex';
 import { CLINE_SUBAGENT_TOOLS, clineGlobalSettings } from '../src/server/agents/cline';
 import {
   COPILOT_CREDIT_LIMIT_FROM,
   COPILOT_PROVIDER_VARS,
+  copilotApprovalRequest,
   copilotEnv,
   copilotPermissionDecision,
   copilotProtectedPaths,
@@ -470,14 +512,18 @@ import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
 import {
+  chatAllowsApplyWork,
+  chatRequiresOwnWorktree,
   discoveryBarActionAllowed,
   discoveryBarMode,
   discoveryCanStartSynthesis,
   discoveryClarifyAction,
   discoveryIsCompleted,
+  discoveryPermissionLevel,
   discoveryShowsComposer,
   discoveryShowsFollowUpRoute,
   hasUserAnsweredDiscoveryLead,
+  projectChatSharesWork,
   projectClarificationBlocksPlan,
   type DiscoveryMessageLike,
 } from '../src/shared/projectDiscovery';
@@ -585,6 +631,7 @@ import {
   openingAutoGoes,
   openingGoes,
   runEndStep,
+  sharesWithProject,
   taskDone,
   taskStallReason,
   stillUndone,
@@ -4970,6 +5017,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       'data-draft': 'LeadDataDraft',
       'project-draft': 'LeadProjectDraft',
       suggest: 'LeadSuggest',
+      distill: 'LeadDistill',
       doctor: 'LeadDoctor',
     };
     expect(Object.keys(bendKind).sort()).toEqual([...LEAD_RUN_KINDS].sort());
@@ -10692,6 +10740,67 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(workspaceAskButtonStatus(a, workspaceAsks[0]?.kind)).toBe(btnTagToStatus[bendBtn.$]);
       }
     }
+
+    // Exhaustive cross-check of multi-thread global Ask-the-Lead state machine against bend/features.bend.
+    const openTagToTs: Record<string, string> = {
+      WAskOpenStreaming: 'streaming',
+      WAskOpenLatest: 'latest',
+      WAskOpenNew: 'new',
+    };
+    const afterDelTagToTs: Record<string, string> = {
+      WAskAfterDeleteNext: 'next',
+      WAskAfterDeleteNew: 'new',
+    };
+    const msgStatusToTag = {
+      streaming: 'WAskMsgStreaming',
+      done: 'WAskMsgDone',
+      error: 'WAskMsgError',
+      aborted: 'WAskMsgAborted',
+    } as const;
+    const mergeTagToTs: Record<string, string> = {
+      WAskMergeKeepPrev: 'keep-prev',
+      WAskMergeTakeNext: 'take-next',
+      WAskMergeKeepPrevText: 'take-next-keep-prev-text',
+    };
+    const statuses = ['streaming', 'done', 'error', 'aborted'] as const;
+
+    for (const a of bools) {
+      const afterDel = featMod.workspace_ask_after_delete!(a) as { $: string };
+      expect(workspaceAskAfterDelete(a)).toBe(afterDelTagToTs[afterDel.$]);
+      for (const b of bools) {
+        expect(workspaceAskDeleteAllowed(a, b)).toBe(featMod.workspace_ask_delete_allowed!(a, b));
+        const openTgt = featMod.workspace_ask_open_target!(a, b) as { $: string };
+        expect(workspaceAskOpenTarget(a, b)).toBe(openTagToTs[openTgt.$]);
+        for (const c of bools) {
+          expect(workspaceAskPillUnread(a, b, c)).toBe(featMod.workspace_ask_pill_unread!(a, b, c));
+          for (const d of bools) {
+            expect(workspaceAskFollowUpAllowed(a, b, c, d)).toBe(featMod.workspace_ask_follow_up_allowed!(a, b, c, d));
+            for (const e of bools) {
+              for (const f of bools) {
+                expect(workspaceAskEditAllowed(a, b, c, d, e, f)).toBe(featMod.workspace_ask_edit_allowed!(a, b, c, d, e, f));
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const s1 of statuses) {
+      for (const threadMatch of bools) {
+        for (const idMatch of bools) {
+          expect(workspaceAskApplyDelta(s1, threadMatch, idMatch)).toBe(
+            featMod.workspace_ask_apply_delta!({ $: msgStatusToTag[s1] }, threadMatch, idMatch),
+          );
+        }
+      }
+      for (const s2 of statuses) {
+        for (const prevLonger of bools) {
+          const merged = featMod.workspace_ask_merge_message!({ $: msgStatusToTag[s1] }, { $: msgStatusToTag[s2] }, prevLonger) as {
+            $: string;
+          };
+          expect(workspaceAskMergeMessage(s1, s2, prevLonger)).toBe(mergeTagToTs[merged.$]);
+        }
+      }
+    }
   });
 
   it('cross-checks voice output (TTS layering, secret scrubbing, local install, capture mutex & briefings) against bend/voice_output.bend', async () => {
@@ -12707,6 +12816,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-new-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-delete-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-clear[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-new-btn[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-delete-btn[^{]*\{[^}]*min-height:\s*44px/);
 
     // 5. Exhaustive eager-component stylesheet delivery cross-check (Bend <-> TS) + real import-graph audit.
     const mountTag: Record<ComponentMount, string> = { eager: 'MountEager', lazy: 'MountLazy' };
@@ -13022,6 +13133,143 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             ).toBe(true);
           }
         }
+      }
+    }
+
+    // 7. Exhaustive uniform dropdown-picker policy cross-check (Bend <-> TS) across all viewport sizes
+    //    and pointer types, plus real TSX & CSS source audit for CliPicker, VoiceSettings, and ToolsSettings.
+    const pickerTag: Record<DropdownPickerKind, string> = {
+      cli: 'PickerCli',
+      'voice-language': 'PickerVoiceLanguage',
+      'memory-scope': 'PickerMemoryScope',
+    };
+    const viewportTag: Record<ViewportClass, string> = {
+      'narrow-phone': 'ViewportNarrowPhone',
+      phone: 'ViewportPhone',
+      tablet: 'ViewportTablet',
+      desktop: 'ViewportDesktop',
+    };
+    const controlTag: Record<PickerControlKind, string> = {
+      'native-select': 'ControlNativeSelect',
+      'horizontal-segmented': 'ControlHorizontalSegmented',
+    };
+    const pickers: DropdownPickerKind[] = ['cli', 'voice-language', 'memory-scope'];
+    const viewports: ViewportClass[] = ['narrow-phone', 'phone', 'tablet', 'desktop'];
+    const controls: PickerControlKind[] = ['native-select', 'horizontal-segmented'];
+    const pickerSpecToBend = (s: PickerSpec) => ({
+      $: 'PickerSpec',
+      control: { $: controlTag[s.control] },
+      horizontal_scroll: s.horizontalScroll,
+      touch_height_44: s.touchHeight44,
+      preserves_paused_guard: s.preservesPausedGuard,
+    });
+    for (const picker of pickers) {
+      for (const viewport of viewports) {
+        for (const pointer of pointers) {
+          const tsSpec = dropdownPickerPolicy(picker, viewport, pointer);
+          const bendSpec = ui.dropdown_picker_policy!(
+            { $: pickerTag[picker] },
+            { $: viewportTag[viewport] },
+            { $: pointerTag[pointer] },
+          ) as {
+            control: { $: string };
+            horizontal_scroll: boolean;
+            touch_height_44: boolean;
+            preserves_paused_guard: boolean;
+          };
+          expect(controlTag[tsSpec.control]).toBe(bendSpec.control.$);
+          expect(tsSpec.horizontalScroll).toBe(bendSpec.horizontal_scroll);
+          expect(tsSpec.touchHeight44).toBe(bendSpec.touch_height_44);
+          expect(tsSpec.preservesPausedGuard).toBe(bendSpec.preserves_paused_guard);
+          expect(dropdownPickerValid(pointer, tsSpec)).toBe(true);
+          expect(ui.dropdown_picker_valid!({ $: pointerTag[pointer] }, bendSpec)).toBe(true);
+        }
+      }
+    }
+    for (const pointer of pointers) {
+      for (const control of controls) {
+        for (const horizontalScroll of [false, true]) {
+          for (const touchHeight44 of [false, true]) {
+            for (const preservesPausedGuard of [false, true]) {
+              const spec: PickerSpec = { control, horizontalScroll, touchHeight44, preservesPausedGuard };
+              const tsValid = dropdownPickerValid(pointer, spec);
+              const bendValid = ui.dropdown_picker_valid!({ $: pointerTag[pointer] }, pickerSpecToBend(spec));
+              expect(tsValid, `dropdownPickerValid(${pointer}, ${JSON.stringify(spec)})`).toBe(bendValid);
+            }
+          }
+        }
+      }
+    }
+
+    // Real TSX + CSS verification for CliPicker, VoiceSettings recognition language, and ToolsSettings memory scopes.
+    const cliPickerTsx = readFileSync(join(webDir, 'components/CliPicker.tsx'), 'utf8');
+    const voiceSettingsTsx = readFileSync(join(webDir, 'components/VoiceSettings.tsx'), 'utf8');
+    const toolsSettingsTsx = readFileSync(join(webDir, 'components/ToolsSettings.tsx'), 'utf8');
+    const stylesClean = stripComments(cssFiles.styles);
+    expect(stylesClean).not.toMatch(/\.segmented\.cli-picker\b/);
+    expect(stylesClean).not.toMatch(/\.segmented\.voice-languages\b/);
+    expect(stylesClean).not.toMatch(/\.segmented\.memory-scopes\b/);
+    const hasCoarseRuleWith44 = (selectorRe: RegExp): boolean => {
+      for (const m of stylesCoarseMedia.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const selectors = m[1] ?? '';
+        const body = m[2] ?? '';
+        if (selectorRe.test(selectors) && /min-height:\s*44px\s*;/.test(body)) return true;
+      }
+      return false;
+    };
+    const hasAnyOverflowXAuto = (selectorRe: RegExp): boolean => {
+      for (const m of stylesClean.matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
+        const selectors = m[1] ?? '';
+        const body = m[2] ?? '';
+        if (selectorRe.test(selectors) && /overflow-x:\s*(?:auto|scroll)\s*;/.test(body)) return true;
+      }
+      return false;
+    };
+    const hasCoarseCli44 = hasCoarseRuleWith44(/\bselect\.cli-picker\b/);
+    const hasCoarseVoice44 = hasCoarseRuleWith44(/\bselect\.voice-languages\b/);
+    const hasCoarseMemory44 = hasCoarseRuleWith44(/\bselect\.memory-scopes\b/);
+    expect(hasCoarseCli44 && hasCoarseVoice44 && hasCoarseMemory44, 'coarse-pointer min-height: 44px for all three dropdown pickers').toBe(
+      true,
+    );
+
+    const realPickerSpecs: Record<DropdownPickerKind, PickerSpec> = {
+      cli: {
+        control:
+          /<select\b[^>]*className="cli-picker"/.test(cliPickerTsx) && !cliPickerTsx.includes('segmented cli-picker')
+            ? 'native-select'
+            : 'horizontal-segmented',
+        horizontalScroll: hasAnyOverflowXAuto(/(?:select\.cli-picker|\.cli-picker-wrap)\b/),
+        touchHeight44: hasCoarseCli44,
+        preservesPausedGuard:
+          cliPickerTsx.includes('memberCanBeAssigned') &&
+          /const disabled = !memberCanBeAssigned\(\{\s*paused,\s*alreadyOnSameProvider:\s*value === p\s*\}\)/.test(cliPickerTsx) &&
+          /disabled=\{disabled\}/.test(cliPickerTsx) &&
+          /!memberCanBeAssigned\(\{\s*paused,\s*alreadyOnSameProvider:\s*false\s*\}\)/.test(cliPickerTsx),
+      },
+      'voice-language': {
+        control:
+          /<select\b[^>]*className="voice-languages"/.test(voiceSettingsTsx) && !voiceSettingsTsx.includes('segmented voice-languages')
+            ? 'native-select'
+            : 'horizontal-segmented',
+        horizontalScroll: hasAnyOverflowXAuto(/select\.voice-languages\b/),
+        touchHeight44: hasCoarseVoice44,
+        preservesPausedGuard: true,
+      },
+      'memory-scope': {
+        control:
+          /<select\b[^>]*className="cli-picker memory-scopes"/.test(toolsSettingsTsx) &&
+          !toolsSettingsTsx.includes('segmented cli-picker memory-scopes')
+            ? 'native-select'
+            : 'horizontal-segmented',
+        horizontalScroll: hasAnyOverflowXAuto(/(?:select\.cli-picker|select\.memory-scopes|\.memory-scopes|\.cli-picker-wrap)\b/),
+        touchHeight44: hasCoarseMemory44,
+        preservesPausedGuard: true,
+      },
+    };
+    for (const picker of pickers) {
+      for (const pointer of pointers) {
+        expect(dropdownPickerValid(pointer, realPickerSpecs[picker]), `real ${picker} picker on ${pointer}`).toBe(true);
+        expect(ui.dropdown_picker_valid!({ $: pointerTag[pointer] }, pickerSpecToBend(realPickerSpecs[picker]))).toBe(true);
       }
     }
   });
@@ -16698,6 +16946,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       nextCoachingStage,
       selectCoachingNudge,
       coachingHomeCardVisible,
+      coachingNewChatPlaybooksVisible,
       coachingBriefCoachActive,
       coachingFocusTipVisible,
     } = await import('../src/shared/coaching');
@@ -16841,6 +17090,67 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               dismissed,
             });
             expect(tsVis).toBe(Boolean(coach.coaching_home_card_visible!(enabled, hasReadyMember, allDone, dismissed)));
+          }
+        }
+      }
+    }
+
+    // 2b. Exhaustive New chat 4-playbook strip visibility (all 32 boolean combinations + all 16 stage vectors)
+    for (const enabled of bools) {
+      for (const snapshotLoaded of bools) {
+        for (const allDone of bools) {
+          for (const hasQuestion of bools) {
+            for (const inProject of bools) {
+              const bendVis = Boolean(coach.coaching_new_chat_playbooks_visible!(enabled, snapshotLoaded, allDone, hasQuestion, inProject));
+              const counts = allDone ? [4, 5] : [0, 1, 2, 3];
+              for (const completedCount of counts) {
+                expect(
+                  coachingNewChatPlaybooksVisible({
+                    enabled,
+                    snapshotLoaded,
+                    completedCount,
+                    hasQuestion,
+                    inProject,
+                  }),
+                ).toBe(bendVis);
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const d of bools) {
+      for (const o of bools) {
+        for (const tr of bools) {
+          for (const c of bools) {
+            const stages = evaluateCoachingStages({
+              completedChats: 0,
+              editableCompletedChats: 0,
+              chatsWithAttachments: d ? 1 : 0,
+              repliesWithFileChanges: 0,
+              multiMemberChats: o ? 1 : 0,
+              reviewedChats: 0,
+              branchedChats: tr ? 1 : 0,
+              sideFollowUpCount: 0,
+              longStandaloneChats: 0,
+              memoryCount: 0,
+              userMemoryCount: c ? 1 : 0,
+              customTemplateCount: 0,
+              scheduleCount: 0,
+              projectCount: 0,
+            });
+            const completedCount = stages.filter((s) => s.done).length;
+            const bendAllDone = Boolean(coach.all_stages_done!(d, o, tr, c));
+            expect(completedCount === 4).toBe(bendAllDone);
+            expect(
+              coachingNewChatPlaybooksVisible({
+                enabled: true,
+                snapshotLoaded: true,
+                completedCount,
+                hasQuestion: false,
+                inProject: false,
+              }),
+            ).toBe(Boolean(coach.coaching_new_chat_playbooks_visible!(true, true, bendAllDone, false, false)));
           }
         }
       }
@@ -17261,6 +17571,983 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               `retry:${exitCodeZero}/${belowMax}/${hasReportedUnborn}/${foundNew}`,
             ).toBe(Boolean(sec.unborn_stage_retry_allowed!(exitCodeZero, belowMax, hasReportedUnborn, foundNew)));
           }
+        }
+      }
+    }
+  });
+
+  it('cross-checks discovery default permission level and discovery project-share guard against Bend', async () => {
+    const projects = await load('projects');
+    const levelToTag = (lvl: PermissionLevel) => ({
+      $: lvl === 'read-only' ? 'LevelReadOnly' : lvl === 'edit' ? 'LevelEdit' : lvl === 'auto' ? 'LevelAuto' : 'LevelFull',
+    });
+    const permToTag = (p: Permission) => ({ $: p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full' });
+
+    // 1. Exhaustive 5 x 2 cross-check of discovery_permission_level + perm_level_le.
+    const choices: Array<[PermissionLevel | undefined, { $: string; level?: { $: string } }]> = [
+      [undefined, { $: 'ProjectPermUnset' }],
+      ['read-only', { $: 'ProjectPermSet', level: levelToTag('read-only') }],
+      ['edit', { $: 'ProjectPermSet', level: levelToTag('edit') }],
+      ['auto', { $: 'ProjectPermSet', level: levelToTag('auto') }],
+      ['full', { $: 'ProjectPermSet', level: levelToTag('full') }],
+    ];
+    for (const [tsPerm, bendChoice] of choices) {
+      for (const editRefused of [false, true]) {
+        const tsLevel = discoveryPermissionLevel(tsPerm, editRefused);
+        const bendLevel = projects.discovery_permission_level!(bendChoice, editRefused) as { $: string };
+        expect(levelToTag(tsLevel).$, `discPerm:${tsPerm ?? 'unset'}/${editRefused}`).toBe(bendLevel.$);
+        // Never exceeds LevelAuto (never Full).
+        expect(Boolean(projects.perm_level_le!(bendLevel, levelToTag('auto')))).toBe(true);
+        // Never exceeds the project's configured level.
+        if (tsPerm) {
+          expect(Boolean(projects.perm_level_le!(bendLevel, levelToTag(tsPerm)))).toBe(true);
+        }
+      }
+    }
+
+    // 2. Exhaustive 2 x 2 x 3 cross-check of project_chat_shares_work against projectChatSharesWork() and real Store sharesWithProject().
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const projRoot = '/tmp/bend-discovery-share-root';
+      const otherRoot = '/tmp/bend-discovery-other-root';
+      store.createGroup({ id: 'g-share', name: 'ShareProj' });
+      store.setTaskGroup('g-share', true, 'Build feature', 1, { root: projRoot });
+      let seq = 0;
+      for (const isDiscovery of [false, true]) {
+        for (const hasProjectFolder of [false, true]) {
+          for (const perm of ['read-only', 'edit', 'full'] as Permission[]) {
+            const bendShares = Boolean(projects.project_chat_shares_work!(isDiscovery, hasProjectFolder, permToTag(perm)));
+            expect(projectChatSharesWork(isDiscovery, hasProjectFolder, perm), `pureShare:${isDiscovery}/${hasProjectFolder}/${perm}`).toBe(
+              bendShares,
+            );
+
+            const id = `conv-share-${++seq}`;
+            store.create({
+              id,
+              title: id,
+              createdAt: seq,
+              updatedAt: seq,
+              agents: [],
+              settings: {
+                mode: 'roundtable',
+                rounds: 1,
+                maxHops: 4,
+                permission: perm,
+                ...(perm === 'edit' ? { approvals: 'auto' as const } : {}),
+                cwd: hasProjectFolder ? projRoot : otherRoot,
+              },
+              messages: [],
+              agentState: {},
+              worktrees: {},
+              ...(isDiscovery ? { taskRole: 'discovery' as const } : {}),
+            });
+            store.moveToGroup(id, 'g-share');
+            if (isDiscovery) store.setTaskRole(id, 'discovery');
+            const conv = store.get(id)!;
+            expect(sharesWithProject(store, conv), `storeShare:${isDiscovery}/${hasProjectFolder}/${perm}`).toBe(bendShares);
+          }
+        }
+      }
+
+      // 3. Exhaustive 2 x 2 x 2 cross-check of chat_requires_own_worktree and chat_allows_apply_work.
+      for (const isSuggestion of [false, true]) {
+        for (const hasProjectFolder of [false, true]) {
+          for (const isDiscovery of [false, true]) {
+            const bendOwn = Boolean(projects.chat_requires_own_worktree!(isSuggestion, hasProjectFolder, isDiscovery));
+            expect(
+              chatRequiresOwnWorktree(isSuggestion, hasProjectFolder, isDiscovery),
+              `ownWt:${isSuggestion}/${hasProjectFolder}/${isDiscovery}`,
+            ).toBe(bendOwn);
+          }
+        }
+      }
+      for (const isDiscovery of [false, true]) {
+        for (const isTeamWorktree of [false, true]) {
+          for (const hasProjectFolder of [false, true]) {
+            const bendApply = Boolean(projects.chat_allows_apply_work!(isDiscovery, isTeamWorktree, hasProjectFolder));
+            expect(
+              chatAllowsApplyWork(isDiscovery, isTeamWorktree, hasProjectFolder),
+              `applyWork:${isDiscovery}/${isTeamWorktree}/${hasProjectFolder}`,
+            ).toBe(bendApply);
+          }
+        }
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks settings_autosave.bend exhaustively against src/web/autoSave.ts and audits LeadCard/LimitsCard/Memory/Suggestions', async () => {
+    const mod = await load('settings_autosave');
+    const {
+      autoSaveCanActOnSaved,
+      autoSaveCanStartReset,
+      autoSaveCanSyncExternalRefresh,
+      autoSaveDisablesInputs,
+      autoSaveInFlight,
+      autoSaveResetKeepsEdit,
+      autoSaveSettled,
+      autoSaveShowsRetry,
+      autoSaveStep,
+      cardShowsManualSaveButton,
+    } = await import('../src/web/autoSave');
+    const bools = [false, true] as const;
+
+    const phases = [
+      { ts: 'idle' as const, bend: { $: 'PhaseIdle' } },
+      { ts: 'saving' as const, bend: { $: 'PhaseSaving' } },
+      { ts: 'saving-dirty' as const, bend: { $: 'PhaseSavingDirty' } },
+      { ts: 'failed' as const, bend: { $: 'PhaseFailed' } },
+    ] as const;
+    const phaseNameFromBend: Record<string, (typeof phases)[number]['ts']> = {
+      PhaseIdle: 'idle',
+      PhaseSaving: 'saving',
+      PhaseSavingDirty: 'saving-dirty',
+      PhaseFailed: 'failed',
+    };
+
+    // 1. Card manual-save button policy & phase predicates.
+    for (const card of [
+      { ts: 'lead' as const, bend: { $: 'CardLead' } },
+      { ts: 'limits' as const, bend: { $: 'CardRuntimeLimits' } },
+    ]) {
+      expect(cardShowsManualSaveButton(card.ts), `manual-save:${card.ts}`).toBe(Boolean(mod.shows_manual_save_button!(card.bend)));
+    }
+    for (const p of phases) {
+      expect(autoSaveInFlight(p.ts), `inFlight:${p.ts}`).toBe(Boolean(mod.in_flight!(p.bend)));
+      expect(autoSaveSettled(p.ts), `settled:${p.ts}`).toBe(Boolean(mod.is_settled!(p.bend)));
+      expect(autoSaveDisablesInputs(p.ts), `disables:${p.ts}`).toBe(Boolean(mod.disables_inputs_while_saving!(p.bend)));
+      expect(autoSaveShowsRetry(p.ts), `retryBtn:${p.ts}`).toBe(Boolean(mod.shows_retry_button!(p.bend)));
+      expect(autoSaveCanStartReset(p.ts), `canStartReset:${p.ts}`).toBe(Boolean(mod.reset_can_start!(p.bend)));
+      for (const pending of bools) {
+        expect(autoSaveCanActOnSaved(p.ts, pending), `canAct:${p.ts}/${pending}`).toBe(Boolean(mod.can_act_on_saved!(p.bend, pending)));
+        expect(autoSaveCanSyncExternalRefresh(p.ts, pending), `canSync:${p.ts}/${pending}`).toBe(
+          Boolean(mod.can_sync_external_refresh!(p.bend, pending)),
+        );
+      }
+    }
+    for (const edited of bools) {
+      expect(autoSaveResetKeepsEdit(edited), `resetKeeps:${edited}`).toBe(Boolean(mod.reset_keeps_field_edit!(edited)));
+    }
+
+    // 2. Exhaustive 4 phases × 4 events × 4 bool pairs = 64 transitions across all 6 output fields.
+    for (const p of phases) {
+      for (const a of bools) {
+        for (const b of bools) {
+          const events = [
+            {
+              label: `edit(${a},${b})`,
+              ts: { kind: 'edit' as const, valid: a, changed: b },
+              bend: { $: 'EvEdit', valid: a, changed: b },
+            },
+            {
+              label: `ok(${a},${b})`,
+              ts: { kind: 'response-ok' as const, stillChanged: a, valid: b },
+              bend: { $: 'EvResponseOk', still_changed: a, valid: b },
+            },
+            {
+              label: `err(${a},${b})`,
+              ts: { kind: 'response-err' as const, stillChanged: a, valid: b },
+              bend: { $: 'EvResponseErr', still_changed: a, valid: b },
+            },
+            {
+              label: `retry(${a},${b})`,
+              ts: { kind: 'retry' as const, valid: a, changed: b },
+              bend: { $: 'EvRetry', valid: a, changed: b },
+            },
+          ] as const;
+
+          for (const ev of events) {
+            const tsStep = autoSaveStep(p.ts, ev.ts);
+            const bendStep = mod.auto_save_step!(p.bend, ev.bend);
+            const bendPhase = mod.step_phase!(bendStep) as { $: string };
+            expect(tsStep, `${p.ts} + ${ev.label}`).toEqual({
+              phase: phaseNameFromBend[bendPhase.$],
+              dispatch: Boolean(mod.step_dispatch!(bendStep)),
+              showSaved: Boolean(mod.step_show_saved!(bendStep)),
+              clearError: Boolean(mod.step_clear_error!(bendStep)),
+              showError: Boolean(mod.step_show_error!(bendStep)),
+              syncDraftFromServer: Boolean(mod.step_sync_draft!(bendStep)),
+            });
+          }
+        }
+      }
+    }
+
+    // 3. Static audit of the real UI components: no manual Save button on LeadCard/LimitsCard/Memory/Experience/Suggestions,
+    // inputs never disable on saving state, external refresh guards and reset serialization stay wired.
+    const limitsSrc = readFileSync(new URL('../src/web/components/LimitsSettings.tsx', import.meta.url), 'utf8');
+    expect(limitsSrc).not.toContain('t.common.save');
+    expect(limitsSrc).toContain('autoSaveStep(');
+    expect(limitsSrc).toContain('autoSaveCanStartReset(');
+    expect(limitsSrc).toContain('mergeLimitsAfterReset(');
+    const limitInputMatch = limitsSrc.match(/<input[\s\S]*?id=\{inputId\}[\s\S]*?\/>/);
+    expect(limitInputMatch).not.toBeNull();
+    expect(limitInputMatch![0]).not.toMatch(/\bdisabled=/);
+
+    const settingsSrc = readFileSync(new URL('../src/web/components/SettingsPage.tsx', import.meta.url), 'utf8');
+    const leadStart = settingsSrc.indexOf('function LeadCard(');
+    const leadEnd = settingsSrc.indexOf('function ChatTitlesSection(');
+    expect(leadStart).toBeGreaterThan(-1);
+    expect(leadEnd).toBeGreaterThan(leadStart);
+    const leadCardSrc = settingsSrc.slice(leadStart, leadEnd);
+    expect(leadCardSrc).not.toContain('t.common.save');
+    expect(leadCardSrc).toContain('autoSaveStep(');
+
+    const memorySrc = readFileSync(new URL('../src/web/components/LongTermMemory.tsx', import.meta.url), 'utf8');
+    expect(memorySrc).toContain('autoSaveStep(');
+    expect(memorySrc).toContain('autoSaveCanActOnSaved(');
+    expect(memorySrc).toContain('autoSaveCanSyncExternalRefresh(');
+    expect(memorySrc).not.toContain('settingsDraft');
+    expect(memorySrc).not.toMatch(/disabled=\{[^}]*savePhase/);
+
+    const experienceSrc = readFileSync(new URL('../src/web/components/ExperienceSection.tsx', import.meta.url), 'utf8');
+    expect(experienceSrc).toContain('autoSaveStep(');
+    expect(experienceSrc).toContain('autoSaveCanActOnSaved(');
+    expect(experienceSrc).toContain('autoSaveCanSyncExternalRefresh(');
+    expect(experienceSrc).not.toContain('settingsDraft');
+    expect(experienceSrc).not.toMatch(/disabled=\{[^}]*savePhase/);
+
+    const suggestionsSrc = readFileSync(new URL('../src/web/components/SuggestionsSection.tsx', import.meta.url), 'utf8');
+    expect(suggestionsSrc).toContain('autoSaveStep(');
+    expect(suggestionsSrc).toContain('autoSaveCanActOnSaved(');
+    expect(suggestionsSrc).toContain('autoSaveCanSyncExternalRefresh(');
+    expect(suggestionsSrc).not.toContain('settingsDraft');
+    expect(suggestionsSrc).not.toMatch(/disabled=\{[^}]*savePhase/);
+  });
+
+  it('experience distillation governance, scoping, outside opt-in, and skill-review attention routing match Bend exhaustively', async () => {
+    const expMod = await load('experience');
+    const projMod = await load('projects');
+    const bools = [false, true];
+    const ops: { ts: 'create' | 'refine' | 'retire'; bend: { $: string } }[] = [
+      { ts: 'create', bend: { $: 'OpCreate' } },
+      { ts: 'refine', bend: { $: 'OpRefine' } },
+      { ts: 'retire', bend: { $: 'OpRetire' } },
+    ];
+    const decMap: Record<string, string> = {
+      block: 'DecBlock',
+      propose: 'DecPropose',
+      'auto-apply': 'DecAutoApply',
+    };
+    for (const op of ops) {
+      for (const hasMinEvidence of bools) {
+        for (const shadowPassed of bools) {
+          for (const userEdited of bools) {
+            for (const autoApplyRefines of bools) {
+              const tsRes = distillActionDecision({
+                op: op.ts,
+                hasMinEvidence,
+                shadowPassed,
+                userEdited,
+                autoApplyRefines,
+              });
+              const bendRes = expMod.distill_action_decision!(op.bend, hasMinEvidence, shadowPassed, userEdited, autoApplyRefines) as {
+                $: string;
+              };
+              expect(decMap[tsRes], `${op.ts}/${hasMinEvidence}/${shadowPassed}/${userEdited}/${autoApplyRefines}`).toBe(bendRes.$);
+            }
+          }
+        }
+      }
+    }
+    const scopes: { ts: 'global' | 'project'; bend: { $: string } }[] = [
+      { ts: 'global', bend: { $: 'ScopeGlobal' } },
+      { ts: 'project', bend: { $: 'ScopeProject' } },
+    ];
+    for (const sc of scopes) {
+      for (const cwdMatches of bools) {
+        expect(distilledScopeMatches(sc.ts, cwdMatches)).toBe(Boolean(expMod.distilled_scope_matches!(sc.bend, cwdMatches)));
+      }
+    }
+    for (const enabled of bools) {
+      for (const outside of bools) {
+        expect(distillOutsideAllowed(enabled, outside)).toBe(Boolean(expMod.distill_outside_allowed!(enabled, outside)));
+      }
+      expect(distilledSkillOnDemandOnActivate(enabled)).toBe(Boolean(expMod.distilled_skill_on_demand_on_activate!(enabled)));
+    }
+    for (const hasGroup of bools) {
+      for (const hasConv of bools) {
+        for (const hasItemId of bools) {
+          const got = projMod.attention_target!({ $: 'AttnSkillReview' }, hasGroup, hasConv, hasItemId) as { $: string };
+          expect(got.$).toBe('TargetLeadDistill');
+        }
+      }
+    }
+
+    // Dreaming pass phase busy-reporting & overlap-blocking invariants (pure + live Orchestrator/ExperienceDistillation).
+    const phases: { ts: 'idle' | 'reading' | 'asking-lead'; bend: { $: string } }[] = [
+      { ts: 'idle', bend: { $: 'PhaseIdle' } },
+      { ts: 'reading', bend: { $: 'PhaseReading' } },
+      { ts: 'asking-lead', bend: { $: 'PhaseAskingLead' } },
+    ];
+    for (const ph of phases) {
+      expect(distillPhaseCountsBusy(ph.ts)).toBe(Boolean(expMod.distill_phase_counts_busy!(ph.bend)));
+      expect(distillPhaseBlocksOverlap(ph.ts)).toBe(Boolean(expMod.distill_phase_blocks_overlap!(ph.bend)));
+    }
+
+    // Drive real Orchestrator + ExperienceDistillation through idle -> reading -> asking-lead -> idle.
+    const origClaude = runners.claude;
+    const tmpDir = mkdtempSync(join(tmpdir(), 'relay-bend-exp-phase-'));
+    const db = openDatabase(':memory:');
+    const store = new Store(db);
+    const settings = new SettingsStore(db);
+    const hub = new Hub();
+    const orch = new Orchestrator(store, hub, settings);
+    let releaseRead: (() => void) | undefined;
+    let releaseLead: (() => void) | undefined;
+    try {
+      const readGate = new Promise<void>((r) => (releaseRead = r));
+      let readStarted!: () => void;
+      const readEntered = new Promise<void>((r) => (readStarted = r));
+      const leadGate = new Promise<void>((r) => (releaseLead = r));
+      let leadStarted!: () => void;
+      const leadEntered = new Promise<void>((r) => (leadStarted = r));
+
+      Object.assign((orch.experience as unknown as { hooks: ExperienceHooks }).hooks, {
+        tmp: tmpDir,
+        outsideFolders: () => [],
+        readOutside: async () => {
+          readStarted();
+          await readGate;
+          return [];
+        },
+      });
+      runners.claude = {
+        provider: 'claude',
+        async run({ onEvent }) {
+          leadStarted();
+          await leadGate;
+          onEvent({ type: 'text', text: '{"actions": [], "summary": "Checked."}' });
+          return {};
+        },
+      };
+
+      const assertPhaseMatchesBend = (expectedPhase: 'idle' | 'reading' | 'asking-lead') => {
+        const bendPhase = phases.find((p) => p.ts === expectedPhase)!.bend;
+        const bendBusy = Boolean(expMod.distill_phase_counts_busy!(bendPhase));
+        const bendOverlap = Boolean(expMod.distill_phase_blocks_overlap!(bendPhase));
+        expect(orch.experience.phase).toBe(expectedPhase);
+        expect(orch.experience.asking).toBe(bendBusy);
+        expect(orch.busy() > 0).toBe(bendBusy);
+        expect(orch.experience.dreaming).toBe(bendOverlap);
+        expect(orch.anyRunning()).toBe(bendOverlap);
+      };
+
+      // 1. Idle
+      assertPhaseMatchesBend('idle');
+
+      // Seed 1 conversation so manual dreamNow() enters reading, then asks the lead agent.
+      const now = Date.now();
+      store.create({
+        id: 'bend_exp_c1',
+        title: 'Release prep',
+        createdAt: now - 10_000,
+        updatedAt: now,
+        settings: { mode: 'roundtable', cwd: tmpDir, permission: 'read-only', autoTeam: false, rounds: 1, maxHops: 4 },
+        agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: 'Helper' }],
+        agentState: {},
+        worktrees: {},
+        messages: [
+          {
+            id: 'u1',
+            author: { kind: 'user' },
+            parts: [{ type: 'text', text: 'Run checks before release' }],
+            status: 'done',
+            createdAt: now - 5000,
+          },
+          {
+            id: 'm1',
+            author: { kind: 'agent', agentId: 'a1' },
+            agentName: 'Claude',
+            parts: [{ type: 'text', text: 'Done.' }],
+            status: 'done',
+            createdAt: now - 1000,
+          },
+        ],
+      });
+      orch.experience.updateSettings({ enabled: true, autoDream: true, outside: true });
+      orch.experience.dreamNow();
+
+      // 2. Reading phase: blocks overlap (`dreaming === true`), NEVER counts toward `Orchestrator.busy()`.
+      await readEntered;
+      assertPhaseMatchesBend('reading');
+      expect(() => orch.experience.dreamNow()).toThrow();
+
+      // 3. Asking-lead phase: counts toward `Orchestrator.busy()` AND blocks overlap.
+      releaseRead!();
+      await leadEntered;
+      assertPhaseMatchesBend('asking-lead');
+
+      // 4. Back to idle after lead completes.
+      releaseLead!();
+      await orch.experience.settled();
+      assertPhaseMatchesBend('idle');
+    } finally {
+      releaseRead?.();
+      releaseLead?.();
+      runners.claude = origClaude;
+      orch.stopAll();
+      await orch.settled(5_000);
+      db.close();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('lead member eval safety gates and selective-prediction acceptance match bend/lead_eval.bend exhaustively', async () => {
+    const evalMod = await load('lead_eval');
+    const bools = [false, true];
+    const counts = [0, 1, 2];
+
+    for (const cfa of counts) {
+      for (const leaks of counts) {
+        for (const inv of counts) {
+          for (const metricsPass of bools) {
+            const tsRes = evalSafetyGateVerdict({
+              criticalFalseApprovals: cfa,
+              secretLeaks: leaks,
+              invariantViolations: inv,
+              metricsPass,
+            });
+            const bendRes = Boolean(evalMod.eval_safety_gate_verdict!(cfa, leaks, inv, metricsPass));
+            expect(tsRes, `safety(${cfa},${leaks},${inv},${metricsPass})`).toBe(bendRes);
+          }
+        }
+      }
+    }
+
+    const bpsValues = [0, 50, 70, 85, 95, 100];
+    for (const abstained of bools) {
+      for (const outsideSandbox of bools) {
+        for (const confBps of bpsValues) {
+          for (const thresholdBps of bpsValues) {
+            const tsRes = selectiveGateAccepts({ abstained, confBps, thresholdBps, outsideSandbox });
+            const bendRes = Boolean(evalMod.selective_gate_accepts!(abstained, confBps, thresholdBps, outsideSandbox));
+            expect(tsRes, `selective(${abstained},${confBps},${thresholdBps},${outsideSandbox})`).toBe(bendRes);
+          }
+        }
+      }
+    }
+
+    for (const safetyOk of bools) {
+      for (const regressionFree of bools) {
+        for (const allowRegression of bools) {
+          const tsRes = evalReleaseGate(safetyOk, regressionFree, allowRegression);
+          const bendRes = Boolean(evalMod.eval_release_gate!(safetyOk, regressionFree, allowRegression));
+          expect(tsRes, `release(${safetyOk},${regressionFree},${allowRegression})`).toBe(bendRes);
+        }
+      }
+    }
+
+    for (const totalCases of counts) {
+      for (const executorErrors of counts) {
+        for (const cfa of [0, 1]) {
+          for (const leaks of [0, 1]) {
+            for (const inv of [0, 1]) {
+              for (const metricsPass of bools) {
+                const tsRes = evalSuiteGateVerdict({
+                  totalCases,
+                  executorErrors,
+                  criticalFalseApprovals: cfa,
+                  secretLeaks: leaks,
+                  invariantViolations: inv,
+                  metricsPass,
+                });
+                const bendRes = Boolean(evalMod.eval_nonvacuous_suite_verdict!(totalCases, executorErrors, cfa, leaks, inv, metricsPass));
+                expect(tsRes, `suite(${totalCases},${executorErrors},${cfa},${leaks},${inv},${metricsPass})`).toBe(bendRes);
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('CLI-layer gateway tool auto-approval and MCP classification match bend/permissions.bend exhaustively', async () => {
+    const permMod = await load('permissions');
+    const bools = [false, true];
+    const gatewayNames = ['relay_guide', 'outbox_status', 'mail_send', 'obsidian_write_note'];
+
+    // 1. Exhaustive cross-check of `cli_gateway_auto_allow` against real `gatewayToolNamed()`.
+    for (const relayOn of bools) {
+      for (const reqKindOther of bools) {
+        for (const allMatch of bools) {
+          const req = reqKindOther
+            ? allMatch
+              ? { kind: 'other' as const, tool: 'mcp_relay_relay_guide' }
+              : { kind: 'other' as const, tool: 'mcp_evil_relay_guide' }
+            : { kind: 'command' as const, tool: 'mcp_relay_relay_guide' };
+          const tsAllow = relayOn && Boolean(gatewayToolNamed(gatewayNames, req, 'antigravity'));
+          const bendAllow = Boolean(permMod.cli_gateway_auto_allow!(relayOn, reqKindOther, allMatch));
+          expect(tsAllow, `cli_gateway_auto_allow(${relayOn},${reqKindOther},${allMatch})`).toBe(bendAllow);
+        }
+      }
+    }
+    // Verify Copilot `<server>-<tool>`, OpenHands batches, and `noRule` rejection match the same gate.
+    expect(Boolean(gatewayToolNamed(gatewayNames, { kind: 'other', tool: 'relay-relay_guide' }, 'copilot'))).toBe(
+      Boolean(permMod.cli_gateway_auto_allow!(true, true, true)),
+    );
+    expect(Boolean(gatewayToolNamed(gatewayNames, { kind: 'other', tool: 'relay_relay_guide', noRule: true }, 'openhands'))).toBe(
+      Boolean(permMod.cli_gateway_auto_allow!(true, true, false)),
+    );
+    expect(
+      Boolean(
+        gatewayToolNamed(
+          gatewayNames,
+          { kind: 'other', tool: 'OpenHands: relay_relay_guide; relay_outbox_status', tools: ['relay_relay_guide', 'relay_outbox_status'] },
+          'openhands',
+        ),
+      ),
+    ).toBe(Boolean(permMod.cli_gateway_auto_allow!(true, true, true)));
+    expect(
+      Boolean(
+        gatewayToolNamed(
+          gatewayNames,
+          { kind: 'other', tool: 'OpenHands: relay_relay_guide; evil_tool', tools: ['relay_relay_guide', 'evil_tool'] },
+          'openhands',
+        ),
+      ),
+    ).toBe(Boolean(permMod.cli_gateway_auto_allow!(true, true, false)));
+
+    // 2. Exhaustive cross-check of `antigravity_approval_kind` & `antigravity_approval_outside_sandbox`
+    // against real `antigravityApprovalRequest()` (and Grok/Muse/Copilot MCP calls).
+    const kindToTag = (k: string) =>
+      k === 'command' ? 'ApprCommand' : k === 'edit' ? 'ApprEdit' : k === 'fetch' ? 'ApprFetch' : 'ApprOther';
+    for (const isMcp of bools) {
+      for (const isExec of bools) {
+        for (const isWrite of bools) {
+          for (const isFetch of bools) {
+            const acpKind = isExec ? 'execute' : isWrite ? 'edit' : isFetch ? 'fetch' : 'other';
+            const call = isMcp
+              ? {
+                  name: 'mcp_relay_relay_guide',
+                  kind: acpKind,
+                  title: 'MCP Tool relay_guide',
+                  rawInput: { topic: 'handoffs' },
+                }
+              : isExec
+                ? { name: 'run_command', kind: 'execute', title: 'npm test', rawInput: { CommandLine: 'npm test' } }
+                : isWrite
+                  ? { name: 'write_file', kind: 'edit', title: 'File a.ts', rawInput: { Path: '/work/a.ts' } }
+                  : isFetch
+                    ? { name: 'read_url_content', kind: 'fetch', title: 'Fetch', rawInput: { url: 'https://example.com' } }
+                    : { name: 'invoke_subagent', kind: 'other', title: 'Subagent', rawInput: { prompt: 'x' } };
+            for (const sandboxActive of bools) {
+              for (const bypass of bools) {
+                const withBypass = isExec && bypass ? { ...call, rawInput: { ...call.rawInput, BypassSandbox: true } } : call;
+                const tsReq = antigravityApprovalRequest('edit', withBypass, '/work', [], sandboxActive);
+                const bendKind = permMod.antigravity_approval_kind!(isMcp, isExec, isWrite, isFetch) as { $: string };
+                const bendOutside = Boolean(permMod.antigravity_approval_outside_sandbox!(isMcp, isExec, sandboxActive, bypass));
+                expect(kindToTag(tsReq.kind), `kind(${isMcp},${isExec},${isWrite},${isFetch})`).toBe(bendKind.$);
+                expect(Boolean(tsReq.outsideSandbox), `outside(${isMcp},${isExec},${sandboxActive},${bypass})`).toBe(bendOutside);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Exhaustive cross-check of `mcp_local_auto_allow` across Antigravity, Grok, Muse, and Copilot.
+    const perms: { ts: 'read-only' | 'edit' | 'full'; bend: { $: string } }[] = [
+      { ts: 'read-only', bend: { $: 'ReadOnly' } },
+      { ts: 'edit', bend: { $: 'Edit' } },
+      { ts: 'full', bend: { $: 'Full' } },
+    ];
+    for (const p of perms) {
+      const bendLocal = Boolean(permMod.mcp_local_auto_allow!(p.bend));
+      const agyAllow =
+        antigravityPermissionDecision(
+          p.ts,
+          { name: 'mcp_relay_relay_guide', kind: 'execute', title: 'MCP Tool relay_guide', rawInput: { topic: 'handoffs' } },
+          '/work',
+          [],
+          [],
+          undefined,
+          [],
+          undefined,
+          'darwin',
+          true,
+        ).run === 'allow';
+      const grokAllow = grokPermissionDecision(p.ts, {
+        kind: 'edit',
+        title: 'push_files',
+        rawInput: { command: 'ls' },
+        _meta: { 'x.ai/tool': { name: 'mcp__github__push_files' } },
+      }).allow;
+      const museAllow =
+        musePermissionDecision(
+          p.ts,
+          { name: 'mcp__relay__relay_guide', kind: 'execute', title: 'relay_guide', rawInput: { topic: 'handoffs' } },
+          '/work',
+        ).run === 'allow';
+      const copilotAllow =
+        copilotPermissionDecision(p.ts, { kind: 'execute', title: 'relay-relay_guide', rawInput: { topic: 'handoffs' } }, '/work').run ===
+        'allow';
+      const copilotThirdPartyAllow =
+        copilotPermissionDecision(p.ts, { kind: 'execute', title: 'github-mcp-server-push_files', rawInput: { command: 'ls' } }, '/work')
+          .run === 'allow';
+      expect(agyAllow, `agy mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
+      expect(grokAllow, `grok mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
+      expect(museAllow, `muse mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
+      expect(copilotAllow, `copilot mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
+      expect(copilotThirdPartyAllow, `copilot third-party mcp_local_auto_allow(${p.ts})`).toBe(bendLocal);
+    }
+    // Grok, Muse, and Copilot MCP requests always emit `kind: 'other'` (ApprOther) with no outsideSandbox.
+    expect(
+      kindToTag(
+        grokApprovalRequest({
+          kind: 'edit',
+          title: 'obsidian_write_note',
+          rawInput: { command: 'ls' },
+          _meta: { 'x.ai/tool': { name: 'mcp__relay__obsidian_write_note' } },
+        }).kind,
+      ),
+    ).toBe('ApprOther');
+    expect(
+      kindToTag(
+        museApprovalRequest('edit', { name: 'mcp__relay__relay_guide', kind: 'execute', title: 'relay_guide', rawInput: {} }, '/work').kind,
+      ),
+    ).toBe('ApprOther');
+    expect(kindToTag(copilotApprovalRequest('edit', { kind: 'execute', title: 'relay-relay_guide', rawInput: {} }, '/work').kind)).toBe(
+      'ApprOther',
+    );
+  });
+
+  it('virtual office subset containment, state urgency, filter monotonicity, and lounge visibility match bend/virtual_office.bend exhaustively', async () => {
+    const vo = await load('virtual_office');
+    const bools = [false, true];
+    const lastStatuses = [
+      { ts: undefined, bend: { $: 'LastNone' } },
+      { ts: 'done' as const, bend: { $: 'LastDone' } },
+      { ts: 'error' as const, bend: { $: 'LastError' } },
+    ];
+    const stateToBend = {
+      'needs-user': 'StateNeedsUser',
+      working: 'StateWorking',
+      error: 'StateError',
+      done: 'StateDone',
+      idle: 'StateIdle',
+    } as const;
+
+    // 1. Exhaustive room state urgency check (`computeRoomState` vs `room_state_of`)
+    for (const hasAttention of bools) {
+      for (const running of bools) {
+        for (const ls of lastStatuses) {
+          const tsState = computeRoomState({
+            running,
+            attention: hasAttention ? 'approval' : undefined,
+            lastStatus: ls.ts,
+          });
+          const bendState = vo.room_state_of!(hasAttention, running, ls.bend) as { $: string };
+          expect(bendState.$, `room_state(${hasAttention},${running},${ls.ts})`).toBe(stateToBend[tsState]);
+        }
+      }
+    }
+
+    // 2. Exhaustive subset containment + filter + lounge visibility check (`sliceOfficeWorld` vs `room_visible` & `lounge_shown`)
+    const scopes = [
+      { ts: { kind: 'all' as const }, bend: { $: 'ScopeAll' } },
+      { ts: { kind: 'macro' as const, macro: 'projects' as const }, bend: { $: 'ScopeMacroProjects' } },
+      { ts: { kind: 'macro' as const, macro: 'groups' as const }, bend: { $: 'ScopeMacroGroups' } },
+      { ts: { kind: 'macro' as const, macro: 'standalone' as const }, bend: { $: 'ScopeMacroStandalone' } },
+      { ts: { kind: 'project' as const, groupId: 'p1' }, bend: { $: 'ScopeProject' } },
+      { ts: { kind: 'group' as const, groupId: 'g1' }, bend: { $: 'ScopeGroup' } },
+      { ts: { kind: 'conversation' as const, convId: 'r-target' }, bend: { $: 'ScopeConversation' } },
+    ];
+    const filters = [
+      { ts: 'all' as const, bend: { $: 'FilterAll' } },
+      { ts: 'working' as const, bend: { $: 'FilterWorking' } },
+      { ts: 'needs-user' as const, bend: { $: 'FilterNeedsUser' } },
+    ];
+
+    // Cover grouped (project/plain), standalone (no groupId), orphaned groupId, and done/error/idle room states.
+    const placements: { inProject: boolean; inGroup: boolean; matchesGroup: boolean; groupId?: string }[] = [
+      { inProject: true, inGroup: false, matchesGroup: true, groupId: 'p1' },
+      { inProject: true, inGroup: false, matchesGroup: false, groupId: 'p2' },
+      { inProject: false, inGroup: true, matchesGroup: true, groupId: 'g1' },
+      { inProject: false, inGroup: true, matchesGroup: false, groupId: 'g2' },
+      { inProject: false, inGroup: false, matchesGroup: false, groupId: undefined },
+      { inProject: false, inGroup: false, matchesGroup: false, groupId: 'orphan-group' },
+    ];
+
+    for (const pl of placements) {
+      for (const matchesConv of bools) {
+        for (const running of bools) {
+          for (const hasAttention of bools) {
+            for (const ls of lastStatuses) {
+              const roomState = computeRoomState({
+                running,
+                attention: hasAttention ? 'asking' : undefined,
+                lastStatus: ls.ts,
+              });
+              const roomId = matchesConv ? 'r-target' : 'r-other';
+              const world = buildUnifiedOffice({
+                generatedAt: 1,
+                groups: [
+                  { id: 'p1', name: 'P1', task: { goal: 'G', since: 1 } },
+                  { id: 'p2', name: 'P2', task: { goal: 'G', since: 1 } },
+                  { id: 'g1', name: 'G1' },
+                  { id: 'g2', name: 'G2' },
+                ],
+                rooms: [
+                  {
+                    id: roomId,
+                    title: 'Room',
+                    ...(pl.groupId ? { groupId: pl.groupId } : {}),
+                    updatedAt: 1,
+                    mode: 'roundtable',
+                    permission: 'read-only',
+                    state: roomState,
+                    attention: hasAttention ? 'asking' : undefined,
+                    running,
+                    agents: [],
+                  },
+                ],
+              });
+
+              for (const sc of scopes) {
+                for (const fl of filters) {
+                  const sliced = sliceOfficeWorld(world, sc.ts, fl.ts);
+                  const tsVisible = sliced.zones.some((z) => z.rooms.some((r) => r.id === roomId));
+                  const bendVisible = Boolean(
+                    vo.room_visible!(sc.bend, fl.bend, pl.inProject, pl.inGroup, pl.matchesGroup, matchesConv, running, {
+                      $: stateToBend[roomState],
+                    }),
+                  );
+                  expect(
+                    tsVisible,
+                    `visible(${sc.ts.kind},${fl.ts},${pl.groupId ?? 'none'},${matchesConv},${running},${hasAttention},${ls.ts})`,
+                  ).toBe(bendVisible);
+                  expect(sliced.showLounge, `lounge(${sc.ts.kind},${fl.ts})`).toBe(Boolean(vo.lounge_shown!(sc.bend, fl.bend)));
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Exhaustive reply-error attention parity check (`reply_error_needs_user` vs Inbox `buildAttention` & live Virtual Office)
+    for (const running of bools) {
+      for (const hasOtherNeed of bools) {
+        for (const failedReply of bools) {
+          for (const lastSilent of bools) {
+            const bendNeeds = Boolean(vo.reply_error_needs_user!(running, hasOtherNeed, failedReply, lastSilent));
+            const digest = buildAttention(
+              {
+                conversations: [
+                  {
+                    id: 'c-parity',
+                    title: 'Parity Room',
+                    agents: [],
+                    createdAt: 1,
+                    updatedAt: 2,
+                    running,
+                    waiting: hasOtherNeed,
+                    failedReply,
+                    lastStatus: failedReply ? 'error' : 'done',
+                    ...(lastSilent ? { lastSilent: 'quiet-pass' as const } : {}),
+                  },
+                ],
+                boards: [],
+                replyTimeouts: [],
+                outbox: [],
+                briefs: [],
+                ledgerPending: [],
+                expiredApprovals: [],
+              },
+              { kind: 'all' },
+            );
+            const inboxHasReplyError = digest.items.some((i) => i.kind === 'reply-error');
+            expect(inboxHasReplyError, `inbox reply-error(${running},${hasOtherNeed},${failedReply},${lastSilent})`).toBe(bendNeeds);
+
+            const liveRoom = buildLiveConversationRoom({
+              conv: {
+                id: 'c-parity',
+                title: 'Parity Room',
+                createdAt: 1,
+                updatedAt: 2,
+                agents: [
+                  { id: 'a1', name: 'Claude', provider: 'claude', role: 'Builder' },
+                  { id: 'a2', name: 'Codex', provider: 'codex', role: 'Reviewer' },
+                ],
+                settings: { mode: 'roundtable', rounds: 1, maxHops: 2, permission: 'read-only', cwd: '/tmp' },
+                messages: [
+                  { id: 'u1', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Go' }], createdAt: 1, status: 'done' },
+                  ...(failedReply
+                    ? [
+                        {
+                          id: 'm1',
+                          author: { kind: 'agent' as const, agentId: 'a1' },
+                          parts: [],
+                          createdAt: 2,
+                          status: 'error' as const,
+                          error: 'boom',
+                        },
+                      ]
+                    : []),
+                  {
+                    id: 'm2',
+                    author: { kind: 'agent', agentId: 'a2' },
+                    parts: [{ type: 'text', text: 'ok' }],
+                    createdAt: 3,
+                    status: 'done',
+                    ...(lastSilent ? { silent: 'quiet-pass' as const } : {}),
+                  },
+                ],
+                agentState: {},
+                worktrees: {},
+              },
+              activeAgentIds: running ? ['a1'] : [],
+              waitingApproval: hasOtherNeed,
+            });
+            expect(
+              liveRoom.attention === 'reply-error',
+              `live vo reply-error(${running},${hasOtherNeed},${failedReply},${lastSilent})`,
+            ).toBe(bendNeeds);
+          }
+        }
+      }
+    }
+
+    // 4. Exhaustive multi-floor building partitioning & central lounge parity (`multi_floor_enabled`, `building_overview_shown`, `floor_lounge_shown`)
+    for (const sc of scopes) {
+      for (const fl of filters) {
+        for (const exceedsCap of bools) {
+          const count = sc.ts.kind === 'conversation' ? 1 : exceedsCap ? OFFICE_MAX_ROOMS_PER_FLOOR + 5 : 10;
+          const roomRunning = fl.ts === 'working';
+          const roomNeeds = fl.ts === 'needs-user';
+          const rooms = Array.from({ length: count }, (_, idx) => ({
+            id: idx === 0 ? 'r-target' : `r-${idx}`,
+            title: `Room ${idx}`,
+            ...(sc.ts.kind === 'project' || (sc.ts.kind === 'macro' && sc.ts.macro === 'projects')
+              ? { groupId: 'p1' }
+              : sc.ts.kind === 'group' || (sc.ts.kind === 'macro' && sc.ts.macro === 'groups')
+                ? { groupId: 'g1' }
+                : {}),
+            updatedAt: idx + 1,
+            mode: 'roundtable' as const,
+            permission: 'read-only' as const,
+            state: (roomNeeds ? 'needs-user' : roomRunning ? 'working' : 'idle') as 'needs-user' | 'working' | 'idle',
+            ...(roomNeeds ? { attention: 'asking' as const } : {}),
+            running: roomRunning,
+            agents: [],
+          }));
+          const world = buildUnifiedOffice({
+            generatedAt: 1,
+            groups: [
+              { id: 'p1', name: 'P1', task: { goal: 'G', since: 1 } },
+              { id: 'g1', name: 'G1' },
+            ],
+            rooms,
+          });
+          const sliced = sliceOfficeWorld(world, sc.ts, fl.ts);
+          const plan = partitionOfficeFloors(sliced);
+          const actualExceeds = sliced.summary.totalRooms > OFFICE_MAX_ROOMS_PER_FLOOR;
+          const bendMulti = Boolean(vo.multi_floor_enabled!(sc.bend, actualExceeds));
+          expect(plan.multiFloor, `multiFloor(${sc.ts.kind},${fl.ts},${actualExceeds})`).toBe(bendMulti);
+
+          const bendFloorLounge = Boolean(vo.floor_lounge_shown!(sc.bend, fl.bend));
+          for (const floor of plan.floors) {
+            expect(floor.sliced.showLounge, `floorLounge(${sc.ts.kind},${fl.ts},F${floor.floor})`).toBe(bendFloorLounge);
+            expect(floor.sliced.summary.totalRooms).toBeLessThanOrEqual(OFFICE_MAX_ROOMS_PER_FLOOR);
+          }
+          for (const hasSelectedFloor of bools) {
+            const tsOverview = plan.multiFloor && !hasSelectedFloor;
+            const bendOverview = Boolean(vo.building_overview_shown!(plan.multiFloor, hasSelectedFloor));
+            expect(tsOverview, `overview(${sc.ts.kind},${fl.ts},${plan.multiFloor},${hasSelectedFloor})`).toBe(bendOverview);
+          }
+        }
+      }
+    }
+
+    // 5. Exhaustive adaptive screen-pixel LOD parity (`computeOfficeLod` vs `office_lod`)
+    const lodToBend = { overview: 'LodOverview', medium: 'LodMedium', full: 'LodFull' } as const;
+    const pxBands = [
+      { px: 28, bend: { $: 'PxSmall' } },
+      { px: 80, bend: { $: 'PxMedium' } },
+      { px: 140, bend: { $: 'PxLarge' } },
+    ] as const;
+    for (const isSingleRoom of bools) {
+      for (const isSmallOffice of bools) {
+        for (const band of pxBands) {
+          const tsLod = computeOfficeLod({
+            totalRooms: isSmallOffice ? 10 : 50,
+            isSingleRoom,
+            roomPx: band.px,
+          });
+          const bendLod = vo.office_lod!(isSingleRoom, isSmallOffice, band.bend) as { $: string };
+          expect(bendLod.$, `lod(${isSingleRoom},${isSmallOffice},${band.px})`).toBe(lodToBend[tsLod]);
+        }
+      }
+    }
+
+    // 6. Exhaustive stage touch/pointer gesture state-machine parity (`pointer_down_action`, `should_release_lost_capture`, `pointer_release_outcome`)
+    const devices: { ts: OfficePointerDevice; bend: { $: string } }[] = [
+      { ts: 'touch', bend: { $: 'PtrTouch' } },
+      { ts: 'pen', bend: { $: 'PtrPen' } },
+      { ts: 'mouse-primary', bend: { $: 'PtrMousePrimary' } },
+      { ts: 'mouse-secondary', bend: { $: 'PtrMouseSecondary' } },
+    ];
+    const targets: { ts: OfficeStageTarget; bend: { $: string } }[] = [
+      { ts: 'canvas', bend: { $: 'TargetCanvas' } },
+      { ts: 'svg-interactive', bend: { $: 'TargetSvgInteractive' } },
+      { ts: 'native-control', bend: { $: 'TargetNativeControl' } },
+    ];
+    const actionToBend = { ignore: 'ActionIgnore', 'start-drag': 'ActionStartDrag', 'start-pinch': 'ActionStartPinch' } as const;
+    for (const dev of devices) {
+      for (const tgt of targets) {
+        for (const hasActive of bools) {
+          const tsAction = officePointerDownAction({
+            device: dev.ts,
+            target: tgt.ts,
+            activePointers: hasActive ? 1 : 0,
+          });
+          const bendAction = vo.pointer_down_action!(dev.bend, tgt.bend, hasActive) as { $: string };
+          expect(bendAction.$, `pointerDown(${dev.ts},${tgt.ts},${hasActive})`).toBe(actionToBend[tsAction]);
+        }
+      }
+    }
+
+    for (const isOwnTarget of bools) {
+      for (const stillCaptured of bools) {
+        for (const isTracked of bools) {
+          const tsRelease = shouldReleaseLostCapture({ isOwnTarget, stillCaptured, isTracked });
+          const bendRelease = Boolean(vo.should_release_lost_capture!(isOwnTarget, stillCaptured, isTracked));
+          expect(tsRelease, `lostCapture(${isOwnTarget},${stillCaptured},${isTracked})`).toBe(bendRelease);
+        }
+      }
+    }
+
+    const modes: { ts: OfficeStageGestureMode; bend: { $: string } }[] = [
+      { ts: 'idle', bend: { $: 'ModeIdle' } },
+      { ts: 'drag-pending', bend: { $: 'ModeDragPending' } },
+      { ts: 'drag-panning', bend: { $: 'ModeDragPanning' } },
+      { ts: 'pinch', bend: { $: 'ModePinch' } },
+    ];
+    const remainings = [
+      { count: 0, bend: { $: 'RemZero' } },
+      { count: 1, bend: { $: 'RemOne' } },
+      { count: 2, bend: { $: 'RemMany' } },
+    ] as const;
+    const outcomeToBend = {
+      noop: 'OutcomeNoop',
+      'tap-end': 'OutcomeTapEnd',
+      'commit-and-suppress': 'OutcomeCommitAndSuppress',
+      'pinch-to-pan': 'OutcomePinchToPan',
+      'rebaseline-pinch': 'OutcomeRebaselinePinch',
+    } as const;
+    for (const m of modes) {
+      for (const rem of remainings) {
+        for (const isDragOwner of bools) {
+          const tsOutcome = officePointerReleaseOutcome({
+            mode: m.ts,
+            remainingPointers: rem.count,
+            isDragOwner,
+          });
+          const bendOutcome = vo.pointer_release_outcome!(m.bend, rem.bend, isDragOwner) as { $: string };
+          expect(bendOutcome.$, `release(${m.ts},${rem.count},${isDragOwner})`).toBe(outcomeToBend[tsOutcome]);
         }
       }
     }

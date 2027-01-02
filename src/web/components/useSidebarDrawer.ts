@@ -5,8 +5,8 @@ import { DRAWER_MEDIA, SidebarSwipe, scrollTakesSwipe, swipeWay, type SideScroll
 /** Form fields, where moving the finger moves the caret, a selection or a slider. */
 const FIELDS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
-/** What the finger moves itself: form fields, and a video's or a sound's controls (their seek bar). */
-const CONTROLS = `${FIELDS}, video, audio`;
+/** What the finger moves itself: form fields, media seek bars, and full-touch pannable canvases (e.g. Virtual Office). */
+const CONTROLS = `${FIELDS}, video, audio, [data-touch-canvas]`;
 
 /** The boxes from `el` up that are wider inside than they show, with how they scroll sideways. */
 function sideScrolls(el: Element | null): SideScroll[] {
@@ -43,9 +43,9 @@ function textSelected(): boolean {
  * and it closes once the screen is wide enough for it to be no drawer, so that it is not open again
  * when the screen narrows. The touches are only listened to (passive): a scroll goes on as before.
  */
-export function useSidebarDrawer(open: boolean, setOpen: (open: boolean) => void): void {
-  const now = useRef({ open, setOpen });
-  now.current = { open, setOpen };
+export function useSidebarDrawer(open: boolean, setOpen: (open: boolean) => void, options: { allowOpen?: boolean } = {}): void {
+  const now = useRef({ open, setOpen, allowOpen: options.allowOpen ?? true });
+  now.current = { open, setOpen, allowOpen: options.allowOpen ?? true };
 
   useEffect(() => {
     if (typeof matchMedia !== 'function') return;
@@ -72,6 +72,7 @@ export function useSidebarDrawer(open: boolean, setOpen: (open: boolean) => void
       const way = swipeWay({
         drawer: drawer.matches,
         open: now.current.open,
+        allowOpen: now.current.allowOpen,
         touches: e.touches.length,
         dialog: dialogsOpen() > 0 || !!target?.closest('[role="dialog"], [aria-modal="true"]'),
         control: !!target?.closest(CONTROLS),

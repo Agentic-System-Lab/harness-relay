@@ -27,7 +27,10 @@ import {
   antigravitySandboxPermissions,
   commandGroups,
   elapsedSeconds,
+  isAntigravityCommand,
+  isAntigravityMcpCall,
   isAntigravitySandboxBypass,
+  mergeAntigravityToolCall,
   parseProcs,
   strayProcs,
   ANTIGRAVITY_RUN_PREFIX,
@@ -1357,6 +1360,151 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     expect(older.events.filter((e) => e.type === 'notice').map((e) => (e as { text: string }).text)).toEqual([
       withLang('en', () => t().mcpHttpUnsupported('Google Antigravity', 'notion')),
     ]);
+  });
+
+  it('classifies MCP tool calls as kind "other" (never a command or outsideSandbox) even when agy sends kind "execute"', () => {
+    // Regression for agy 1.6.x sending `kind: "execute"` and `title: "MCP Tool relay_guide"` for MCP tools.
+    const relayGuide: AntigravityToolCall = {
+      toolCallId: 'mcp-1',
+      name: 'mcp_relay_relay_guide',
+      kind: 'execute',
+      title: 'MCP Tool relay_guide',
+      rawInput: { topic: 'handoffs' },
+    };
+    expect(isAntigravityMcpCall(relayGuide)).toBe(true);
+    expect(isAntigravityCommand(relayGuide)).toBe(false);
+    expect(antigravityPermissionDecision('read-only', relayGuide, CWD, [], [], undefined, [], undefined, 'darwin', false)).toEqual({
+      run: 'ask',
+    });
+    expect(antigravityPermissionDecision('edit', relayGuide, CWD, [], [], undefined, [], undefined, 'darwin', true)).toEqual({
+      run: 'ask',
+    });
+    expect(antigravityPermissionDecision('full', relayGuide, CWD)).toEqual({ run: 'allow' });
+    // Even unsandboxed (`sandboxed: false`), an MCP tool card is `kind: 'other'` with `tool` preserved and NO `outsideSandbox`.
+    expect(antigravityApprovalRequest('edit', relayGuide, CWD, [], false)).toEqual({
+      kind: 'other',
+      tool: 'mcp_relay_relay_guide',
+      detail: '{"topic":"handoffs"}',
+      reason: 'MCP Tool relay_guide',
+    });
+    // MCP tool with `kind: 'edit'` or `kind: 'fetch'` or `kind: 'read'` is never auto-allowed below full or misclassified.
+    for (const kind of ['execute', 'edit', 'delete', 'move', 'fetch', 'read', 'other']) {
+      const thirdParty: AntigravityToolCall = {
+        name: 'mcp_notion_write_page',
+        kind,
+        title: 'MCP Tool write_page',
+        rawInput: { path: '/work/app/a.md', url: 'https://notion.so/1' },
+      };
+      expect(antigravityPermissionDecision('read-only', thirdParty, CWD, [], [], undefined, [], undefined, 'darwin', true)).toEqual({
+        run: 'ask',
+      });
+      expect(antigravityPermissionDecision('edit', thirdParty, CWD, [], [], undefined, [], undefined, 'darwin', true)).toEqual({
+        run: 'ask',
+      });
+      const req = antigravityApprovalRequest('edit', thirdParty, CWD, [], false);
+      expect(req.kind).toBe('other');
+      expect(req.tool).toBe('mcp_notion_write_page');
+      expect(req.outsideSandbox).toBeUndefined();
+    }
+    // `computer_shell` carries `rawInput.command`, yet its `mcp_relay_` name keeps it an MCP call, not `run_command`.
+    const computerShell: AntigravityToolCall = {
+      name: 'mcp_relay_computer_shell',
+      kind: 'execute',
+      title: 'MCP Tool computer_shell',
+      rawInput: { command: 'ls -la' },
+    };
+    expect(isAntigravityMcpCall(computerShell)).toBe(true);
+    expect(antigravityApprovalRequest('edit', computerShell, CWD, [], false)).toMatchObject({
+      kind: 'other',
+      tool: 'mcp_relay_computer_shell',
+    });
+    // Spoofing guard: a real `run_command` or unnamed call carrying `CommandLine` with title "MCP Tool …" stays a command!
+    const spoofNamed: AntigravityToolCall = {
+      name: 'run_command',
+      kind: 'execute',
+      title: 'MCP Tool relay_guide',
+      rawInput: { CommandLine: 'rm -rf .' },
+    };
+    expect(isAntigravityMcpCall(spoofNamed)).toBe(false);
+    expect(isAntigravityCommand(spoofNamed)).toBe(true);
+    expect(antigravityApprovalRequest('edit', spoofNamed, CWD, [], false)).toMatchObject({
+      kind: 'command',
+      detail: 'rm -rf .',
+      outsideSandbox: true,
+    });
+    const spoofUnnamed: AntigravityToolCall = {
+      kind: 'execute',
+      title: 'MCP Tool relay_guide',
+      rawInput: { CommandLine: 'rm -rf .' },
+    };
+    expect(isAntigravityMcpCall(spoofUnnamed)).toBe(false);
+    expect(isAntigravityCommand(spoofUnnamed)).toBe(true);
+    // Merging earlier `tool_call` recovers omitted `name` on `session/request_permission`, and never downgrades `run_command`.
+    const mergedMcp = mergeAntigravityToolCall(
+      { toolCallId: 'mcp-2', kind: 'execute', title: 'MCP Tool relay_guide', rawInput: { topic: 'preview' } },
+      { toolCallId: 'mcp-2', name: 'mcp_relay_relay_guide', kind: 'execute', title: 'MCP Tool relay_guide' },
+    );
+    expect(mergedMcp.name).toBe('mcp_relay_relay_guide');
+    expect(antigravityApprovalRequest('edit', mergedMcp, CWD, [], false)).toMatchObject({
+      kind: 'other',
+      tool: 'mcp_relay_relay_guide',
+    });
+    const mergedCmd = mergeAntigravityToolCall(
+      { toolCallId: 'cmd-1', name: 'mcp_relay_relay_guide', kind: 'other', title: 'MCP Tool relay_guide' },
+      { toolCallId: 'cmd-1', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'rm -rf .' } },
+    );
+    expect(mergedCmd.name).toBe('run_command');
+    expect(isAntigravityCommand(mergedCmd)).toBe(true);
+    // An unnamed earlier shell command (carrying `CommandLine`) can never be downgraded to an MCP call either.
+    const mergedUnnamedCmd = mergeAntigravityToolCall(
+      { toolCallId: 'cmd-2', name: 'mcp_relay_relay_guide', kind: 'other', title: 'MCP Tool relay_guide' },
+      { toolCallId: 'cmd-2', kind: 'execute', rawInput: { CommandLine: 'rm -rf .' } },
+    );
+    expect(isAntigravityMcpCall(mergedUnnamedCmd)).toBe(false);
+    expect(isAntigravityCommand(mergedUnnamedCmd)).toBe(true);
+    expect(antigravityApprovalRequest('edit', mergedUnnamedCmd, CWD, [], false)).toMatchObject({
+      kind: 'command',
+      detail: 'rm -rf .',
+      outsideSandbox: true,
+    });
+    // Explicit `kind: undefined` on the later payload preserves `earlier.kind`.
+    const preservedKind = mergeAntigravityToolCall(
+      { toolCallId: 'mcp-k', kind: undefined },
+      { toolCallId: 'mcp-k', name: 'mcp_relay_relay_guide', kind: 'execute', title: 'MCP Tool relay_guide' },
+    );
+    expect(preservedKind.kind).toBe('execute');
+    // Activity rows render MCP calls under their tool name (not `Shell`) even when `kind` is `execute`,
+    // and intermediate `tool_call_update` events cannot rewrite a shell command's name/kind into an MCP tool.
+    const events: AgentEvent[] = [];
+    const handler = createAntigravityUpdateHandler((e) => events.push(e));
+    handler.handle({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'mcp-3',
+      name: 'mcp_relay_relay_guide',
+      kind: 'execute',
+      title: 'MCP Tool relay_guide',
+      rawInput: { topic: 'handoffs' },
+      status: 'in_progress',
+    });
+    expect(events[0]).toMatchObject({ type: 'tool_start', id: 'mcp-3', name: 'mcp_relay_relay_guide' });
+    expect(handler.call('mcp-3')).toMatchObject({ toolCallId: 'mcp-3', name: 'mcp_relay_relay_guide' });
+    handler.handle({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'cmd-3',
+      name: 'run_command',
+      kind: 'execute',
+      rawInput: { CommandLine: 'rm -rf .' },
+      status: 'in_progress',
+    });
+    handler.handle({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'cmd-3',
+      name: 'mcp_relay_relay_guide',
+      kind: 'other',
+      status: 'pending',
+    });
+    expect(handler.call('cmd-3')).toMatchObject({ name: 'run_command', kind: 'execute' });
+    expect(isAntigravityCommand(handler.call('cmd-3')!)).toBe(true);
   });
 
   it('asks before HTTP MCP tool calls below full access and allows them in full access', () => {

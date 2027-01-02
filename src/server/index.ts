@@ -563,6 +563,7 @@ orchestrator.onCommandOnly = (ev) => {
 };
 providers.onAuthCleared = (provider, account) => orchestrator.clearAuthExpired(provider, account, 'signed_in');
 orchestrator.suggestions.start();
+orchestrator.experience.start();
 // A conversation's event (a run starting or ending, a message): the watcher and the inbox read the states again.
 // Pure streaming text deltas cannot change sidebar alert or inbox state; ignoring them avoids waking both 1.5s pollers on every token.
 hub.subscribeAll((_convId, e) => {

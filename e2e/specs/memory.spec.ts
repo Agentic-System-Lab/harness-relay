@@ -150,17 +150,15 @@ test.describe('long-term memory', () => {
     await expect(enabled).not.toBeChecked();
     await expect(memory.getByRole('button', { name: 'Add a note' })).toHaveCount(0);
     await expect(memory.getByRole('button', { name: 'Tidy up now' })).toHaveCount(0);
-    // Turned on, the rest shows and focus stays on the checkbox; it is saved only with the card's Save, then kept.
+    // Turned on, the rest shows, focus stays on the checkbox, and it saves immediately without a Save button.
     await enabled.focus();
     await page.keyboard.press('Space');
     await expect(enabled).toBeChecked();
     await expect(enabled).toBeFocused();
     await expect(memory.getByRole('button', { name: 'Add a note' })).toBeVisible();
-    await expect(memory.getByRole('button', { name: 'Tidy up now' })).toBeDisabled();
-    expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(false);
     await saveLead(page);
     await expect(memory.getByRole('button', { name: 'Tidy up now' })).toBeVisible();
-    expect((await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(true);
+    await expect.poll(async () => (await relay.api<MemoryView>('/api/memory')).settings.enabled).toBe(true);
     await page.reload();
     await leadMemory(page);
     await expect(enabled).toBeChecked();
@@ -186,7 +184,7 @@ test.describe('long-term memory in a new install', () => {
     // In the lead member's card, a folded row each, with a few words, as the tool library's.
     await page.goto(`${relay.base}/#/settings/lead`);
     const rows = page.locator('#settings-lead .library-category');
-    await expect(rows).toHaveCount(8);
+    await expect(rows).toHaveCount(9);
     // The lead member's own agent config first, followed by per-task lead routing.
     await expect(rows.nth(0).locator(':scope > summary')).toContainText(
       'MCP servers, skills, hooks, tools, instructions and memory for the lead member alone',
@@ -196,12 +194,15 @@ test.describe('long-term memory in a new install', () => {
     );
     await expect(rows.nth(2).locator(':scope > summary')).toContainText('Title each new chat from its first message');
     await expect(rows.nth(3).locator(':scope > summary')).toContainText('Keep what members learn for later chats');
-    await expect(rows.nth(4).locator(':scope > summary')).toContainText('Find topics in your chats worth exploring');
-    await expect(rows.nth(5).locator(':scope > summary')).toContainText('Fold replies to their conclusions and sum up each round');
-    await expect(rows.nth(6).locator(':scope > summary')).toContainText(
+    await expect(rows.nth(4).locator(':scope > summary')).toContainText(
+      'Turn recurring work habits into precision-scoped skills and periodically refine them',
+    );
+    await expect(rows.nth(5).locator(':scope > summary')).toContainText('Find topics in your chats worth exploring');
+    await expect(rows.nth(6).locator(':scope > summary')).toContainText('Fold replies to their conclusions and sum up each round');
+    await expect(rows.nth(7).locator(':scope > summary')).toContainText(
       'Control whether members lead with plain language or full engineering detail',
     );
-    await expect(rows.nth(7).locator(':scope > summary')).toContainText(
+    await expect(rows.nth(8).locator(':scope > summary')).toContainText(
       '4-stage progress, real-work playbooks, brief coaching, and quiet workflow tips',
     );
     for (const row of await rows.all()) expect(await row.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);

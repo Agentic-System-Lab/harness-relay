@@ -1522,6 +1522,147 @@ const MIGRATIONS: string[] = [
      created_at      INTEGER NOT NULL
    );
    CREATE INDEX IF NOT EXISTS ops_audit_log_created ON ops_audit_log(created_at DESC);`,
+  // 113: Experience Distillation (periodic skill dreaming: distilled skills, versions, proto-patterns, dream runs, digests).
+  `CREATE TABLE IF NOT EXISTS experience_skills (
+     id               TEXT PRIMARY KEY,
+     slug             TEXT NOT NULL,
+     name             TEXT NOT NULL,
+     description      TEXT NOT NULL,
+     when_to_use      TEXT NOT NULL,
+     do_not_use_when  TEXT NOT NULL,
+     body             TEXT NOT NULL,
+     scope            TEXT NOT NULL,
+     cwd              TEXT,
+     normalized_cwd   TEXT,
+     state            TEXT NOT NULL,
+     skill_path       TEXT,
+     content_hash     TEXT,
+     user_edited      INTEGER NOT NULL DEFAULT 0,
+     evidence_count   INTEGER NOT NULL DEFAULT 0,
+     evidence_json    TEXT NOT NULL DEFAULT '[]',
+     shadow_eval_json TEXT,
+     telemetry_json   TEXT NOT NULL DEFAULT '{}',
+     proposal_json    TEXT,
+     current_version  INTEGER NOT NULL DEFAULT 1,
+     declined_reason  TEXT,
+     created_at       INTEGER NOT NULL,
+     updated_at       INTEGER NOT NULL,
+     archived_at      INTEGER
+   );
+   CREATE INDEX IF NOT EXISTS experience_skills_state ON experience_skills(state, updated_at DESC);
+   CREATE INDEX IF NOT EXISTS experience_skills_scope ON experience_skills(scope, normalized_cwd);
+   CREATE TABLE IF NOT EXISTS experience_skill_versions (
+     id              TEXT PRIMARY KEY,
+     skill_id        TEXT NOT NULL,
+     version         INTEGER NOT NULL,
+     name            TEXT NOT NULL,
+     description     TEXT NOT NULL,
+     when_to_use     TEXT NOT NULL,
+     do_not_use_when TEXT NOT NULL,
+     body            TEXT NOT NULL,
+     content_hash    TEXT NOT NULL,
+     author          TEXT NOT NULL,
+     reason          TEXT,
+     created_at      INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS experience_skill_versions_skill ON experience_skill_versions(skill_id, version DESC);
+   CREATE TABLE IF NOT EXISTS experience_patterns (
+     id             TEXT PRIMARY KEY,
+     title          TEXT NOT NULL,
+     summary        TEXT NOT NULL,
+     scope          TEXT NOT NULL,
+     cwd            TEXT,
+     normalized_cwd TEXT,
+     evidence_count INTEGER NOT NULL DEFAULT 1,
+     evidence_json  TEXT NOT NULL DEFAULT '[]',
+     state          TEXT NOT NULL,
+     created_at     INTEGER NOT NULL,
+     updated_at     INTEGER NOT NULL,
+     last_seen_at   INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS experience_patterns_state ON experience_patterns(state, last_seen_at DESC);
+   CREATE TABLE IF NOT EXISTS experience_dream_runs (
+     id               TEXT PRIMARY KEY,
+     started_at       INTEGER NOT NULL,
+     ended_at         INTEGER NOT NULL,
+     auto             INTEGER NOT NULL DEFAULT 0,
+     dry_run          INTEGER NOT NULL DEFAULT 0,
+     scanned_chats    INTEGER NOT NULL DEFAULT 0,
+     scanned_outside  INTEGER NOT NULL DEFAULT 0,
+     scanned_memories INTEGER NOT NULL DEFAULT 0,
+     observed         INTEGER NOT NULL DEFAULT 0,
+     created          INTEGER NOT NULL DEFAULT 0,
+     auto_refined     INTEGER NOT NULL DEFAULT 0,
+     proposed_refines INTEGER NOT NULL DEFAULT 0,
+     retired          INTEGER NOT NULL DEFAULT 0,
+     shadow_blocked   INTEGER NOT NULL DEFAULT 0,
+     summary          TEXT,
+     error            TEXT
+   );
+   CREATE INDEX IF NOT EXISTS experience_dream_runs_started ON experience_dream_runs(started_at DESC);
+   CREATE TABLE IF NOT EXISTS experience_digests (
+     source_key     TEXT PRIMARY KEY,
+     source_kind    TEXT NOT NULL,
+     source_id      TEXT NOT NULL,
+     title          TEXT NOT NULL,
+     cwd            TEXT,
+     normalized_cwd TEXT,
+     digest_text    TEXT NOT NULL,
+     source_updated INTEGER NOT NULL,
+     created_at     INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS experience_digests_updated ON experience_digests(source_updated DESC);`,
+  // 114: multi-thread global Ask-the-Lead (`workspace_ask_threads`, `workspace_ask_messages.thread_id`)
+  //      so the home/sidebar Ask-the-Lead panel supports multiple independent Q&A threads, in-panel
+  //      history switching, and deleting individual threads (mirroring `project_ask_threads`).
+  `CREATE TABLE IF NOT EXISTS workspace_ask_threads (
+    id            TEXT PRIMARY KEY,
+    lead_provider TEXT NOT NULL,
+    lead_name     TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS workspace_ask_threads_by_updated ON workspace_ask_threads(updated_at DESC);
+  INSERT INTO workspace_ask_threads (id, lead_provider, lead_name, created_at, updated_at)
+    SELECT
+      'default',
+      COALESCE((SELECT lead_provider FROM workspace_ask_state WHERE id = 1), 'claude'),
+      COALESCE((SELECT lead_name FROM workspace_ask_state WHERE id = 1), 'Claude Code'),
+      MIN(created_at),
+      MAX(COALESCE((SELECT updated_at FROM workspace_ask_state WHERE id = 1), 0), MAX(created_at))
+    FROM workspace_ask_messages
+    HAVING COUNT(*) > 0;
+  CREATE TABLE workspace_ask_messages_v114 (
+    id               TEXT PRIMARY KEY,
+    thread_id        TEXT NOT NULL REFERENCES workspace_ask_threads(id) ON DELETE CASCADE,
+    seq              INTEGER NOT NULL,
+    role             TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+    text             TEXT NOT NULL,
+    attachments_json TEXT,
+    status           TEXT NOT NULL CHECK (status IN ('streaming', 'done', 'error', 'aborted')),
+    error            TEXT,
+    notices_json     TEXT,
+    routes_json      TEXT,
+    resumes          INTEGER NOT NULL DEFAULT 0,
+    lang             TEXT,
+    created_at       INTEGER NOT NULL,
+    duration_ms      INTEGER,
+    cost_usd         REAL,
+    input_tokens     INTEGER,
+    output_tokens    INTEGER
+  );
+  INSERT INTO workspace_ask_messages_v114 (
+    id, thread_id, seq, role, text, attachments_json, status, error, notices_json, routes_json,
+    resumes, lang, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+  )
+    SELECT
+      id, 'default', seq, role, text, attachments_json, status, error, notices_json, routes_json,
+      resumes, lang, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+    FROM workspace_ask_messages;
+  DROP TABLE workspace_ask_messages;
+  ALTER TABLE workspace_ask_messages_v114 RENAME TO workspace_ask_messages;
+  CREATE INDEX IF NOT EXISTS workspace_ask_messages_by_thread ON workspace_ask_messages(thread_id, seq);
+  DROP TABLE IF EXISTS workspace_ask_state;`,
 ];
 
 /**

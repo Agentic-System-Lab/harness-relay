@@ -31,18 +31,15 @@ test.describe('restart auto-resume runtime limit', () => {
     await expect(input).toHaveAttribute('min', '0');
     await expect(input).toHaveAttribute('max', '20');
 
-    // Update to 15 and save -> persists across reload.
-    await input.fill('15');
+    // Update to 15 -> saves immediately without a Save button and persists across reload.
     const limitsRegion = page.getByRole('region', { name: 'Runtime limits' });
-    const saveBtn = limitsRegion.getByRole('button', { name: 'Save', exact: true });
-    await expect(saveBtn).toBeEnabled();
+    await expect(limitsRegion.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
     const saveResp = page.waitForResponse(
       (res) => res.url().endsWith('/api/settings/limits') && res.request().method() === 'PUT' && res.ok(),
     );
-    await saveBtn.click();
+    await input.fill('15');
     await saveResp;
     await expect(limitsRegion.getByRole('status')).toBeVisible();
-    await expect(saveBtn).toBeDisabled();
 
     await page.reload();
     const rowAfterReload = await openRecoveryRow(page, relay.base);
@@ -50,22 +47,11 @@ test.describe('restart auto-resume runtime limit', () => {
 
     // Reset back to default 10.
     const resetBtn = rowAfterReload.getByRole('button', { name: /Reset/i });
-    if (await resetBtn.isVisible()) {
-      const resetResp = page.waitForResponse(
-        (res) => res.url().endsWith('/api/settings/limits') && res.request().method() === 'PUT' && res.ok(),
-      );
-      await resetBtn.click();
-      await resetResp;
-    } else {
-      await rowAfterReload.locator('input[type="number"]').fill('10');
-      if (await saveBtn.isEnabled()) {
-        const resetResp = page.waitForResponse(
-          (res) => res.url().endsWith('/api/settings/limits') && res.request().method() === 'PUT' && res.ok(),
-        );
-        await saveBtn.click();
-        await resetResp;
-      }
-    }
+    const resetResp = page.waitForResponse(
+      (res) => res.url().endsWith('/api/settings/limits') && res.request().method() === 'PUT' && res.ok(),
+    );
+    await resetBtn.click();
+    await resetResp;
     await expect(rowAfterReload.locator('input[type="number"]')).toHaveValue('10');
   });
 

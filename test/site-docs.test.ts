@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cardUrl } from '../scripts/social-cards';
-import { DOC_PAGES, markupText, PAGE_FILES, SITE, SITE_PAGES, VIEWER_FILE, type SitePage } from './site-pages';
+import { DOC_PAGES, EVAL_VIEWER_FILES, markupText, PAGE_FILES, SITE, SITE_PAGES, VIEWER_FILE, type SitePage } from './site-pages';
 
 // The docs (site/docs/ and site/zh-TW/docs/; site/DESIGN-GUIDELINES.md, "The docs"): a page per task for people who
 // use Harness Relay, written by hand like the rest of the site. This keeps what the pages share the same on each of
@@ -37,8 +37,12 @@ const PAGE = (file: string) => SITE_PAGES.find((p) => p.file === file)!;
 /** The page at the same place in the other language. */
 const counterpart = (page: SitePage) => SITE_PAGES.find((p) => p.path === page.path && p.lang !== page.lang)!;
 const inLang = (page: SitePage, lang: SitePage['lang']) => (page.lang === lang ? page : counterpart(page));
+const EVAL_PAGES: SitePage[] = [
+  { file: 'site/eval/index.html', url: `${SITE}eval/`, lang: 'en', path: 'eval/' },
+  { file: 'site/zh-TW/eval/index.html', url: `${SITE}zh-TW/eval/`, lang: 'zh-TW', path: 'eval/' },
+];
 /** The site's page at `url` (its hash left out), if it is one. */
-const pageAt = (url: string) => SITE_PAGES.find((p) => p.url === url.split('#')[0]);
+const pageAt = (url: string) => [...SITE_PAGES, ...EVAL_PAGES].find((p) => p.url === url.split('#')[0]);
 const overview = (lang: SitePage['lang']) => DOC_PAGES.find((p) => p.lang === lang && p.path === 'docs/')!;
 
 /**
@@ -112,7 +116,7 @@ describe('the docs', () => {
       .filter((f) => f === 'index.html' || f.endsWith('/index.html'))
       .map((f) => `site/${f}`)
       .sort();
-    expect(onDisk).toEqual([...PAGE_FILES, VIEWER_FILE].sort());
+    expect(onDisk).toEqual([...PAGE_FILES, VIEWER_FILE, ...EVAL_VIEWER_FILES].sort());
     expect(DOC_PAGES.filter((p) => p.lang === 'en').length).toBeGreaterThan(1);
     for (const page of DOC_PAGES) expect(exists(counterpart(page).file), page.file).toBe(true);
   });
@@ -189,8 +193,8 @@ describe('the docs', () => {
 
   it("have the site's header and footer, which lead to the docs and blog from every page of the site", () => {
     const words = {
-      en: ['Use cases', 'Members', 'Teams', 'Features', 'Safety', 'FAQ', 'Quick start', 'Docs', 'Pricing', 'Blog'],
-      'zh-TW': ['使用情境', '成員', '團隊', '功能', '安全', '常見問題', '快速開始', '教學文件', '價格方案', '部落格'],
+      en: ['Use cases', 'Members', 'Teams', 'Features', 'Safety', 'FAQ', 'Quick start', 'Docs', 'Evals', 'Pricing', 'Blog'],
+      'zh-TW': ['使用情境', '成員', '團隊', '功能', '安全', '常見問題', '快速開始', '教學文件', '評測', '價格方案', '部落格'],
     };
     const docsWord = { en: 'Docs', 'zh-TW': '文件' };
     const BLOG_URL = 'https://harnessrelay.substack.com/';
@@ -218,6 +222,7 @@ describe('the docs', () => {
         '#faq',
         '#start',
         'docs/',
+        'eval/',
         'pricing/',
         BLOG_URL,
       ]);
@@ -235,6 +240,7 @@ describe('the docs', () => {
         undefined,
         undefined,
         docsCurrent,
+        undefined,
         page.path === 'pricing/' ? 'page' : undefined,
         undefined,
       ]);

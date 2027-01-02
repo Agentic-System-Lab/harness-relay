@@ -914,6 +914,7 @@ describe('its approvals', () => {
       tool: 'Echo abc',
       title: 'Echo abc',
       input: {},
+      anonymous: true,
     });
     // With the tool's name from the session's log: the tool and its input, as compact JSON, on the card.
     const stamp = {
@@ -1687,7 +1688,7 @@ describe('its stored sessions', () => {
         withLang('en', () => acpCallInfo(conf, (c) => openhandsDescribeCall(c, undefined, [], { ctx, sessionId: other }))),
         'edit',
       ),
-    ).toEqual({ kind: 'other', tool: 'relay_echo', detail: '{"text":"abc"}', reason: 'relay_echo' });
+    ).toEqual({ kind: 'other', tool: 'relay_echo', detail: '{"text":"abc"}', reason: 'relay_echo', noRule: true });
     // Announced but not stored; a log it cannot read: the same.
     expect(openhandsRequestCalls([ls, { ...ls, toolCallId: 'c9' }], turn).unsure).toBe(true);
     writeFileSync(join(at, 'events', `event-00009-${randomUUID()}.json`), '{}');

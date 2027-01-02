@@ -20,6 +20,7 @@ import {
   type ProjectAskThread,
   type ProjectLedgerEntry,
   type ProjectPlan,
+  type ProviderStatus,
   type TaskAutomation,
   type TaskPartAction,
   type TaskBoard as Board,
@@ -144,6 +145,7 @@ import { dependsGraph, type DependsGraph } from '../../shared/taskDepends';
 /** The Files and App preview panels, loaded when first opened (as the chat's). */
 const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
 const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPreview));
+const ProjectVirtualOffice = lazyPart(() => import('./VirtualOfficeEmbeds').then((m) => m.ProjectVirtualOffice));
 
 /** How often the board looks again while it is on screen (the sidebar's list is polled as often). */
 const POLL_MS = 4000;
@@ -153,6 +155,7 @@ interface Props {
   id: string;
   conversations: ConversationSummary[];
   groups?: ConversationGroup[];
+  providers?: ProviderStatus[];
   seen: Record<string, number>;
   /** The section a link opened the page at (#/task/<id>/board: a reply's Board link). */
   section?: ProjectSection;
@@ -427,6 +430,7 @@ export function TaskBoard({
   id,
   conversations,
   groups = [],
+  providers,
   seen,
   section,
   adjustments,
@@ -1635,7 +1639,7 @@ export function TaskBoard({
             {(() => {
               const viewSwitch = threads.length > 0 && (
                 <div className="segmented task-views" role="radiogroup" aria-label={k.views}>
-                  {(['map', 'list'] as const).map((v) => (
+                  {(['map', 'office', 'list'] as const).map((v) => (
                     <button
                       key={v}
                       type="button"
@@ -1644,7 +1648,7 @@ export function TaskBoard({
                       className={view === v ? 'on' : ''}
                       onClick={() => setView(v)}
                     >
-                      {v === 'map' ? k.viewMap : k.viewList}
+                      {v === 'map' ? k.viewMap : v === 'office' ? t.office.viewTab : k.viewList}
                     </button>
                   ))}
                 </div>
@@ -1658,6 +1662,10 @@ export function TaskBoard({
                   viewSwitch={viewSwitch}
                   renderTask={(c: ConversationSummary, onJumpCard: () => void) => row(c, true, onJumpCard)}
                 />
+              ) : threads.length && view === 'office' ? (
+                <Deferred inPage>
+                  <ProjectVirtualOffice groupId={id} conversations={conversations} providers={providers} viewSwitch={viewSwitch} />
+                </Deferred>
               ) : threads.length ? (
                 <>
                   {viewSwitch}
@@ -2211,7 +2219,7 @@ function PlanCard({
   onPlan: (ask: string) => Promise<boolean>;
   /** Opens Ask-the-Project with a plain-language explanation request for one open question. */
   onExplainQuestion?: (question: string) => void;
-  /** Pivots from the proposed or failed plan into a read-only clarification chat with the lead member. */
+  /** Pivots from the proposed or failed plan into the project's clarification chat with the lead member. */
   onClarify: () => Promise<boolean>;
   onDismiss: () => Promise<boolean>;
   /** Saves a chat as edited; answers why it was refused, or nothing once saved. */
@@ -2738,7 +2746,7 @@ function ThreadRow({
           );
         })()}
       {/* Only while it has something to share (or it is not known yet), and while what the last share said shows. */}
-      {thread?.folder && (thread.unshared !== false || shared) && (
+      {thread?.folder && thread.role !== 'discovery' && (thread.unshared !== false || shared) && (
         <div className="task-share-row">
           <button type="button" className="ghost small-button" disabled={busy || conv.running} onClick={() => void share()}>
             {k.share}

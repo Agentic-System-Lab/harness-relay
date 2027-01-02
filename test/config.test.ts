@@ -60,6 +60,7 @@ describe('server configuration from the environment', () => {
         model: 'nomic-embed-text',
       },
       suggestions: true,
+      experienceDistillation: true,
       backgroundJobs: true,
       generativeUi: true,
       memberAvatars: true,
@@ -101,6 +102,7 @@ describe('server configuration from the environment', () => {
       RELAY_FOCUS_READING: '',
       RELAY_LONG_TERM_MEMORY: '',
       RELAY_SUGGESTIONS: ' ',
+      RELAY_EXPERIENCE_DISTILLATION: ' ',
       RELAY_BACKGROUND_JOBS: ' ',
       RELAY_GENERATIVE_UI: ' ',
       RELAY_MEMBER_AVATARS: ' ',
@@ -129,20 +131,30 @@ describe('server configuration from the environment', () => {
     expect(readConfig({ RELAY_FOCUS_READING: 'maybe' }).problems).toEqual(['RELAY_FOCUS_READING=maybe is neither on nor off.']);
   });
 
-  it('keeps long-term memory and suggestions to explore on unless each is set to off, and refuses a value that is neither', () => {
-    expect(readConfig({})).toMatchObject({ config: { longTermMemory: true, suggestions: true }, problems: [] });
-    expect(readConfig({ RELAY_LONG_TERM_MEMORY: 'On', RELAY_SUGGESTIONS: 'on' }).config).toMatchObject({
-      longTermMemory: true,
-      suggestions: true,
-    });
-    expect(readConfig({ RELAY_LONG_TERM_MEMORY: ' off ' })).toMatchObject({
-      config: { longTermMemory: false, suggestions: true },
+  it('keeps long-term memory, suggestions to explore, and experience distillation on unless each is set to off, and refuses a value that is neither', () => {
+    expect(readConfig({})).toMatchObject({
+      config: { longTermMemory: true, suggestions: true, experienceDistillation: true },
       problems: [],
     });
-    expect(readConfig({ RELAY_SUGGESTIONS: 'OFF' })).toMatchObject({ config: { longTermMemory: true, suggestions: false }, problems: [] });
-    expect(readConfig({ RELAY_LONG_TERM_MEMORY: 'yes', RELAY_SUGGESTIONS: '0' }).problems).toEqual([
+    expect(readConfig({ RELAY_LONG_TERM_MEMORY: 'On', RELAY_SUGGESTIONS: 'on', RELAY_EXPERIENCE_DISTILLATION: 'ON' }).config).toMatchObject(
+      {
+        longTermMemory: true,
+        suggestions: true,
+        experienceDistillation: true,
+      },
+    );
+    expect(readConfig({ RELAY_LONG_TERM_MEMORY: ' off ' })).toMatchObject({
+      config: { longTermMemory: false, suggestions: true, experienceDistillation: true },
+      problems: [],
+    });
+    expect(readConfig({ RELAY_SUGGESTIONS: 'OFF', RELAY_EXPERIENCE_DISTILLATION: ' off ' })).toMatchObject({
+      config: { longTermMemory: true, suggestions: false, experienceDistillation: false },
+      problems: [],
+    });
+    expect(readConfig({ RELAY_LONG_TERM_MEMORY: 'yes', RELAY_SUGGESTIONS: '0', RELAY_EXPERIENCE_DISTILLATION: 'nope' }).problems).toEqual([
       'RELAY_LONG_TERM_MEMORY=yes is neither on nor off.',
       'RELAY_SUGGESTIONS=0 is neither on nor off.',
+      'RELAY_EXPERIENCE_DISTILLATION=nope is neither on nor off.',
     ]);
   });
 

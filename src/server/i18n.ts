@@ -560,6 +560,7 @@ const zhTW = {
   permission: { 'read-only': '唯讀', edit: '允許修改檔案', full: '完全存取' } as Record<Permission, string>,
   grokRefusedReadOnly: '唯讀模式不允許，已告知 Grok 改用唯讀工具',
   grokRefusedPublish: '「允許修改檔案」不包括推送或發佈',
+  grokRefusedMcp: '外部 MCP 工具在「完全存取」以下需要確認',
   grokCancelledNoReason: 'Grok 自行中止了這一輪（stopReason: cancelled），沒有給出原因。',
   grokCancelled: (tool: string, reason: string | undefined) => `Grok 在執行工具「${tool}」時中止了這一輪${reason ? `（${reason}）` : ''}。`,
   grokCancelHint: (permission: string) => `目前的權限是「${permission}」；若這個操作是必要的，可以把權限改成「完全存取」再試。`,
@@ -687,6 +688,20 @@ const zhTW = {
   memoryPinnedFull: (max: number) => `釘選記憶已達上限 ${max} 則，請先解除一些釘選再接受。`,
   memoryDryRunSummary: (scanned: number, rule: number, near: number) =>
     `預覽掃描 ${scanned} 則使用中記憶：${rule} 則完全重複、${near} 則近重複候選。`,
+
+  // Experience distillation (Settings → Members → Lead member)
+  experienceOff: '經驗沈澱已關閉。',
+  experienceDreaming: '首席成員正在進行經驗沈澱，請等它完成。',
+  experienceDreamUnparsable: '首席成員的回覆裡沒有 JSON 格式的經驗沈澱結果。',
+  experienceNothingToDream: '目前還沒有新的對話、記憶或外部紀錄可供經驗沈澱。',
+  experienceSkillNotFound: '找不到這個沈澱技能。',
+  experiencePatternNotFound: '找不到這個觀察中模式。',
+  experienceVersionNotFound: '找不到這個技能版本快照。',
+  experienceNoPendingAction: '這個技能目前沒有待確認的動作。',
+  experienceScopeNeedsFolder: '專案資料夾範圍的技能必須指定資料夾路徑。',
+  experienceFull: (max: number) => `啟用中的沈澱技能已達上限 ${max} 個，請先封存或移除部分技能。`,
+  experienceDryRunSummary: (chats: number, outside: number, memories: number, lowPrecision: number) =>
+    `預覽掃描 ${chats} 場對話、${outside} 筆外部 CLI 紀錄、${memories} 則記憶；發現 ${lowPrecision} 個待收窄觸發條件的技能。`,
 
   // Suggestions to explore (Settings → Members → Lead member)
   suggestions: {
@@ -1983,7 +1998,8 @@ const zhTW = {
     `上游專案「${project}」已完成目前所有執行任務（${done}/${total}）。`,
   projectRelayAnswerNote: (targetProject: string, answer: string) => `[跨專案首席回覆 · ${targetProject}]\n${answer}`,
   workspaceAskInterrupted: '伺服器在首席成員回答快速提問時停止。請按重試再試一次。',
-  workspaceAskBusy: '首席成員正在回答上一個問題，請等回答完成或先停止。',
+  workspaceAskNotFound: '找不到這則首席成員問答紀錄。',
+  workspaceAskBusy: '首席成員正在回答這個問題，請等回答完成或先停止。',
   workspaceAskEmpty: '請輸入問題或附上檔案。',
   sideFollowUpInterrupted: '伺服器在成員回答這則側欄追問時停止。請按重試再試一次。',
   askResumedAfterRestart: 'Harness Relay 在回答中途停止，重啟後已自動繼續回答。',
@@ -1996,7 +2012,7 @@ const zhTW = {
   projectDiscoveryTitle: '需求釐清',
   projectDiscoveryPurpose: '與首席成員透過對話釐清專案範圍、限制與驗收標準，再整理成目標並規劃任務。',
   projectDiscoveryRole:
-    '首席成員：在動工前先透過簡潔、有結構的問題釐清專案需求、範圍、非目標、限制與驗收標準。只讀取資料夾與附加檔案，不修改檔案。',
+    '首席成員：在動工前先透過簡潔、有結構的問題釐清專案需求、範圍、非目標、限制與驗收標準。檢視資料夾與附加檔案，不修改專案檔案。',
   projectBriefEmpty: '這則對話還沒有可以整理的需求討論內容',
   projectBriefWrongGroup: '這個對話不屬於這個專案',
   projectBriefNotDiscovery: '這個對話不是需求釐清對話',
@@ -2034,6 +2050,7 @@ const zhTW = {
   projectSecretLine: (path: string) => `${path}：新增的內容裡有看起來像密鑰的值`,
   projectCwdFixed: '這個對話使用專案資料夾，工作目錄請到專案設定修改',
   projectApplyShares: '這個對話的成果要用「分享到專案」放進專案資料夾',
+  discoveryCannotApply: '需求釐清對話只用於釐清需求，不能套用檔案變更',
   projectFilesReadOnly: '這裡只能看。要改檔案，請從專案裡的對話打開檔案面板。',
   projectSharing: '正在將變更分享到專案。請在分享完成後再試一次。',
   projectMovePending: '對話正在處理其他變更。請在操作完成後再移動。',
@@ -2881,6 +2898,7 @@ const en: ServerMessages = {
   permission: { 'read-only': 'Read-only', edit: 'Allow file changes', full: 'Full access' },
   grokRefusedReadOnly: 'Not allowed in read-only mode; Grok was told to use read-only tools',
   grokRefusedPublish: 'Pushing or publishing is not allowed with "Allow file changes"',
+  grokRefusedMcp: 'External MCP tools require approval below "Full access"',
   grokCancelledNoReason: 'Grok ended the turn by itself (stopReason: cancelled) without giving a reason.',
   grokCancelled: (tool, reason) => `Grok ended the turn while running "${tool}"${reason ? ` (${reason})` : ''}.`,
   grokCancelHint: (permission) =>
@@ -3015,6 +3033,19 @@ const en: ServerMessages = {
   memoryPinnedFull: (max: number) => `Pinned notes are at their limit (${max}): unpin one before accepting.`,
   memoryDryRunSummary: (scanned: number, rule: number, near: number) =>
     `Preview scanned ${scanned} active notes: ${rule} exact duplicate(s), ${near} near-duplicate candidate(s).`,
+
+  experienceOff: 'Experience distillation is off.',
+  experienceDreaming: 'The lead member is distilling experience right now: wait until it finishes.',
+  experienceDreamUnparsable: "The lead member's reply held no distillation actions as JSON.",
+  experienceNothingToDream: 'There are no new conversations, memories, or external sessions to distill yet.',
+  experienceSkillNotFound: 'Distilled skill not found.',
+  experiencePatternNotFound: 'Observing pattern not found.',
+  experienceVersionNotFound: 'Skill version snapshot not found.',
+  experienceNoPendingAction: 'This skill has no pending action to confirm.',
+  experienceScopeNeedsFolder: 'A project-scoped skill needs a folder path.',
+  experienceFull: (max: number) => `Active distilled skills are at their limit (${max}): archive or delete one first.`,
+  experienceDryRunSummary: (chats: number, outside: number, memories: number, lowPrecision: number) =>
+    `Preview scanned ${chats} chats, ${outside} external CLI sessions, and ${memories} memories; ${lowPrecision} skill(s) flagged for tighter triggers.`,
 
   suggestions: {
     notFound: 'Suggestion not found',
@@ -4375,7 +4406,8 @@ const en: ServerMessages = {
     `Upstream project “${project}” finished all current execution tasks (${done}/${total}).`,
   projectRelayAnswerNote: (targetProject: string, answer: string) => `[Cross-project lead reply · ${targetProject}]\n${answer}`,
   workspaceAskInterrupted: 'The server stopped while the lead member was answering your question. Click Retry to try again.',
-  workspaceAskBusy: 'The lead member is already answering a question. Wait for it to finish or stop it first.',
+  workspaceAskNotFound: 'This lead member Q&A thread was not found.',
+  workspaceAskBusy: 'The lead member is already answering in this thread. Wait for it to finish or stop it first.',
   workspaceAskEmpty: 'Enter a question or attach a file first.',
   sideFollowUpInterrupted: 'The server stopped while the member was answering this follow-up. Click Retry to try again.',
   askResumedAfterRestart: 'Harness Relay stopped while answering; automatically continuing after restart.',
@@ -4388,7 +4420,7 @@ const en: ServerMessages = {
   projectDiscoveryTitle: 'Clarify requirements',
   projectDiscoveryPurpose: 'Clarify project scope, constraints, and acceptance criteria with the lead member before planning tasks.',
   projectDiscoveryRole:
-    'Lead member: clarify project requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before planning or implementation. Read-only.',
+    'Lead member: clarify project requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before planning or implementation. Inspect files without modifying project deliverables.',
   projectBriefEmpty: 'This conversation has no discussion to summarize yet',
   projectBriefWrongGroup: 'This conversation does not belong to this project',
   projectBriefNotDiscovery: 'This conversation is not a requirements-clarification chat',
@@ -4431,6 +4463,7 @@ const en: ServerMessages = {
   projectSecretLine: (path: string) => `${path}: an added line holds what looks like a secret`,
   projectCwdFixed: 'This chat uses the project’s folders: manage extra folders in Project settings',
   projectApplyShares: 'Share this chat’s work with the project to put it in the project’s folder',
+  discoveryCannotApply: 'Requirements-clarification chats cannot apply file changes',
   projectFilesReadOnly: 'Read only here. To change files, open the Files panel from one of the project’s chats.',
   projectSharing: 'Changes are being shared with the project. Try again when sharing finishes.',
   projectMovePending: 'A chat is being updated. Wait for the update to finish before moving it.',

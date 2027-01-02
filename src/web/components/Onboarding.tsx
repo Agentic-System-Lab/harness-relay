@@ -36,9 +36,10 @@ export const TOPIC_LINKS: Partial<Record<TopicId, TopicLink | readonly TopicLink
   apps: { href: settingsHref('apps'), section: 'apps', anchor: RECOMMENDED_TOOLS_ANCHOR },
   mindset: { href: hashFor({ page: 'home' }), homeWorkflows: true },
   chat: { href: hashFor({ page: 'new' }) },
-  team: { href: itemHref('jobs'), item: 'jobs' },
+  team: [{ href: hashFor({ page: 'office', scope: { kind: 'all' } }) }, { href: itemHref('jobs'), item: 'jobs' }],
   replies: { href: settingsHref('tts'), section: 'tts' },
   automations: { href: hashFor({ page: 'schedule' }) },
+  tasks: { href: hashFor({ page: 'newProject' }) },
   phone: { href: settingsHref('home-screen'), section: 'home-screen' },
   computer: { href: itemHref('computer'), item: 'computer' },
   customize: [

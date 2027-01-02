@@ -28,11 +28,23 @@ import Base
 #        the scroll container so actions and context never scroll out of view.
 #     3. Empty states render no oversized scroll container; overflowing populated lists always
 #        scroll vertically inside the fixed height cap.
+#   - Unified dropdown pickers across all viewport sizes (`CliPicker`, `VoiceCard` recognition language,
+#     `ToolsSettings` shared memory scope):
+#     1. Every picker renders a native `<select>` across all viewport classes (320px narrow phone,
+#        360-412px phone, 768-1024px tablet, 1280px+ desktop) — never a horizontally scrolling
+#        segmented button row.
+#     2. Horizontal scroll is always disabled (`horizontal_scroll == False`), preventing scrollbar
+#        clutter and overflow on every device size.
+#     3. On coarse pointers (`pointer: coarse`), every picker declares `min-height: 44px`.
+#     4. Paused-provider assignment guard is preserved (paused non-current providers stay disabled).
 # Mirrors:
 #   - `src/web/sideFollowUp.ts` (`effectiveOverflowX`, `scrollPaneHorizontalLocked`,
 #     `requiredOverflowX`, `buttonWrapValid`, `sidePanelHeaderPolicy`,
 #     `stylesheetLoaded`, `requiredStylesheetLoad`, `cssPlacementValid`, `styledBeforeFirstClick`,
-#     `settingsCardScrollPolicy`, `settingsScrollBoxValid`, `settingsCardScrollsWhenOverflow`)
+#     `settingsCardScrollPolicy`, `settingsScrollBoxValid`, `settingsCardScrollsWhenOverflow`,
+#     `dropdownPickerPolicy`, `dropdownPickerValid`)
+#   - `src/web/components/CliPicker.tsx`, `src/web/components/VoiceSettings.tsx`,
+#     `src/web/components/ToolsSettings.tsx`
 #   - `src/web/styles.css`, `src/web/handoffs.css`, `src/web/taskBoard.css`, `src/web/dialogs.css`,
 #     `src/web/meetings.css`, `src/web/crossProject.css`
 
@@ -258,5 +270,59 @@ def settings_card_scrolls_when_overflow(
   match has_items content_exceeds_cap:
     case True{} True{}:
       settings_scroll_box_valid(spec)
+    case _ _:
+      False{}
+
+# Unified dropdown pickers across every viewport size (`CliPicker`, `VoiceCard` language, `ToolsSettings` memory scope).
+type DropdownPickerKind is Data:
+  PickerCli{}
+  PickerVoiceLanguage{}
+  PickerMemoryScope{}
+
+type ViewportClass is Data:
+  ViewportNarrowPhone{}
+  ViewportPhone{}
+  ViewportTablet{}
+  ViewportDesktop{}
+
+type PickerControlKind is Data:
+  ControlNativeSelect{}
+  ControlHorizontalSegmented{}
+
+type PickerSpec is Data:
+  PickerSpec{
+    control: PickerControlKind,
+    horizontal_scroll: Bool,
+    touch_height_44: Bool,
+    preserves_paused_guard: Bool
+  }
+
+def dropdown_picker_policy(
+  picker: DropdownPickerKind,
+  viewport: ViewportClass,
+  pointer: PointerKind
+) -> PickerSpec:
+  match picker viewport pointer:
+    case _ _ PointerFine{}:
+      PickerSpec{ControlNativeSelect{}, False{}, False{}, True{}}
+    case _ _ PointerCoarse{}:
+      PickerSpec{ControlNativeSelect{}, False{}, True{}, True{}}
+
+def picker_control(spec: PickerSpec) -> PickerControlKind:
+  match spec:
+    case PickerSpec{c, _, _, _}:
+      c
+
+def picker_horizontal_scroll(spec: PickerSpec) -> Bool:
+  match spec:
+    case PickerSpec{_, h, _, _}:
+      h
+
+def dropdown_picker_valid(pointer: PointerKind, spec: PickerSpec) -> Bool:
+  match pointer spec:
+    case PointerFine{} PickerSpec{ControlNativeSelect{}, False{}, _, True{}}:
+      True{}
+    case PointerCoarse{} PickerSpec{ControlNativeSelect{}, False{}, True{}, True{}}:
+      True{}
     case _ _:
       False{}

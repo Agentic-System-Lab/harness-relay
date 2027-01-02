@@ -539,6 +539,14 @@ describe("the desktop checks' environment", () => {
           GITHUB_TOKEN: 'ghp',
           NPM_TOKEN: 'npm',
           LANG: 'C.UTF-8',
+          UserProfile: 'C:\\Users\\me',
+          xdg_data_home: '/home/me/.local/share',
+          COPILOT_HOME: '/home/me/.copilot',
+          OPENCODE_DB: '/home/me/opencode.db',
+          goose_path_root: '/home/me/goose',
+          CLINE_DATA_DIR: '/home/me/.cline',
+          OPENHANDS_PERSISTENCE_DIR: '/home/me/.openhands',
+          PI_CODING_AGENT_DIR: '/home/me/.pi/agent',
         },
         join(root, 'fakes'),
         root,
@@ -546,7 +554,20 @@ describe("the desktop checks' environment", () => {
       expect(Object.keys(env).filter((k) => /KEY|TOKEN/.test(k))).toEqual([]);
       expect(env.LANG).toBe('C.UTF-8');
       expect(env.PATH!.split(delimiter)[0]).toBe(join(root, 'fakes'));
-      expect([env.HOME, env.CODEX_HOME, cwd]).toEqual([join(root, 'home'), join(root, 'home', '.codex'), join(root, 'work')]);
+      expect([env.HOME, env.USERPROFILE, env.CODEX_HOME, env.XDG_DATA_HOME, env.GOOSE_PATH_ROOT, cwd]).toEqual([
+        join(root, 'home'),
+        join(root, 'home'),
+        join(root, 'home', '.codex'),
+        join(root, 'home', '.local', 'share'),
+        join(root, 'home', '.goose'),
+        join(root, 'work'),
+      ]);
+      expect(env.UserProfile).toBeUndefined();
+      expect(env.xdg_data_home).toBeUndefined();
+      expect(env.goose_path_root).toBeUndefined();
+      for (const k of ['COPILOT_HOME', 'OPENCODE_DB', 'CLINE_DATA_DIR', 'OPENHANDS_PERSISTENCE_DIR', 'PI_CODING_AGENT_DIR']) {
+        expect(env[k]).toBeUndefined();
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

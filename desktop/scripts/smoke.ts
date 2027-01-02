@@ -140,7 +140,8 @@ export async function smoke(o: SmokeOptions): Promise<string[]> {
     check(printsNoCode(output), 'prints no sign-in code');
 
     send({ type: 'busy' });
-    check((await next('busy')).conversations === 0, 'says no conversation has agents at work');
+    const busy = (await next('busy')).conversations;
+    check(busy === 0, busy === 0 ? 'says no conversation has agents at work' : `says no conversation has agents at work (got ${busy})`);
 
     send({ type: 'shutdown' });
     const code = await Promise.race([exited, new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), 20_000))]);

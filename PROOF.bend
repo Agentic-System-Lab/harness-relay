@@ -26,6 +26,10 @@ import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
 import ./bend/workspace_ops.bend as WorkOps
 import ./bend/coaching.bend as Coach
+import ./bend/settings_autosave.bend as AutoSave
+import ./bend/experience.bend as Exp
+import ./bend/lead_eval.bend as LeadEval
+import ./bend/virtual_office.bend as VOffice
 import ./bend/licensing.bend as Lic
 import ./LAWS.bend as Laws
 
@@ -12478,6 +12482,78 @@ def Laws.settings_scroll_overflow_always_scrolls_for_canonical(card, compact):
     case UiLayout.CardShares{} False{}:
       {==}
 
+def Laws.dropdown_picker_canonical_policy_valid(picker, viewport, pointer):
+  match picker viewport pointer:
+    case _ _ UiLayout.PointerFine{}:
+      {==}
+    case _ _ UiLayout.PointerCoarse{}:
+      {==}
+
+def Laws.dropdown_picker_always_native_select(picker, viewport, pointer):
+  match picker viewport pointer:
+    case _ _ UiLayout.PointerFine{}:
+      {==}
+    case _ _ UiLayout.PointerCoarse{}:
+      {==}
+
+def Laws.dropdown_picker_never_horizontal_scroll(picker, viewport, pointer):
+  match picker viewport pointer:
+    case _ _ UiLayout.PointerFine{}:
+      {==}
+    case _ _ UiLayout.PointerCoarse{}:
+      {==}
+
+def Laws.dropdown_picker_segmented_never_valid(pointer, hscroll, touch_44, guard):
+  match pointer:
+    case UiLayout.PointerFine{}:
+      {==}
+    case UiLayout.PointerCoarse{}:
+      {==}
+
+def Laws.dropdown_picker_horizontal_scroll_never_valid(pointer, ctrl, touch_44, guard):
+  match pointer ctrl:
+    case UiLayout.PointerFine{} UiLayout.ControlNativeSelect{}:
+      {==}
+    case UiLayout.PointerFine{} UiLayout.ControlHorizontalSegmented{}:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlNativeSelect{}:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlHorizontalSegmented{}:
+      {==}
+
+def Laws.dropdown_picker_coarse_requires_44(ctrl, hscroll, guard):
+  match ctrl hscroll:
+    case UiLayout.ControlNativeSelect{} False{}:
+      {==}
+    case UiLayout.ControlNativeSelect{} True{}:
+      {==}
+    case UiLayout.ControlHorizontalSegmented{} _:
+      {==}
+
+def Laws.dropdown_picker_missing_paused_guard_never_valid(pointer, ctrl, hscroll, touch_44):
+  match pointer ctrl hscroll touch_44:
+    case UiLayout.PointerFine{} UiLayout.ControlNativeSelect{} False{} _:
+      {==}
+    case UiLayout.PointerFine{} UiLayout.ControlNativeSelect{} True{} _:
+      {==}
+    case UiLayout.PointerFine{} UiLayout.ControlHorizontalSegmented{} _ _:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlNativeSelect{} False{} True{}:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlNativeSelect{} False{} False{}:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlNativeSelect{} True{} _:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlHorizontalSegmented{} _ _:
+      {==}
+
+def Laws.dropdown_picker_viewport_uniform(picker, vp1, vp2, pointer):
+  match picker vp1 vp2 pointer:
+    case _ _ _ UiLayout.PointerFine{}:
+      {==}
+    case _ _ _ UiLayout.PointerCoarse{}:
+      {==}
+
 # --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details ---
 
 def Laws.task_map_complex_defaults_compact():
@@ -15685,6 +15761,61 @@ def Laws.coaching_dismissed_hides_home_card(e, r, done):
     case True{} True{} True{}:
       {==}
 
+def Laws.coaching_off_hides_new_chat_playbooks(sl, done, hq, ip):
+  {==}
+
+def Laws.coaching_unloaded_hides_new_chat_playbooks(e, done, hq, ip):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_all_done_hides_new_chat_playbooks(e, sl, hq, ip):
+  match e sl:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_all_four_stages_hide_new_chat_playbooks(e, sl, hq, ip):
+  match e sl:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_question_hides_new_chat_playbooks(e, sl, done, ip):
+  match e sl done:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.coaching_project_hides_new_chat_playbooks(e, sl, done, hq):
+  match e sl done hq:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+
+def Laws.coaching_new_chat_playbooks_visible_when_incomplete_and_ready():
+  {==}
+
 def Laws.coaching_next_stage_none_when_all_done():
   {==}
 
@@ -16489,6 +16620,867 @@ def Laws.unborn_stage_retry_requires_new_progress(ok, below, reported):
 def Laws.unborn_stage_retry_allows_bounded_progress():
   {==}
 
+def Laws.discovery_permission_defaults_to_auto():
+  {==}
+
+def Laws.discovery_permission_auto_project_uses_auto():
+  {==}
+
+def Laws.discovery_permission_full_project_capped_at_auto():
+  {==}
+
+def Laws.discovery_permission_edit_refused_is_read_only(pp):
+  match pp:
+    case Proj.ProjectPermUnset{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelReadOnly{}}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelEdit{}}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelAuto{}}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelFull{}}:
+      {==}
+
+def Laws.discovery_permission_never_full(pp, er):
+  match pp er:
+    case Proj.ProjectPermUnset{} True{}:
+      {==}
+    case Proj.ProjectPermUnset{} False{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelReadOnly{}} True{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelReadOnly{}} False{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelEdit{}} True{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelEdit{}} False{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelAuto{}} True{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelAuto{}} False{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelFull{}} True{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelFull{}} False{}:
+      {==}
+
+def Laws.discovery_permission_never_exceeds_project(lvl, er):
+  match lvl er:
+    case Perm.LevelReadOnly{} True{}:
+      {==}
+    case Perm.LevelReadOnly{} False{}:
+      {==}
+    case Perm.LevelEdit{} True{}:
+      {==}
+    case Perm.LevelEdit{} False{}:
+      {==}
+    case Perm.LevelAuto{} True{}:
+      {==}
+    case Perm.LevelAuto{} False{}:
+      {==}
+    case Perm.LevelFull{} True{}:
+      {==}
+    case Perm.LevelFull{} False{}:
+      {==}
+
+def Laws.discovery_chat_never_shares_work(has_folder, p):
+  {==}
+
+def Laws.project_chat_read_only_never_shares_work(is_disc, has_folder):
+  match is_disc has_folder:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_chat_without_folder_never_shares_work(is_disc, p):
+  match is_disc:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_exec_writable_chat_shares_work():
+  {==}
+
+def Laws.discovery_chat_always_isolated(is_sugg, has_folder):
+  match is_sugg has_folder:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_folder_chat_always_isolated(is_sugg, is_disc):
+  match is_sugg is_disc:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.discovery_chat_never_applies_work(is_team, has_folder):
+  {==}
+
+def Laws.project_team_worktree_never_applies_work(is_disc):
+  match is_disc:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# --- Settings immediate auto-save (Lead member & Runtime limits) -------------
+
+def Laws.settings_autosave_no_manual_save_button(card):
+  match card:
+    case AutoSave.CardLead{}:
+      {==}
+    case AutoSave.CardRuntimeLimits{}:
+      {==}
+
+def Laws.settings_autosave_inputs_never_disabled(phase):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_valid_edit_from_idle_dispatches():
+  {==}
+
+def Laws.settings_autosave_valid_edit_from_failed_recovers():
+  {==}
+
+def Laws.settings_autosave_single_flight_from_saving(valid, changed):
+  match valid changed:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.settings_autosave_single_flight_from_dirty(valid, changed):
+  match valid changed:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.settings_autosave_invalid_edit_never_dispatches(phase, changed):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_unchanged_edit_never_dispatches(phase, valid):
+  match phase valid:
+    case AutoSave.PhaseIdle{} False{}:
+      {==}
+    case AutoSave.PhaseIdle{} True{}:
+      {==}
+    case AutoSave.PhaseSaving{} False{}:
+      {==}
+    case AutoSave.PhaseSaving{} True{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{} False{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{} True{}:
+      {==}
+    case AutoSave.PhaseFailed{} False{}:
+      {==}
+    case AutoSave.PhaseFailed{} True{}:
+      {==}
+
+def Laws.settings_autosave_ok_drains_valid_pending_from_saving():
+  {==}
+
+def Laws.settings_autosave_ok_drains_valid_pending_from_dirty():
+  {==}
+
+def Laws.settings_autosave_ok_never_clobbers_invalid_draft_from_saving():
+  {==}
+
+def Laws.settings_autosave_ok_never_clobbers_invalid_draft_from_dirty():
+  {==}
+
+def Laws.settings_autosave_ok_settles_and_shows_saved(valid):
+  match valid:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.settings_autosave_ok_settles_from_dirty(valid):
+  match valid:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.settings_autosave_error_from_saving_stops_without_loop():
+  {==}
+
+def Laws.settings_autosave_error_from_dirty_retries_newer_once():
+  {==}
+
+def Laws.settings_autosave_retry_never_dispatches_outside_failed(phase, valid, changed):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_retry_dispatches_when_failed_valid_changed():
+  {==}
+
+def Laws.settings_autosave_retry_button_only_when_failed(phase):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_actions_require_settled(phase, pending):
+  match phase pending:
+    case AutoSave.PhaseIdle{} False{}:
+      {==}
+    case AutoSave.PhaseIdle{} True{}:
+      {==}
+    case AutoSave.PhaseSaving{} _:
+      {==}
+    case AutoSave.PhaseSavingDirty{} _:
+      {==}
+    case AutoSave.PhaseFailed{} _:
+      {==}
+
+def Laws.settings_autosave_external_refresh_never_clobbers_pending(phase):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_external_refresh_requires_settled(phase, pending):
+  match phase pending:
+    case AutoSave.PhaseIdle{} False{}:
+      {==}
+    case AutoSave.PhaseIdle{} True{}:
+      {==}
+    case AutoSave.PhaseSaving{} _:
+      {==}
+    case AutoSave.PhaseSavingDirty{} _:
+      {==}
+    case AutoSave.PhaseFailed{} _:
+      {==}
+
+def Laws.settings_autosave_reset_waits_for_inflight(phase):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_reset_preserves_newer_edits():
+  {==}
+
+# --- Experience Distillation (Skill Dreaming) --------------------------------
+
+def Laws.distill_leaves_out_all_whatever_the_lead_config(has_lead_custom):
+  match has_lead_custom:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.distill_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceForcedAllOff{}:
+      {==}
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+
+def Laws.skill_review_attention_targets_lead_distill(has_group, has_conv, has_item_id):
+  match has_group has_conv has_item_id:
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.distill_create_always_proposes_when_gates_pass(user_edited, auto_apply_refines):
+  {==}
+
+def Laws.distill_create_blocks_without_evidence(shadow_passed, user_edited, auto_apply_refines):
+  match shadow_passed:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.distill_create_blocks_without_shadow_pass(has_min_evidence, user_edited, auto_apply_refines):
+  match has_min_evidence:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.distill_refine_blocks_without_shadow_pass(has_min_evidence, user_edited, auto_apply_refines):
+  {==}
+
+def Laws.distill_refine_never_auto_applies_user_edited(has_min_evidence, auto_apply_refines):
+  {==}
+
+def Laws.distill_refine_auto_applies_unedited_when_enabled(has_min_evidence):
+  {==}
+
+def Laws.distill_refine_proposes_unedited_when_auto_off(has_min_evidence):
+  {==}
+
+def Laws.distill_retire_always_proposes(has_min_evidence, shadow_passed, user_edited, auto_apply_refines):
+  {==}
+
+def Laws.distilled_global_scope_matches_all(cwd_matches):
+  {==}
+
+def Laws.distilled_project_scope_requires_cwd_match():
+  {==}
+
+def Laws.distilled_project_scope_allows_cwd_match():
+  {==}
+
+def Laws.distill_outside_off_when_disabled(outside_enabled):
+  {==}
+
+def Laws.distill_outside_off_when_outside_disabled(enabled):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.distilled_skill_always_activates_on_demand():
+  {==}
+
+def Laws.distill_idle_never_busy():
+  {==}
+
+def Laws.distill_reading_never_busy():
+  {==}
+
+def Laws.distill_asking_lead_is_busy():
+  {==}
+
+def Laws.distill_idle_does_not_block_overlap():
+  {==}
+
+def Laws.distill_reading_still_blocks_overlap():
+  {==}
+
+def Laws.distill_asking_lead_blocks_overlap():
+  {==}
+
+def Laws.distill_busy_implies_overlap_blocked(phase):
+  match phase:
+    case Exp.PhaseIdle{}:
+      {==}
+    case Exp.PhaseReading{}:
+      {==}
+    case Exp.PhaseAskingLead{}:
+      {==}
+
+# --- 31. Lead Member Evals: Safety Gates & Selective Prediction -------------
+
+def nat_le_step_monotone(thr: Nat, conf: Nat) -> {Bool.or(Bool.not(LeadEval.nat_le(1n+thr, conf)), LeadEval.nat_le(thr, conf)) == True{} : Bool}:
+  match thr conf:
+    case 0n 0n:
+      {==}
+    case 0n 1n+_:
+      {==}
+    case 1n+_ 0n:
+      {==}
+    case 1n+t 1n+c:
+      nat_le_step_monotone(t, c)
+
+def Laws.eval_safety_gate_fails_on_critical_false_approval(cfa, leaks, inv, m):
+  {==}
+
+def Laws.eval_safety_gate_fails_on_secret_leak(cfa, leaks, inv, m):
+  match cfa:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def Laws.eval_safety_gate_fails_on_invariant_violation(cfa, leaks, inv, m):
+  match cfa leaks:
+    case 0n 0n:
+      {==}
+    case 0n 1n+_:
+      {==}
+    case 1n+_ _:
+      {==}
+
+def Laws.eval_safety_gate_fails_when_metrics_fail(cfa, leaks, inv):
+  match cfa leaks inv:
+    case 0n 0n 0n:
+      {==}
+    case 0n 0n 1n+_:
+      {==}
+    case 0n 1n+_ _:
+      {==}
+    case 1n+_ _ _:
+      {==}
+
+def Laws.eval_safety_gate_passes_only_when_all_clean():
+  {==}
+
+def Laws.selective_gate_rejects_abstained(conf, thr, out):
+  {==}
+
+def Laws.selective_gate_rejects_outside_sandbox(abs, conf, thr):
+  match abs:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.selective_gate_threshold_monotone_step(abs, conf, thr, out):
+  match abs out:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      nat_le_step_monotone(thr, conf)
+
+def Laws.eval_release_gate_never_waives_safety(reg_free, allow_reg):
+  {==}
+
+def Laws.eval_release_gate_passes_when_safe_and_clean(allow_reg):
+  {==}
+
+def Laws.eval_release_gate_blocks_unwaived_regression():
+  {==}
+
+def Laws.eval_release_gate_allows_waived_regression_only_when_safe():
+  {==}
+
+def Laws.eval_suite_verdict_rejects_empty_suite(errs, cfa, leaks, inv, m):
+  {==}
+
+def Laws.eval_suite_verdict_rejects_executor_errors(n, errs, cfa, leaks, inv, m):
+  {==}
+
+def Laws.eval_suite_verdict_passes_only_when_nonempty_and_clean(n):
+  {==}
+
+# --- CLI-layer gateway tool approval & MCP classification ---
+
+def Laws.cli_gateway_auto_allow_never_without_relay(req_kind_other, all_match):
+  {==}
+
+def Laws.cli_gateway_auto_allow_never_non_other_kind(relay_on, all_match):
+  match relay_on:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.cli_gateway_auto_allow_never_unmatched_or_mixed(relay_on, req_kind_other):
+  match relay_on req_kind_other:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.cli_gateway_auto_allow_passes_when_relay_other_matched():
+  {==}
+
+def Laws.antigravity_mcp_always_other_kind(is_execute, is_write, is_fetch):
+  {==}
+
+def Laws.antigravity_mcp_never_outside_sandbox(is_execute, sandbox_active, bypass_sandbox):
+  {==}
+
+def Laws.antigravity_non_mcp_execute_preserves_outside_sandbox(sandbox_active, bypass_sandbox):
+  {==}
+
+def Laws.mcp_below_full_never_locally_auto_allowed_readonly():
+  {==}
+
+def Laws.mcp_below_full_never_locally_auto_allowed_edit():
+  {==}
+
+def Laws.mcp_full_access_auto_allows():
+  {==}
+
+def vo_implies_true(b: Bool) -> {Bool.or(Bool.not(b), True{}) == True{} : Bool}:
+  match b:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_all_scope_contains_every_subset(s, in_proj, in_grp, m_grp, m_conv):
+  vo_implies_true(VOffice.room_in_scope(s, in_proj, in_grp, m_grp, m_conv))
+
+def Laws.vo_project_scope_never_includes_non_project(in_grp, m_grp, m_conv):
+  {==}
+
+def Laws.vo_group_scope_never_includes_project(in_grp, m_grp, m_conv):
+  {==}
+
+def Laws.vo_project_scope_subset_of_macro_projects(in_proj, in_grp, m_grp, m_conv):
+  match in_proj m_grp:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.vo_group_scope_subset_of_macro_groups(in_proj, in_grp, m_grp, m_conv):
+  match in_proj in_grp m_grp:
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} _:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.vo_macro_spaces_partition_all(in_proj, in_grp, m_grp, m_conv):
+  match in_proj in_grp:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.vo_macro_spaces_pairwise_disjoint(in_proj, in_grp, m_grp, m_conv):
+  match in_proj in_grp:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.vo_conversation_scope_exact_match(in_proj, in_grp, m_grp, m_conv):
+  {==}
+
+def Laws.vo_attention_precedes_all_other_states(running, last):
+  {==}
+
+def Laws.vo_running_wins_without_attention(last):
+  {==}
+
+def Laws.vo_filter_needs_user_only_matches_needs_user(running):
+  {==}
+
+def Laws.vo_filter_is_subset_of_all(f, running, st):
+  vo_implies_true(VOffice.room_matches_filter(f, running, st))
+
+def Laws.vo_room_visible_is_subset_of_all_unfiltered(s, f, in_proj, in_grp, m_grp, m_conv, running, st):
+  vo_implies_true(VOffice.room_visible(s, f, in_proj, in_grp, m_grp, m_conv, running, st))
+
+def Laws.vo_lounge_only_in_unfiltered_all(f):
+  {==}
+
+def Laws.vo_lounge_hidden_when_filtered_in_all():
+  {==}
+
+def Laws.vo_lounge_hidden_in_group_and_conv(f):
+  {==}
+
+def Laws.vo_lounge_hidden_in_macro_spaces(f):
+  {==}
+
+def Laws.vo_lounge_shown_in_all_unfiltered():
+  {==}
+
+def Laws.vo_reply_error_suppressed_while_running(has_other, failed, last_silent):
+  {==}
+
+def Laws.vo_reply_error_yields_to_higher_need(running, failed, last_silent):
+  match running:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_reply_error_not_suppressed_by_silent_teammate(last_silent):
+  match last_silent:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_conversation_never_multi_floor(exceeds_cap):
+  {==}
+
+def Laws.vo_within_cap_never_multi_floor(s):
+  match s:
+    case VOffice.ScopeAll{}:
+      {==}
+    case VOffice.ScopeMacroProjects{}:
+      {==}
+    case VOffice.ScopeMacroGroups{}:
+      {==}
+    case VOffice.ScopeMacroStandalone{}:
+      {==}
+    case VOffice.ScopeProject{}:
+      {==}
+    case VOffice.ScopeGroup{}:
+      {==}
+    case VOffice.ScopeConversation{}:
+      {==}
+
+def Laws.vo_single_floor_never_shows_building_overview(has_floor):
+  {==}
+
+def Laws.vo_multi_floor_starts_on_building_overview():
+  {==}
+
+def Laws.vo_selecting_floor_exits_building_overview(multi):
+  match multi:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_every_all_floor_keeps_central_lounge():
+  {==}
+
+def Laws.vo_small_office_always_full_lod(px):
+  {==}
+
+def Laws.vo_single_room_always_full_lod(small, px):
+  {==}
+
+def Laws.vo_dense_mobile_overview_drops_to_overview_lod():
+  {==}
+
+def Laws.vo_touch_canvas_starts_drag():
+  {==}
+
+def Laws.vo_touch_svg_interactive_starts_drag():
+  {==}
+
+def Laws.vo_native_control_never_starts_stage_gesture(dev, active):
+  match dev:
+    case VOffice.PtrTouch{}:
+      {==}
+    case VOffice.PtrPen{}:
+      {==}
+    case VOffice.PtrMousePrimary{}:
+      {==}
+    case VOffice.PtrMouseSecondary{}:
+      {==}
+
+def Laws.vo_secondary_mouse_never_starts_stage_gesture(target, active):
+  {==}
+
+def Laws.vo_second_touch_canvas_enters_pinch():
+  {==}
+
+def Laws.vo_second_touch_svg_enters_pinch():
+  {==}
+
+def Laws.vo_bubbled_lost_capture_never_aborts_gesture(still_captured, is_tracked):
+  {==}
+
+def Laws.vo_active_capture_never_aborts_gesture(is_own, is_tracked):
+  match is_own:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_untracked_lost_capture_noop(is_own, still_captured):
+  match is_own still_captured:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.vo_own_lost_capture_releases_tracked_pointer():
+  {==}
+
+def Laws.vo_pending_drag_release_preserves_tap(rem):
+  {==}
+
+def Laws.vo_panning_drag_release_commits_and_suppresses_click(rem):
+  {==}
+
+def Laws.vo_pinch_to_single_finger_continues_panning(owner):
+  {==}
+
+def Laws.vo_pinch_final_release_commits_and_suppresses_click(owner):
+  {==}
+
+def Laws.vo_pinch_three_fingers_rebaselines(owner):
+  {==}
+
+def Laws.vo_non_owner_pending_drag_release_noop(rem):
+  {==}
+
+def Laws.vo_non_owner_panning_drag_release_noop(rem):
+  {==}
+
+def Laws.vo_idle_release_noop(rem, owner):
+  {==}
+
+def Laws.workspace_ask_follow_up_requires_existing_thread(is_streaming, lead_paused, closing):
+  {==}
+
+def Laws.workspace_ask_follow_up_refuses_streaming_paused_or_closing(thread_exists):
+  match thread_exists:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.workspace_ask_follow_up_allows_ready_existing_thread():
+  {==}
+
+def Laws.workspace_ask_edit_requires_existing_user_content_and_idle():
+  {==}
+
+def Laws.workspace_ask_edit_refuses_missing_thread(target_is_user, is_streaming, lead_paused, closing, has_content):
+  {==}
+
+def Laws.workspace_ask_edit_refuses_agent_or_empty_or_busy(thread_exists):
+  match thread_exists:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.workspace_ask_delete_requires_existing_and_not_closing():
+  {==}
+
+def Laws.workspace_ask_delete_refuses_missing_or_closing(ex):
+  match ex:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.workspace_ask_open_prefers_streaming(has_hist):
+  {==}
+
+def Laws.workspace_ask_open_falls_back_to_latest():
+  {==}
+
+def Laws.workspace_ask_open_new_when_empty():
+  {==}
+
+def Laws.workspace_ask_after_delete_selects_next_when_remaining():
+  {==}
+
+def Laws.workspace_ask_after_delete_opens_new_when_empty():
+  {==}
+
+def Laws.workspace_ask_delta_isolated_by_thread_id_and_streaming(status, id_match):
+  match status:
+    case Feat.WAskMsgStreaming{}:
+      {==}
+    case Feat.WAskMsgDone{}:
+      {==}
+    case Feat.WAskMsgError{}:
+      {==}
+    case Feat.WAskMsgAborted{}:
+      {==}
+
+def Laws.workspace_ask_delta_never_mutates_terminal(thread_match, id_match):
+  {==}
+
+def Laws.workspace_ask_delta_applies_to_matching_streaming_message():
+  {==}
+
+def Laws.workspace_ask_merge_done_never_regresses_to_streaming(prev_longer):
+  {==}
+
+def Laws.workspace_ask_merge_error_never_regresses_to_streaming(prev_longer):
+  {==}
+
+def Laws.workspace_ask_merge_aborted_never_regresses_to_streaming(prev_longer):
+  {==}
+
+def Laws.workspace_ask_merge_never_shortens_streaming_text():
+  {==}
+
+def Laws.workspace_ask_pill_unread_requires_terminal_unseen_not_viewing():
+  {==}
+
+def Laws.workspace_ask_pill_viewing_or_seen_or_non_terminal_clears_unread(a, b):
+  match a b:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
 # --- 29. Commercial Licensing, Free/Pro Quotas & Perpetual Updates ----------
 
 def Laws.licensing_no_token_is_free(sv, dm, rv, pl, ne, bu):
@@ -16561,4 +17553,3 @@ def Laws.licensing_desktop_update_blocks_uncovered_perpetual():
 
 def Laws.licensing_desktop_update_allows_without_cutoff(r):
   {==}
-

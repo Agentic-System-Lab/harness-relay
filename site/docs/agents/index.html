@@ -156,6 +156,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="../../eval/">Evals</a>
               <a href="../../pricing/">Pricing</a>
               <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
@@ -279,6 +280,7 @@
                 <li><a href="#lead-model-routing">Per-task model routing</a></li>
                 <li><a href="#lead-agent-config">Agent config</a></li>
                 <li><a href="#long-term-memory">Long-term memory</a></li>
+                <li><a href="#experience-distillation">Experience distillation</a></li>
                 <li><a href="#suggestions-to-explore">Suggestions to explore</a></li>
               </ol>
             </details>
@@ -535,16 +537,16 @@
             It also writes for you when you ask: a template, the <a href="../teams/#checks">team checks</a> or an
             <a href="../automations/#create">automation</a> from a sentence, and suggestions to
             <a href="../conversations/#conversation-groups">organize your groups</a>. You review what it wrote, and nothing is
-            saved until you save it. Five folded rows below it in the same card open with a click: <b>Agent config</b>,
-            <b>Name new chats</b>, <b>Long-term memory</b>, <b>Suggestions to explore</b> and
+            saved until you save it. Six folded rows below it in the same card open with a click: <b>Agent config</b>,
+            <b>Name new chats</b>, <b>Long-term memory</b>, <a href="#experience-distillation"><b>Experience distillation</b></a>,
+            <b>Suggestions to explore</b> and
             <a href="../first-chat/#focus-reading"><b>Focus reading</b></a>. You can also expand <b>Per-task model routing (optional)</b>
-            to override the lead member or model for specific tasks (such as team design, lead review, or memory tidying)
-            while keeping the default for everything else (<a href="#lead-model-routing">see what each task kind does</a>). The last four are on by
+            to override the lead member or model for specific tasks (such as team design, lead review, memory tidying, or experience distillation)
+            while keeping the default for everything else (<a href="#lead-model-routing">see what each task kind does</a>). The last five are on by
             default, and each can be adjusted or turned off there; with <b>Name new chats</b> off, new chats keep the first line
             of their first message as their title. <b>Agent config</b> chooses what the lead member's CLI loads by itself in its own runs
-            (<a href="#lead-agent-config">below</a>). What you change in the card, the lead member and the rows' switches and options
-            alike, takes effect together when you click <b>Save</b> at its bottom right; a row you fold keeps what you changed in
-            it.
+            (<a href="#lead-agent-config">below</a>). Every change you make in the card—the lead member and the rows' switches and options
+            alike—saves automatically right away.
           </p>
           <figure class="doc-figure">
             <img
@@ -561,7 +563,9 @@
             In <b>Settings → Members → Lead member → Per-task model routing (optional)</b>, you can assign a different
             ready member or model to any background lead task. Leave a row empty to inherit the default lead member above
             (nothing is hard-coded; if an overridden member fails or is paused, background tidying falls back to the default
-            lead member).
+            lead member). Each task automatically applies provider- and model-specific prompt guardrails for whichever member
+            actually runs it—including delegated and fallback runs—and you can compare live cross-provider results in the
+            <a href="../../eval/">Lead Eval Explorer</a>.
           </p>
           <ul>
             <li><b>Auto-team design</b>: chooses the team members, roles, and collaboration mode for a new question when Auto team is on.</li>
@@ -569,6 +573,7 @@
             <li><b>Approve-for-me review</b>: evaluates out-of-permission tool or command requests in <b>Approve for me</b> mode before allowing or escalating to you.</li>
             <li><b>Chat naming &amp; grouping</b>: generates a concise title for each new chat and sorts it into your existing sidebar groups.</li>
             <li><b>Memory tidying</b>: reviews long-term memory notes against their source conversations to merge duplicates, fix stale facts, or propose pins/archives.</li>
+            <li><b>Experience distillation</b>: periodically consolidates recurring workflow habits from chats, long-term memory, and optional external CLI sessions into on-demand skills and refines trigger boundaries.</li>
             <li><b>Drafting templates &amp; rules</b>: drafts team templates, team checks, automations, and group organization suggestions from your one-sentence descriptions.</li>
             <li><b>Data exploration drafting</b>: plans read-only analysis workflows when working with uploaded data files or spreadsheets.</li>
             <li><b>Project task planning</b>: breaks a new project's goal into tasks and dependencies, or proposes project board adjustments when tasks stall.</li>
@@ -581,8 +586,8 @@
             runs: MCP servers and their tools, skills, hooks, built-in tools, instruction and memory files, plugins, subagents and
             workflows. Team members on the same CLI and account keep what their member card leaves out. Until you tick
             <b>Customize agent config for the lead member only</b>, the lead member uses its account's choices; once ticked, it
-            starts from them, and <b>Ask</b> lists what the CLI loads, so you can leave out a whole kind or single items. Click the
-            card's <b>Save</b> to keep it. Suggestions to explore, a project board's proposed changes and a project folder's plan
+            starts from them, and <b>Ask</b> lists what the CLI loads, so you can leave out a whole kind or single items—every
+            change saves immediately. Suggestions to explore, experience distillation, a project board's proposed changes and a project folder's plan
             always leave all of it out, and only the built-in doctor's turn in a chat turns workflows on, never the lead member's
             background runs.
           </p>
@@ -618,12 +623,21 @@
             OpenAI-compatible endpoint). Members can also save time-bounded reminders with an expiry date, which are archived
             automatically once expired. Now and then the lead member tidies them against the chats they came from, or at once
             with <b>Tidy up now</b>; it never changes notes you wrote, and members never delete a note. Untick
-            <b>Let members read and save long-term memory</b> and click the card's <b>Save</b> to turn it off; the notes stay.
+            <b>Let members read and save long-term memory</b> to turn it off immediately; the notes stay.
           </p>
           <figure class="doc-figure">
             <a href="../../assets/media/docs/agents-lead-memory-en.webp"><img src="../../assets/media/docs/agents-lead-memory-en.webp" width="624" height="834" alt="The Long-term memory row of the Lead member card, opened and on: its three switches, Tidy up now, a box to add a note, and three notes in use, one pinned, each with how it is known, who wrote it and its Pin or Unpin, Edit and Set aside buttons." loading="lazy" /></a>
             <figcaption>Every note, by state, with who wrote it and the chat it came from.</figcaption>
           </figure>
+          <h3 id="experience-distillation">Experience distillation</h3>
+          <p>
+            On by default, in <b>Settings → Members → Lead member → Experience distillation</b>. While Long-term memory keeps facts and preferences, Experience distillation periodically ("dreaming") extracts recurring multi-step work habits from your Harness Relay chats, long-term memory, and (when ticked, on by default) your own external CLI sessions (Claude Code, Codex, and others) into reusable <b>on-demand</b> skills.
+          </p>
+          <ul>
+            <li><b>Global &amp; Project folder scopes</b>: habits tied to a specific repository stay scoped to that project folder and are hard-filtered out of unrelated workspaces; cross-workspace habits stay Global.</li>
+            <li><b>Anti-false-trigger precision</b>: patterns must recur across multiple sessions, declare both <em>When to use</em> and <em>Do NOT use when</em> boundaries, and pass a shadow replay check against unrelated tasks before proposing or refining a skill. Activated skills start <b>on-demand</b> so they never clutter every turn.</li>
+            <li><b>New skills wait for you; unedited skills auto-refine with rollback</b>: every new skill proposal appears in <b>Notifications → Needs attention</b> (and Settings) for your approval before activating. Unedited existing skills auto-apply refinements and trigger tightening with full version history and one-click rollback; once you edit a skill, dreaming never overwrites it silently and instead sends an update proposal for review.</li>
+          </ul>
           <h3 id="suggestions-to-explore">Suggestions to explore</h3>
           <p>
             On by default, in <b>Settings → Members → Lead member → Suggestions to explore</b>. Now and then the lead member reads
@@ -651,7 +665,7 @@
             It looks by itself at most once a day, once you have sent a few new messages, reading only what you said since it
             came on (chats from before are read only when you choose <b>Look now</b>), or at once with <b>Look now</b>. The
             card lists every suggestion by state, where you can explore, decline or forget one. Untick <b>Suggest topics to
-            explore from my chats</b> and click the card's <b>Save</b> to turn it off. What it reads goes to the lead member's model, on the lead member's account.
+            explore from my chats</b> to turn it off immediately. What it reads goes to the lead member's model, on the lead member's account.
           </p>
         </section>
 

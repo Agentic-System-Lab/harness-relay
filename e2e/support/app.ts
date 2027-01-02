@@ -62,7 +62,8 @@ export async function openToolCategory(page: Page, name: string): Promise<Locato
  */
 export async function openLeadPart(
   page: Page,
-  name: 'Name new chats' | 'Long-term memory' | 'Suggestions to explore' | 'Focus reading',
+  name:
+    'Name new chats' | 'Long-term memory' | 'Experience distillation' | '經驗沈澱（技能整理）' | 'Suggestions to explore' | 'Focus reading',
 ): Promise<Locator> {
   const part = page.locator('#settings-lead .library-category').and(page.getByRole('group', { name, exact: true }));
   await expect(part).toBeVisible();
@@ -71,12 +72,12 @@ export async function openLeadPart(
 }
 
 /**
- * Saves the lead member's card in Settings → Members: its one Save, at the card's bottom right, saves the lead
- * agent and its rows' switches (Agent config, Name new chats, Long-term memory, Suggestions to explore, Focus reading) together.
+ * Verifies the lead member's card in Settings → Members has no manual Save button and waits for its
+ * immediate auto-save to settle ("Saved").
  */
 export async function saveLead(page: Page): Promise<void> {
   const card = page.locator('#settings-lead');
-  await card.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(card.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
   await expect(card.locator('.saved-note')).toHaveText('Saved');
 }
 

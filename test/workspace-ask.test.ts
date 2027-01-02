@@ -7,13 +7,22 @@ import {
   WORKSPACE_ASK_LIBRARY_ITEMS,
   WORKSPACE_ASK_PROJECT_SECTIONS,
   WORKSPACE_ASK_SETTINGS_SECTIONS,
+  applyWorkspaceAskDelta,
   canRouteWorkspaceAsk,
   isValidWorkspaceActionTarget,
   isValidWorkspaceProjectSection,
   isValidWorkspaceSettingsTarget,
   normalizeWorkspaceRouteKind,
+  workspaceAskAfterDelete,
+  workspaceAskApplyDelta,
   workspaceAskButtonStatus,
+  workspaceAskDeleteAllowed,
+  workspaceAskEditAllowed,
+  workspaceAskFollowUpAllowed,
   workspaceAskHasContent,
+  workspaceAskMergeMessage,
+  workspaceAskOpenTarget,
+  workspaceAskPillUnread,
   workspaceAskRouteEffect,
   workspaceAskRunPolicy,
   workspaceAskUploadsAllowed,
@@ -25,10 +34,21 @@ import {
   type ConversationGroup,
   type ConversationSummary,
   type InboxSummary,
+  type WorkspaceAskListItem,
   type WorkspaceAskThread,
 } from '../src/shared/types';
 import { APPS_ITEMS, LIBRARY_ITEMS, SETTINGS_SECTIONS } from '../src/web/route';
-import { mergeWorkspaceAskThread, resolveWorkspaceRoute } from '../src/web/workspaceAsk';
+import {
+  isWorkspaceAskPillUnread,
+  markWorkspaceAskSeenValue,
+  mergeWorkspaceAskThread,
+  parseWorkspaceAskSeen,
+  pickWorkspaceAskAfterDelete,
+  pickWorkspaceAskOpenId,
+  resolveWorkspaceRoute,
+  upsertWorkspaceAskSummary,
+  workspaceAskThreadNeedsResync,
+} from '../src/web/workspaceAsk';
 import {
   WORKSPACE_ASK_BRIEFING,
   WORKSPACE_ASK_FILES_BRIEFING,
@@ -646,9 +666,9 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     expect(calls[0]!.toolless).toBe(true);
     expect(calls[0]!.nativeOff).toEqual(expect.arrayContaining(['skills', 'mcp', 'tools', 'instructions', 'memory', 'hooks', 'subagents']));
     expect(calls[0]!.nativeOn?.length ?? 0).toBe(0);
-    expect(calls[0]!.stateKey).toBe('draft.workspace-ask');
+    expect(calls[0]!.stateKey).toBeUndefined();
     expect(calls[0]!.addDirs).toBeUndefined();
-    expect(calls[0]!.systemPrompt).toBe(WORKSPACE_ASK_BRIEFING);
+    expect(calls[0]!.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING)).toBe(true);
     expect(calls[0]!.cwd).not.toBe(project);
     expect(calls[0]!.readDirs).toBeUndefined();
     expect(calls[0]!.prompt).toContain('Q3 Launch');
@@ -801,7 +821,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     const followUp = await app.request('/api/workspace/ask', {
       method: 'POST',
       headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'zh-TW' },
-      body: JSON.stringify({ question: '那裡面卡關的是哪一張卡片？' }),
+      body: JSON.stringify({ threadId: thread1.id, question: '那裡面卡關的是哪一張卡片？' }),
     });
     expect(followUp.status).toBe(200);
     await orchestrator.workspaceAsksSettled();
@@ -809,7 +829,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     expect(calls[0]!.prompt).toContain('Stripe webhook 重試機制');
   });
 
-  it('enforces single-flight busy state, exposes workspaceAskRunning, refuses Clear while running, and stops cleanly', async () => {
+  it('enforces per-thread busy state, exposes workspaceAskRunning, refuses Clear while running, and stops cleanly', async () => {
     const app = makeApp();
     let release!: () => void;
     fake.draftGate = new Promise<void>((r) => {
@@ -826,17 +846,18 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       body: JSON.stringify({ question: 'First slow question' }),
     });
     expect(first.status).toBe(200);
+    const firstThread = (await first.json()) as WorkspaceAskThread;
     while (calls.length === 0) await new Promise((r) => setTimeout(r, 5));
 
     // Inbox summary reports workspaceAskRunning while streaming.
     const runningSummary = (await (await app.request('/api/notifications/summary', { headers: HOST })).json()) as InboxSummary;
     expect(runningSummary.workspaceAskRunning).toBe(true);
 
-    // Concurrent question and Clear are both refused with 409 while streaming.
+    // Concurrent follow-up on the SAME streaming thread and Clear-all are both refused with 409 while streaming.
     const second = await app.request('/api/workspace/ask', {
       method: 'POST',
       headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
-      body: JSON.stringify({ question: 'Concurrent question' }),
+      body: JSON.stringify({ threadId: firstThread.id, question: 'Concurrent question on same thread' }),
     });
     expect(second.status).toBe(409);
     const clearBusy = await app.request('/api/workspace/ask', {
@@ -869,9 +890,10 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       routes: [{ kind: 'action', target: 'tour', section: '', label: 'Guided tour', reason: 'Explore' }],
     });
 
-    const events: { type: string; text?: string; status?: string }[] = [];
+    const events: { type: string; text?: string; status?: string; count?: number }[] = [];
     const unsub = orchestrator.subscribeWorkspaceAsk((ev) => {
       if (ev.type === 'delta') events.push({ type: 'delta', text: ev.text });
+      else if (ev.type === 'threads') events.push({ type: 'threads', count: ev.threads.length });
       else events.push({ type: 'thread', status: ev.thread.messages.at(-1)?.status });
     });
 
@@ -914,7 +936,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     runners.claude = {
       provider: 'claude',
       async run(o) {
-        if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING) return originalRunner.run(o);
+        if (!o.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING)) return originalRunner.run(o);
         o.onEvent({ type: 'text', text: '{"answer": "Partial live text already streamed' });
         startedResolve();
         await new Promise<void>((r) => o.signal?.addEventListener('abort', () => r(), { once: true }));
@@ -1017,7 +1039,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     runners.claude = {
       provider: 'claude',
       async run(o) {
-        if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING) return originalRunner.run(o);
+        if (!o.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING)) return originalRunner.run(o);
         capturedPrompts.push(o.prompt);
         const answer = capturedPrompts.length === 1 ? 'First answer' : capturedPrompts.length === 2 ? 'Second answer' : 'Edited answer';
         const raw = JSON.stringify({ answer, routes: [] });
@@ -1032,17 +1054,18 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
         body: JSON.stringify({ question: 'Question one?' }),
       });
       expect(r1.status).toBe(200);
+      const t1 = (await r1.json()) as WorkspaceAskThread;
       await orchestrator.workspaceAsksSettled();
 
       const r2 = await app.request('/api/workspace/ask', {
         method: 'POST',
         headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
-        body: JSON.stringify({ question: 'Question two?' }),
+        body: JSON.stringify({ threadId: t1.id, question: 'Question two?' }),
       });
       expect(r2.status).toBe(200);
       await orchestrator.workspaceAsksSettled();
 
-      const before = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' });
+      const before = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' }, t1.id);
       expect(before.messages).toHaveLength(4);
       const q2Id = before.messages[2]!.id;
       const a1Id = before.messages[1]!.id;
@@ -1076,7 +1099,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       expect(editedRes.status).toBe(200);
       await orchestrator.workspaceAsksSettled();
 
-      const after = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' });
+      const after = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' }, t1.id);
       expect(after.messages).toHaveLength(4);
       expect(after.messages[0]!.text).toBe('Question one?');
       expect(after.messages[1]!.text).toBe('First answer');
@@ -1096,7 +1119,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       });
       expect(edit1.status).toBe(200);
       await orchestrator.workspaceAsksSettled();
-      const truncated = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' });
+      const truncated = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' }, t1.id);
       expect(truncated.messages).toHaveLength(2);
       expect(truncated.messages[0]!.text).toBe('Fresh start question?');
       expect(truncated.updatedAt).toBeGreaterThan(after.updatedAt);
@@ -1131,7 +1154,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       runners.claude = {
         provider: 'claude',
         async run(o) {
-          if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING) return originalRunner.run(o);
+          if (!o.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING)) return originalRunner.run(o);
           enteredBusy();
           await busyGate;
           const raw = JSON.stringify({ answer: 'Unblocked', routes: [] });
@@ -1142,7 +1165,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       const startBusy = await app.request('/api/workspace/ask', {
         method: 'POST',
         headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
-        body: JSON.stringify({ question: 'Hold stream open' }),
+        body: JSON.stringify({ threadId: t1.id, question: 'Hold stream open' }),
       });
       expect(startBusy.status).toBe(200);
       await busyEntered;
@@ -1175,7 +1198,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     runners.claude = {
       provider: 'claude',
       async run(o) {
-        if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING && o.systemPrompt !== WORKSPACE_ASK_FILES_BRIEFING) {
+        if (!o.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING) && !o.systemPrompt?.startsWith(WORKSPACE_ASK_FILES_BRIEFING)) {
           return originalRunner.run(o);
         }
         seenRuns.push({
@@ -1247,7 +1270,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       const run1 = seenRuns[0]!;
       expect(run1.permission).toBe('read-only');
       expect(run1.toolless).toBeFalsy();
-      expect(run1.systemPrompt).toBe(WORKSPACE_ASK_FILES_BRIEFING);
+      expect(run1.systemPrompt?.startsWith(WORKSPACE_ASK_FILES_BRIEFING)).toBe(true);
       expect(run1.attachmentsDir).toBe(workspaceAskAttachmentsDir());
       expect(run1.readDirs).toContain(workspaceAskAttachmentsDir());
       expect(run1.images).toEqual([{ path: workspaceAskAttachmentPath(pngPart!), mimeType: 'image/png' }]);
@@ -1286,17 +1309,19 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       expect(missingGet.status).toBe(404);
 
       // 4. Attachment-only turn (empty text) is accepted and preserves prior history with attachments.
+      const firstThread = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' });
       const attachOnlyRes = await app.request('/api/workspace/ask', {
         method: 'POST',
         headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
         body: JSON.stringify({
+          threadId: firstThread.id,
           question: '',
           attachments: [{ name: 'turn2.log', mimeType: 'text/plain', data: Buffer.from('warn: disk').toString('base64') }],
         }),
       });
       expect(attachOnlyRes.status).toBe(200);
       await orchestrator.workspaceAsksSettled();
-      const afterSecond = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' });
+      const afterSecond = store.workspaceAskThread({ provider: 'claude', name: 'Claude Code' }, firstThread.id);
       expect(afterSecond.messages).toHaveLength(4);
       const u2 = afterSecond.messages[2]!;
       expect(u2.text).toBe('');
@@ -1311,7 +1336,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       const followUpRes = await app.request('/api/workspace/ask', {
         method: 'POST',
         headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
-        body: JSON.stringify({ question: 'What did turn2.log say?' }),
+        body: JSON.stringify({ threadId: firstThread.id, question: 'What did turn2.log say?' }),
       });
       expect(followUpRes.status).toBe(200);
       await orchestrator.workspaceAsksSettled();
@@ -1352,20 +1377,33 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       await orchestrator.workspaceAsksSettled();
       expect(seenRuns[4]!.toolless).toBe(true);
       expect(seenRuns[4]!.attachmentsDir).toBeUndefined();
-      expect(seenRuns[4]!.systemPrompt).toBe(WORKSPACE_ASK_BRIEFING);
+      expect(seenRuns[4]!.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING)).toBe(true);
     } finally {
       runners.claude = originalRunner;
     }
   });
 
-  it('migrates v95 workspace_ask_messages cleanly to v96 with attachments_json column', () => {
+  it('migrates v95 workspace_ask_messages cleanly through v96..v114 with attachments_json and thread_id', () => {
     const tmpDb = join(project, 'v95-migrate.db');
     const migrated = openDatabase(tmpDb);
     try {
-      // Simulate a v95 database before migrations 96..111 ran.
+      // Simulate a v95 database before migrations 96..114 ran.
       migrated.exec(`
+        DROP INDEX IF EXISTS workspace_ask_messages_by_thread; DROP TABLE IF EXISTS workspace_ask_messages;
+        DROP INDEX IF EXISTS workspace_ask_threads_by_updated; DROP TABLE IF EXISTS workspace_ask_threads;
+        CREATE TABLE workspace_ask_state (id INTEGER PRIMARY KEY CHECK (id = 1), lead_provider TEXT NOT NULL, lead_name TEXT NOT NULL, updated_at INTEGER NOT NULL);
+        CREATE TABLE workspace_ask_messages (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, role TEXT NOT NULL CHECK (role IN ('user', 'agent')), text TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('streaming', 'done', 'error', 'aborted')), error TEXT, routes_json TEXT, created_at INTEGER NOT NULL, duration_ms INTEGER, cost_usd REAL, input_tokens INTEGER, output_tokens INTEGER);
+        CREATE INDEX workspace_ask_messages_by_seq ON workspace_ask_messages(seq);
         INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at) VALUES (1, 'claude', 'Claude Code', 100);
         INSERT INTO workspace_ask_messages (id, seq, role, text, status, created_at) VALUES ('u1', 1, 'user', 'Hi', 'done', 100);
+        DROP INDEX IF EXISTS experience_digests_updated; DROP TABLE IF EXISTS experience_digests;
+        DROP INDEX IF EXISTS experience_dream_runs_started; DROP TABLE IF EXISTS experience_dream_runs;
+        DROP INDEX IF EXISTS experience_patterns_state; DROP TABLE IF EXISTS experience_patterns;
+        DROP INDEX IF EXISTS experience_skill_versions_skill; DROP TABLE IF EXISTS experience_skill_versions;
+        DROP INDEX IF EXISTS experience_skills_scope; DROP INDEX IF EXISTS experience_skills_state; DROP TABLE IF EXISTS experience_skills;
+        DROP INDEX IF EXISTS ops_audit_log_created; DROP TABLE IF EXISTS ops_audit_log;
+        DROP INDEX IF EXISTS inbound_channels_enabled; DROP TABLE IF EXISTS inbound_channels;
+        DROP INDEX IF EXISTS action_guard_rules_enabled; DROP TABLE IF EXISTS action_guard_rules;
         ALTER TABLE conversation_groups DROP COLUMN task_tech_depth;
         ALTER TABLE conversations DROP COLUMN tech_depth;
         ALTER TABLE project_ask_messages DROP COLUMN suggested_relays_json;
@@ -1377,7 +1415,6 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
         DROP TRIGGER IF EXISTS task_updated_group; ALTER TABLE conversation_groups DROP COLUMN task_extra_roots;
         ALTER TABLE side_follow_up_messages DROP COLUMN notices_json; ALTER TABLE side_follow_up_messages DROP COLUMN lang; ALTER TABLE side_follow_up_messages DROP COLUMN resumes;
         ALTER TABLE project_ask_messages DROP COLUMN notices_json; ALTER TABLE project_ask_messages DROP COLUMN lang; ALTER TABLE project_ask_messages DROP COLUMN resumes;
-        ALTER TABLE workspace_ask_messages DROP COLUMN notices_json; ALTER TABLE workspace_ask_messages DROP COLUMN lang; ALTER TABLE workspace_ask_messages DROP COLUMN resumes;
         DROP INDEX IF EXISTS background_jobs_status; DROP TABLE IF EXISTS background_jobs;
         DROP INDEX IF EXISTS memories_expires; ALTER TABLE memories DROP COLUMN expires_at; ALTER TABLE memories DROP COLUMN kind;
         DROP INDEX IF EXISTS expired_approvals_active; DROP TABLE IF EXISTS expired_approvals;
@@ -1397,7 +1434,6 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
         ALTER TABLE memories DROP COLUMN proposed_by; ALTER TABLE memories DROP COLUMN proposed_op;
         ALTER TABLE memories DROP COLUMN archived_at; ALTER TABLE memories DROP COLUMN terms_len;
         ALTER TABLE memories DROP COLUMN seq;
-        ALTER TABLE workspace_ask_messages DROP COLUMN attachments_json;
         ALTER TABLE project_ask_messages DROP COLUMN attachments_json;
         PRAGMA user_version = 95;
       `);
@@ -1408,12 +1444,14 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     try {
       const cols = reopened.prepare(`PRAGMA table_info(workspace_ask_messages)`).all() as { name: string }[];
       expect(cols.some((c) => c.name === 'attachments_json')).toBe(true);
-      const row = reopened.prepare('SELECT id, text, attachments_json FROM workspace_ask_messages WHERE id = ?').get('u1') as {
+      expect(cols.some((c) => c.name === 'thread_id')).toBe(true);
+      const row = reopened.prepare('SELECT id, thread_id, text, attachments_json FROM workspace_ask_messages WHERE id = ?').get('u1') as {
         id: string;
+        thread_id: string;
         text: string;
         attachments_json: string | null;
       };
-      expect(row).toEqual({ id: 'u1', text: 'Hi', attachments_json: null });
+      expect(row).toEqual({ id: 'u1', thread_id: 'default', text: 'Hi', attachments_json: null });
     } finally {
       reopened.close();
     }
@@ -1452,7 +1490,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     runners.claude = {
       provider: 'claude',
       async run(o) {
-        if (o.systemPrompt !== WORKSPACE_ASK_BRIEFING && o.systemPrompt !== WORKSPACE_ASK_FILES_BRIEFING) {
+        if (!o.systemPrompt?.startsWith(WORKSPACE_ASK_BRIEFING) && !o.systemPrompt?.startsWith(WORKSPACE_ASK_FILES_BRIEFING)) {
           return originalRunner.run(o);
         }
         const raw = JSON.stringify({ answer: 'Auth ok', routes: [] });
@@ -1728,7 +1766,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
     }
   });
 
-  it('startWorkspaceAsk with coachingStage clears prior Ask Lead history before starting the fresh coaching turn', async () => {
+  it('startWorkspaceAsk with coachingStage starts a fresh independent coaching thread without prior history while preserving earlier threads', async () => {
     const app = makeApp();
     settings.setDefaultCwd(project);
     const origRunner = runners.claude;
@@ -1746,7 +1784,7 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       },
     };
     try {
-      // Seed an earlier Ask Lead turn so the thread is non-empty.
+      // Seed an earlier Ask Lead turn so an existing thread is already persisted.
       const prev = store.appendWorkspaceAskTurn({
         question: 'Old unrelated history question',
         leadProvider: 'claude',
@@ -1757,9 +1795,9 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       if (prev.ok) {
         store.finishWorkspaceAskMessage(prev.agentMessageId, { status: 'done', text: 'Old reply', routes: [] });
       }
-      expect(orchestrator.workspaceAskThread().messages).toHaveLength(2);
+      expect(orchestrator.workspaceAskThreads()).toHaveLength(1);
 
-      // Launching stage coaching via POST /api/workspace/ask must wipe prior history and start cleanly at turn 1.
+      // Launching stage coaching via POST /api/workspace/ask creates a brand-new thread at turn 1 without wiping earlier threads.
       const res = await app.request('/api/workspace/ask', {
         method: 'POST',
         headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' },
@@ -1770,14 +1808,17 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       });
       expect(res.status).toBe(200);
       const started = (await res.json()) as WorkspaceAskThread;
+      expect(started.id).toBeTruthy();
+      expect(started.id).not.toBe(prev.ok ? prev.thread.id : '');
       expect(started.messages).toHaveLength(2);
       expect(started.messages[0]?.text).toBe('Guide me through Stage 1 (Brief with context)');
       expect(started.messages.some((m) => m.text.includes('Old unrelated history'))).toBe(false);
 
       await orchestrator.workspaceAsksSettled();
-      const finished = orchestrator.workspaceAskThread();
+      const finished = orchestrator.workspaceAskThread(started.id);
       expect(finished.messages).toHaveLength(2);
       expect(finished.messages[1]?.text).toBe('Fresh Stage 1 coaching starts here.');
+      expect(orchestrator.workspaceAskThreads()).toHaveLength(2);
       expect(seenPrompts).toHaveLength(1);
       expect(seenPrompts[0]).not.toContain('Old unrelated history');
       expect(seenPrompts[0]).toContain('"tools/guard"');
@@ -1786,6 +1827,431 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       expect(seenPrompts[0]).toContain('settings: "sessions"');
       expect(seenPrompts[0]).toContain('settings: "browsers"');
       expect(seenPrompts[0]).toContain('settings: "version"');
+    } finally {
+      runners.claude = origRunner;
+    }
+  });
+
+  it('supports multiple independent global Ask-the-Lead threads, concurrent runs, history isolation, per-thread SSE, and single-thread delete (idle & streaming)', async () => {
+    const app = makeApp();
+    const origRunner = runners.claude;
+    const seenPrompts: string[] = [];
+    let releaseSlow!: () => void;
+    const slowGate = new Promise<void>((r) => {
+      releaseSlow = r;
+    });
+    let enteredSlow!: () => void;
+    const slowEntered = new Promise<void>((r) => {
+      enteredSlow = r;
+    });
+    runners.claude = {
+      ...origRunner,
+      async run(req) {
+        seenPrompts.push(req.prompt);
+        if (req.prompt.includes('HOLD_SLOW_THREAD')) {
+          enteredSlow();
+          req.onEvent({ type: 'text', text: '{"answer": "Slow streaming answer' });
+          await new Promise<void>((resolve) => {
+            slowGate.then(resolve);
+            req.signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+          if (req.signal?.aborted) throw new AgentRunError('stopped', true);
+          const doneRaw = JSON.stringify({ answer: 'Slow streaming answer finished.', routes: [] });
+          req.onEvent({ type: 'text', text: doneRaw });
+          return { text: doneRaw, structured: { answer: 'Slow streaming answer finished.', routes: [] } };
+        }
+        const answer = req.prompt.includes('Thread Beta') ? 'Answer for Beta' : 'Answer for Alpha';
+        const raw = JSON.stringify({ answer, routes: [] });
+        req.onEvent({ type: 'text', text: raw });
+        return { text: raw, structured: { answer, routes: [] } };
+      },
+    };
+    try {
+      const postHeaders = { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en' };
+      // 1. Start Thread Alpha with an attachment.
+      const resA = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({
+          question: 'Thread Alpha question',
+          attachments: [{ name: 'alpha.txt', mimeType: 'text/plain', data: Buffer.from('alpha data').toString('base64') }],
+        }),
+      });
+      expect(resA.status).toBe(200);
+      const threadA = (await resA.json()) as WorkspaceAskThread;
+      expect(threadA.id).toBeTruthy();
+      await orchestrator.workspaceAsksSettled();
+      const alphaAtt = threadA.messages[0]!.attachments![0]!;
+      expect(existsSync(workspaceAskAttachmentPath(alphaAtt))).toBe(true);
+
+      // 2. Start Thread Beta independently (no threadId) -> isolated history, does not inherit Alpha's <previous_qa>.
+      const resB = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({
+          question: 'Thread Beta question',
+          attachments: [{ name: 'beta.txt', mimeType: 'text/plain', data: Buffer.from('beta data').toString('base64') }],
+        }),
+      });
+      expect(resB.status).toBe(200);
+      const threadB = (await resB.json()) as WorkspaceAskThread;
+      expect(threadB.id).toBeTruthy();
+      expect(threadB.id).not.toBe(threadA.id);
+      await orchestrator.workspaceAsksSettled();
+      const betaAtt = threadB.messages[0]!.attachments![0]!;
+      expect(seenPrompts[1]).not.toContain('\n<previous_qa>\n');
+      expect(seenPrompts[1]).not.toContain('Thread Alpha question');
+      expect(seenPrompts[1]).not.toContain('alpha.txt');
+
+      // 3. GET /api/workspace/asks lists both newest-first; GET /api/workspace/asks/:askId reads each (404 on unknown).
+      const listRes = await app.request('/api/workspace/asks', { headers: HOST });
+      expect(listRes.status).toBe(200);
+      const list = (await listRes.json()) as WorkspaceAskListItem[];
+      expect(list.map((th) => th.id)).toEqual([threadB.id, threadA.id]);
+      expect((await app.request(`/api/workspace/asks/${threadA.id}`, { headers: HOST })).status).toBe(200);
+      expect((await app.request('/api/workspace/asks/missing-thread', { headers: HOST })).status).toBe(404);
+      expect((await app.request('/api/workspace/asks/missing-thread/events', { headers: HOST })).status).toBe(404);
+      expect(
+        (
+          await app.request('/api/workspace/ask', {
+            method: 'POST',
+            headers: postHeaders,
+            body: JSON.stringify({ threadId: 'missing', question: 'Hi' }),
+          })
+        ).status,
+      ).toBe(404);
+
+      // 4. Start a slow third thread (Thread Gamma) and while Gamma is streaming, a follow-up on Thread Alpha STILL succeeds!
+      const resG = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ question: 'HOLD_SLOW_THREAD Gamma' }),
+      });
+      expect(resG.status).toBe(200);
+      const threadG = (await resG.json()) as WorkspaceAskThread;
+      await slowEntered;
+
+      // Subscribe to Thread Gamma's per-thread SSE stream and verify deleting Gamma while streaming aborts it cleanly & closes SSE.
+      let closedGammaSub = false;
+      const unsubGamma = orchestrator.subscribeWorkspaceAsk(() => {}, {
+        threadId: threadG.id,
+        onClose: () => {
+          closedGammaSub = true;
+        },
+      });
+
+      const followA = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ threadId: threadA.id, question: 'Follow-up on Alpha while Gamma streams' }),
+      });
+      expect(followA.status).toBe(200);
+      for (let i = 0; i < 40 && store.workspaceAskThreadById(threadA.id!)?.messages.at(-1)?.status === 'streaming'; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(store.workspaceAskThreadById(threadA.id!)?.messages.at(-1)?.status).toBe('done');
+      const askNotifsBeforeDelG = store.notifications().filter((n) => n.kind === 'workspaceAsk' || n.kind === 'workspaceAskError').length;
+
+      // Delete streaming Thread Gamma -> 200, aborts run, closes thread-scoped SSE, leaves Alpha & Beta intact,
+      // and never emits a late workspaceAsk/workspaceAskError notification after settling.
+      const delG = await app.request(`/api/workspace/asks/${threadG.id}`, { method: 'DELETE', headers: postHeaders });
+      expect(delG.status).toBe(200);
+      expect(closedGammaSub).toBe(true);
+      unsubGamma();
+      releaseSlow();
+      await orchestrator.workspaceAsksSettled();
+
+      expect(store.notifications().filter((n) => n.kind === 'workspaceAsk' || n.kind === 'workspaceAskError').length).toBe(
+        askNotifsBeforeDelG,
+      );
+      expect((await app.request(`/api/workspace/asks/${threadG.id}`, { headers: HOST })).status).toBe(404);
+      const afterDelG = (await (await app.request('/api/workspace/asks', { headers: HOST })).json()) as WorkspaceAskListItem[];
+      expect(afterDelG.map((th) => th.id).sort()).toEqual([threadA.id, threadB.id].sort());
+
+      // 5. Delete idle Thread Alpha -> removes ONLY Alpha's messages & alpha.txt, keeping Beta & beta.txt intact!
+      const delA = await app.request(`/api/workspace/asks/${threadA.id}`, { method: 'DELETE', headers: postHeaders });
+      expect(delA.status).toBe(200);
+      expect(existsSync(workspaceAskAttachmentPath(alphaAtt))).toBe(false);
+      expect(existsSync(workspaceAskAttachmentPath(betaAtt))).toBe(true);
+      expect((await app.request(`/api/workspace/asks/${threadA.id}`, { method: 'DELETE', headers: postHeaders })).status).toBe(404);
+
+      const finalList = (await (await app.request('/api/workspace/asks', { headers: HOST })).json()) as WorkspaceAskListItem[];
+      expect(finalList.map((th) => th.id)).toEqual([threadB.id]);
+
+      // 5b. Thread-scoped edit/retry/stop reject mismatched threadId with 404 and work on the owning thread.
+      const betaUserMsg = threadB.messages[0]!;
+      expect(
+        (
+          await app.request(`/api/workspace/asks/nonexistent-thread/messages/${betaUserMsg.id}`, {
+            method: 'PUT',
+            headers: postHeaders,
+            body: JSON.stringify({ question: 'Wrong thread edit' }),
+          })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await app.request(`/api/workspace/asks/nonexistent-thread/messages/${betaUserMsg.id}/retry`, {
+            method: 'POST',
+            headers: postHeaders,
+          })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await app.request('/api/workspace/asks/nonexistent-thread/stop', {
+            method: 'POST',
+            headers: postHeaders,
+          })
+        ).status,
+      ).toBe(404);
+
+      const editB = await app.request(`/api/workspace/asks/${threadB.id}/messages/${betaUserMsg.id}`, {
+        method: 'PUT',
+        headers: postHeaders,
+        body: JSON.stringify({ question: 'Thread Beta edited' }),
+      });
+      expect(editB.status).toBe(200);
+      await orchestrator.workspaceAsksSettled();
+      const afterEditB = store.workspaceAskThreadById(threadB.id!)!;
+      expect(afterEditB.messages[0]!.text).toBe('Thread Beta edited');
+      expect(afterEditB.messages[1]!.status).toBe('done');
+
+      // 5c. Multi-thread durable restart recovery: two concurrently streaming threads both resume on restart.
+      const m1 = store.appendWorkspaceAskTurn({
+        question: 'Interrupted multi 1',
+        leadProvider: 'claude',
+        leadName: 'Claude Code',
+        lang: 'en',
+      });
+      const m2 = store.appendWorkspaceAskTurn({
+        question: 'Interrupted multi 2',
+        leadProvider: 'claude',
+        leadName: 'Claude Code',
+        lang: 'en',
+      });
+      expect(m1.ok && m2.ok).toBe(true);
+      if (m1.ok && m2.ok) {
+        const storeRestart = new Store(db);
+        const orchRestart = new Orchestrator(storeRestart, new Hub(), settings, {
+          context: async () => ({ available: ['claude'], catalog: [], presets: storeRestart.listPresets() }),
+        });
+        orchRestart.retryWaitMs = () => 0;
+        await orchRestart.resumeInterrupted();
+        await orchRestart.workspaceAsksSettled();
+        expect(storeRestart.workspaceAskThreadById(m1.thread.id!)!.messages.at(-1)!.status).toBe('done');
+        expect(storeRestart.workspaceAskThreadById(m2.thread.id!)!.messages.at(-1)!.status).toBe('done');
+      }
+
+      // 6. Client pure helpers: open target, after-delete selection, delta isolation, merge, and per-thread seen/unread.
+      expect(workspaceAskOpenTarget(true, true)).toBe('streaming');
+      expect(workspaceAskOpenTarget(false, true)).toBe('latest');
+      expect(workspaceAskOpenTarget(false, false)).toBe('new');
+      expect(workspaceAskAfterDelete(true)).toBe('next');
+      expect(workspaceAskAfterDelete(false)).toBe('new');
+      expect(workspaceAskDeleteAllowed(true, false)).toBe(true);
+      expect(workspaceAskDeleteAllowed(false, false)).toBe(false);
+      expect(workspaceAskDeleteAllowed(true, true)).toBe(false);
+      expect(workspaceAskFollowUpAllowed(true, false, false, false)).toBe(true);
+      expect(workspaceAskFollowUpAllowed(false, false, false, false)).toBe(false);
+      expect(workspaceAskEditAllowed(true, true, false, false, false, true)).toBe(true);
+      expect(workspaceAskEditAllowed(true, false, false, false, false, true)).toBe(false);
+      expect(workspaceAskApplyDelta('streaming', true, true)).toBe(true);
+      expect(workspaceAskApplyDelta('streaming', false, true)).toBe(false);
+      expect(workspaceAskApplyDelta('done', true, true)).toBe(false);
+      expect(workspaceAskMergeMessage('done', 'streaming', false)).toBe('keep-prev');
+      expect(workspaceAskMergeMessage('streaming', 'streaming', true)).toBe('take-next-keep-prev-text');
+      expect(workspaceAskPillUnread(true, true, false)).toBe(true);
+      expect(workspaceAskPillUnread(true, true, true)).toBe(false);
+
+      const sampleItems: WorkspaceAskListItem[] = [
+        { id: 't2', question: 'Q2', status: 'done', turns: 1, createdAt: 20, updatedAt: 200 },
+        { id: 't1', question: 'Q1', status: 'streaming', turns: 2, createdAt: 10, updatedAt: 100 },
+      ];
+      expect(pickWorkspaceAskOpenId(sampleItems)).toBe('t1');
+      expect(pickWorkspaceAskOpenId([sampleItems[0]!])).toBe('t2');
+      expect(pickWorkspaceAskOpenId([])).toBeNull();
+      expect(pickWorkspaceAskAfterDelete(sampleItems, 't2')).toBe('t1');
+      expect(pickWorkspaceAskAfterDelete([sampleItems[0]!], 't2')).toBeNull();
+
+      const seen0 = parseWorkspaceAskSeen('not-json');
+      expect(seen0).toEqual({});
+      const seen1 = markWorkspaceAskSeenValue(seen0, 't2', 200);
+      expect(seen1).toEqual({ t2: 200 });
+      expect(isWorkspaceAskPillUnread(sampleItems[0]!, seen1, 't1')).toBe(false);
+      expect(isWorkspaceAskPillUnread({ ...sampleItems[0]!, updatedAt: 250 }, seen1, 't1')).toBe(true);
+      expect(isWorkspaceAskPillUnread({ ...sampleItems[0]!, updatedAt: 250 }, seen1, 't2')).toBe(false);
+
+      const thA: WorkspaceAskThread = {
+        id: 'tA',
+        leadProvider: 'claude',
+        leadName: 'Claude',
+        updatedAt: 10,
+        messages: [{ id: 'm1', seq: 1, role: 'agent', text: 'Hel', status: 'streaming', createdAt: 10 }],
+      };
+      // Cross-thread delta is ignored; matching thread delta updates text.
+      expect(applyWorkspaceAskDelta(thA, 'tB', 'm1', 'WRONG')).toBe(thA);
+      expect(applyWorkspaceAskDelta(thA, 'tA', 'm1', 'Hello')?.messages[0]?.text).toBe('Hello');
+      // Merging a different thread ID switches cleanly even with a smaller updatedAt.
+      const thB: WorkspaceAskThread = {
+        id: 'tB',
+        leadProvider: 'claude',
+        leadName: 'Claude',
+        updatedAt: 5,
+        messages: [{ id: 'm2', seq: 1, role: 'user', text: 'Other', status: 'done', createdAt: 5 }],
+      };
+      expect(mergeWorkspaceAskThread(thA, thB)).toBe(thB);
+
+      // Monotonic summary upsert never regresses a newer/terminal summary back to streaming,
+      // and workspaceAskThreadNeedsResync flags snapshots lagging behind the server thread list.
+      const doneList: WorkspaceAskListItem[] = [{ id: 'tA', question: 'Q', status: 'done', turns: 1, createdAt: 10, updatedAt: 50 }];
+      const staleStreaming: WorkspaceAskThread = {
+        id: 'tA',
+        leadProvider: 'claude',
+        leadName: 'Claude',
+        createdAt: 10,
+        updatedAt: 50,
+        messages: [
+          { id: 'u1', seq: 1, role: 'user', text: 'Q', status: 'done', createdAt: 10 },
+          { id: 'a1', seq: 2, role: 'agent', text: '', status: 'streaming', createdAt: 10 },
+        ],
+      };
+      expect(upsertWorkspaceAskSummary(doneList, staleStreaming)[0]!.status).toBe('done');
+      expect(workspaceAskThreadNeedsResync(staleStreaming, doneList[0])).toBe(true);
+      expect(
+        workspaceAskThreadNeedsResync(
+          { ...staleStreaming, messages: [staleStreaming.messages[0]!, { ...staleStreaming.messages[1]!, status: 'done' }] },
+          doneList[0],
+        ),
+      ).toBe(false);
+
+      // 7. HTTP SSE GET /api/workspace/asks/:askId/events isolates events from other threads and closes cleanly on delete.
+      const sseRes = await app.request(`/api/workspace/asks/${threadB.id}/events`, { headers: HOST });
+      expect(sseRes.status).toBe(200);
+      const sseReader = sseRes.body!.getReader();
+      const decoder = new TextDecoder();
+      const sseChunks: string[] = [];
+      const firstChunk = await sseReader.read();
+      expect(firstChunk.done).toBe(false);
+      sseChunks.push(decoder.decode(firstChunk.value, { stream: true }));
+      expect(sseChunks.join('')).toContain(threadB.id!);
+
+      // Start a brand-new unrelated thread C while listening to thread B's SSE -> B's stream ignores C's thread/delta events.
+      const resC = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ question: 'Unrelated Thread C' }),
+      });
+      expect(resC.status).toBe(200);
+      const threadC = (await resC.json()) as WorkspaceAskThread;
+      await orchestrator.workspaceAsksSettled();
+
+      // Deleting thread B closes its HTTP SSE stream cleanly (reader resolves { done: true }).
+      expect((await app.request(`/api/workspace/asks/${threadB.id}`, { method: 'DELETE', headers: postHeaders })).status).toBe(200);
+      let closed = false;
+      for (let i = 0; i < 20; i++) {
+        const next = await sseReader.read();
+        if (next.value) sseChunks.push(decoder.decode(next.value, { stream: true }));
+        if (next.done) {
+          closed = true;
+          break;
+        }
+      }
+      expect(closed).toBe(true);
+      const sseEvents = sseChunks
+        .join('')
+        .split('\n\n')
+        .map((frame) => frame.trim())
+        .filter((frame) => frame.startsWith('data: '))
+        .map((frame) => JSON.parse(frame.slice('data: '.length)) as { type: string; thread?: { id?: string }; threadId?: string });
+      expect(sseEvents.some((ev) => ev.type === 'thread' && ev.thread?.id === threadB.id)).toBe(true);
+      expect(sseEvents.some((ev) => ev.type === 'thread' && ev.thread?.id === threadC.id)).toBe(false);
+      expect(sseEvents.some((ev) => ev.type === 'delta' && ev.threadId === threadC.id)).toBe(false);
+
+      // 8. Legacy POST /api/workspace/ask/stop stops multiple concurrently streaming threads preserving EACH thread's own partial text
+      //    and emitting per-thread 'aborted' updates to every subscriber without cross-thread text corruption.
+      const heldReleases: Array<() => void> = [];
+      let enteredCount = 0;
+      let bothEntered!: () => void;
+      const bothReady = new Promise<void>((r) => {
+        bothEntered = r;
+      });
+      runners.claude = {
+        ...origRunner,
+        async run(req) {
+          const isOne = req.prompt.includes('CONCURRENT_STOP_ONE');
+          const partial = isOne ? 'Alpha partial text' : 'Beta partial text';
+          req.onEvent({ type: 'text', text: JSON.stringify({ answer: partial }).slice(0, -1) });
+          enteredCount++;
+          if (enteredCount >= 2) bothEntered();
+          await new Promise<void>((resolve) => {
+            heldReleases.push(resolve);
+            if (req.signal.aborted) return resolve();
+            req.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          throw new AgentRunError('aborted', true);
+        },
+      };
+
+      const stopRes1 = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ question: 'CONCURRENT_STOP_ONE' }),
+      });
+      const stopRes2 = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ question: 'CONCURRENT_STOP_TWO' }),
+      });
+      expect(stopRes1.status).toBe(200);
+      expect(stopRes2.status).toBe(200);
+      const stopTh1 = (await stopRes1.json()) as WorkspaceAskThread;
+      const stopTh2 = (await stopRes2.json()) as WorkspaceAskThread;
+      await bothReady;
+
+      const abortedSeen = new Set<string>();
+      const unsubStop1 = orchestrator.subscribeWorkspaceAsk(
+        (ev) => {
+          if (ev.type === 'thread' && ev.thread.messages.at(-1)?.status === 'aborted' && ev.thread.id) abortedSeen.add(ev.thread.id);
+        },
+        { threadId: stopTh1.id },
+      );
+      const unsubStop2 = orchestrator.subscribeWorkspaceAsk(
+        (ev) => {
+          if (ev.type === 'thread' && ev.thread.messages.at(-1)?.status === 'aborted' && ev.thread.id) abortedSeen.add(ev.thread.id);
+        },
+        { threadId: stopTh2.id },
+      );
+      try {
+        const legacyStop = await app.request('/api/workspace/ask/stop', { method: 'POST', headers: postHeaders });
+        expect(legacyStop.status).toBe(200);
+        for (const r of heldReleases) r();
+        await orchestrator.workspaceAsksSettled();
+
+        const afterStop1 = store.workspaceAskThreadById(stopTh1.id!)!;
+        const afterStop2 = store.workspaceAskThreadById(stopTh2.id!)!;
+        expect(afterStop1.messages.at(-1)!.status).toBe('aborted');
+        expect(afterStop2.messages.at(-1)!.status).toBe('aborted');
+        expect(afterStop1.messages.at(-1)!.text).toBe('Alpha partial text');
+        expect(afterStop2.messages.at(-1)!.text).toBe('Beta partial text');
+        expect(abortedSeen.has(stopTh1.id!)).toBe(true);
+        expect(abortedSeen.has(stopTh2.id!)).toBe(true);
+      } finally {
+        unsubStop1();
+        unsubStop2();
+      }
+
+      // Legacy DELETE /api/workspace/ask closes remaining thread-scoped SSE listeners cleanly.
+      let closedOnClear = false;
+      const unsubClear = orchestrator.subscribeWorkspaceAsk(() => {}, {
+        threadId: threadC.id,
+        onClose: () => {
+          closedOnClear = true;
+        },
+      });
+      expect((await app.request('/api/workspace/ask', { method: 'DELETE', headers: postHeaders })).status).toBe(200);
+      expect(closedOnClear).toBe(true);
+      unsubClear();
     } finally {
       runners.claude = origRunner;
     }

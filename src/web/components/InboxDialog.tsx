@@ -19,8 +19,10 @@ import {
   shouldMarkSuggestionsRead,
   type InboxTab,
 } from '../inbox';
-import { hashFor } from '../route';
+import { hashFor, revealAnchor } from '../route';
 import { scrollInContainer } from '../scroll';
+import { LEAD_ROWS } from '../settingsSearch';
+import { EXPERIENCE_CHANGED } from '../experience';
 import { relativeTime } from '../util';
 import { useDialog } from './useDialog';
 import { SUGGESTIONS_CHANGED, unseenIds } from '../suggestions';
@@ -241,6 +243,9 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
       } else if (ai.kind === 'brief' && ai.ref.conversationId) {
         window.dispatchEvent(new CustomEvent(OPEN_BRIEF, { detail: ai.ref.conversationId }));
       }
+    }
+    if (!opensElsewhere && ai.kind === 'skill-review') {
+      revealAnchor(LEAD_ROWS.experience);
     }
     onClose();
     onOpened();
@@ -570,6 +575,56 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
                                       }}
                                     >
                                       {t.longTerm.attentionDismiss}
+                                    </button>
+                                  </div>
+                                )}
+                                {ai.kind === 'skill-review' && ai.ref.distilledSkillId && (
+                                  <div className="button-row">
+                                    <button
+                                      type="button"
+                                      className="primary small-button"
+                                      disabled={busy}
+                                      onClick={async () => {
+                                        setBusy(true);
+                                        setError(undefined);
+                                        try {
+                                          await api.approveExperienceSkill(ai.ref.distilledSkillId!);
+                                          window.dispatchEvent(new Event(EXPERIENCE_CHANGED));
+                                          setAttention(await api.attention());
+                                          onChanged();
+                                        } catch (e) {
+                                          setError((e as Error).message);
+                                        } finally {
+                                          setBusy(false);
+                                        }
+                                      }}
+                                    >
+                                      {ai.ref.proposalKind === 'retire'
+                                        ? t.experience.inboxApproveRetire
+                                        : ai.ref.proposalKind === 'refine'
+                                          ? t.experience.inboxApproveRefine
+                                          : t.experience.inboxApprove}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="ghost small-button"
+                                      disabled={busy}
+                                      onClick={async () => {
+                                        setBusy(true);
+                                        setError(undefined);
+                                        try {
+                                          await api.declineExperienceSkill(ai.ref.distilledSkillId!);
+                                          window.dispatchEvent(new Event(EXPERIENCE_CHANGED));
+                                          setAttention(await api.attention());
+                                          onChanged();
+                                        } catch (e) {
+                                          setError((e as Error).message);
+                                        } finally {
+                                          setBusy(false);
+                                        }
+                                      }}
+                                    >
+                                      {t.experience.inboxDecline}
                                     </button>
                                   </div>
                                 )}

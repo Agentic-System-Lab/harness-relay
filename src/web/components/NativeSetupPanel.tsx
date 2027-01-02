@@ -64,7 +64,7 @@ function StateBadges({ item, still }: { item: ItemState; still?: boolean }) {
   );
 }
 
-/** Controlled draft for Settings → Members → Lead member → Agent config (saved with the Lead card's Save). */
+/** Controlled state for Settings → Members → Lead member → Agent config (auto-saved immediately by `LeadCard`). */
 export interface LeadNativeSetupDraft {
   off: NativePart[];
   items: NativeItemsOff;
@@ -76,11 +76,11 @@ export interface LeadNativeSetupDraft {
  * built-in tools, hooks, subagents, plugins, instruction and memory files), in a tab each, and what of
  * it Harness Relay's runs as that account — or, with `leadDraft`, only the lead member's runs — leave
  * out: each tab has a switch that leaves all of its kind out, and a box on each item the CLI can leave
- * out alone. On a member card each change saves immediately; inside the Lead member card it updates
- * the card's draft until Save. The CLI is asked only when the user clicks Ask: asking starts it briefly
- * (Claude Code runs SessionStart hooks; it and Codex start MCP servers), and someone may open this
- * section to turn off an MCP server precisely because starting it does harm. With something left out,
- * the server asks the CLI again the way Harness Relay starts it and marks what is then left out.
+ * out alone. On both member cards and the Lead member card, each change saves immediately. The CLI is
+ * asked only when the user clicks Ask: asking starts it briefly (Claude Code runs SessionStart hooks;
+ * it and Codex start MCP servers), and someone may open this section to turn off an MCP server precisely
+ * because starting it does harm. With something left out, the server asks the CLI again the way Harness
+ * Relay starts it and marks what is then left out.
  */
 export function NativeSetupPanel({
   provider,

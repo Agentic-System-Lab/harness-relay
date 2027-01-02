@@ -17,6 +17,7 @@
   },
   "include": [
     "src",
+    "eval",
     "test",
     "scripts",
     "e2e",

@@ -152,6 +152,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="../../eval/">Evals</a>
               <a href="../../pricing/">Pricing</a>
               <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
@@ -305,13 +306,14 @@
           <h3 id="members-lead">Lead member, per-task routing &amp; long-term memory</h3>
           <p>
             The <b>Lead member</b> card selects the default member, model, and reasoning effort used for background coordination,
-            followed by eight expandable rows saved together with the card's <b>Save</b> button:
+            followed by eight expandable rows that save automatically on every change:
           </p>
           <ul>
             <li><b>Agent config</b>: choose which native CLI features (MCP servers, skills, hooks, tools, instructions, memory, plugins, subagents) the lead member loads in its own runs.</li>
-            <li><b>Per-task model routing (optional)</b>: override the member or model individually for each of the ten background lead tasks (<a href="../agents/#lead-model-routing">see every task kind explained</a>). Leave any row empty to inherit the default lead member.</li>
+            <li><b>Per-task model routing (optional)</b>: override the member or model individually for each of the eleven background lead tasks (<a href="../agents/#lead-model-routing">see every task kind explained</a>; provider/model-specific prompt tuning follows the delegated member automatically, and you can compare models in <a href="../../eval/">Evals</a>). Leave any row empty to inherit the default lead member.</li>
             <li><b>Name new chats</b>: automatically title new conversations from their first message and sort them into your groups.</li>
             <li><b>Long-term memory</b>: separates <b>Memory settings</b> (read/write, folder review, automatic tidying, and folded <b>Advanced retrieval &amp; tidy options</b> for archived retention days (default 30, <code>RELAY_MEMORY_ARCHIVE_RETENTION_DAYS</code>), legacy keyword-only ranking (<code>RELAY_MEMORY_LEGACY_RANKING</code>), optional loopback-only local vector recall (<code>RELAY_MEMORY_EMBEDDING_*</code>), dry-run tidy previews, and tidy audit history) and a self-contained <b>Add a note</b> card (whose scope and kind apply only to the new note) from the <b>Search &amp; browse notes</b> section below, which provides state tabs, keyword search across text/scope/kind/ID, and dedicated <b>Filter by scope</b> and <b>Filter by kind</b> pickers.</li>
+            <li><b>Experience distillation</b>: periodically distills recurring workflows from chats, long-term memory, and (by default, independently toggleable) external CLI sessions into <b>on-demand</b> Global or Project-folder skills. New skills wait for approval in <b>Notifications → Needs attention</b>; unedited active skills auto-apply refinements and trigger tightening with version snapshots and one-click rollback, while user-edited skills never overwrite automatically.</li>
             <li><b>Suggestions to explore</b>: periodically suggest follow-up topics from your recent chats (and, on by default until unticked, your own outside CLI sessions).</li>
             <li><b>Focus reading</b>: fold verbose replies to their conclusions and summarize each round.</li>
             <li><b>Technical explanation depth</b>: choose whether members default to <b>Plain language first</b> (default; lead with outcomes and skip architecture quizzes), <b>Balanced</b>, or <b>Full technical details</b>; overridable per chat or per project.</li>
@@ -323,7 +325,7 @@
                 src="../../assets/media/docs/settings-lead-routing-en.webp"
                 width="1280"
                 height="900"
-                alt="Settings → Members → Lead member with Per-task model routing expanded, showing all ten task kinds with member and model selectors and a documentation link."
+                alt="Settings → Members → Lead member with Per-task model routing expanded, showing all eleven task kinds with member and model selectors and a documentation link."
                 loading="lazy"
               />
             </a>

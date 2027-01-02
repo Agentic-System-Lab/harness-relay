@@ -1999,9 +1999,11 @@ function PlanCard({
       className={`${plan.source ?? ''} ${awaiting ? 'awaiting' : ''}`}
       head={
         <header className="plan-head">
-          <Logo size={18} />
-          <strong>{fallback ? planHeadline(plan, t) : t.plan.title}</strong>
-          {!fallback && !plan.leadUnavailable && <span className="muted small">{t.plan.by(lead)}</span>}
+          <span className="plan-head-title">
+            <Logo size={18} />
+            <strong>{fallback ? planHeadline(plan, t) : t.plan.title}</strong>
+          </span>
+          {!fallback && !plan.leadUnavailable && <span className="muted small plan-head-by">{t.plan.by(lead)}</span>}
           {foldable && (
             <button type="button" className="route-choice plan-fold" aria-expanded onClick={() => setOpen(false)}>
               {t.plan.hideTeam}

@@ -54,6 +54,11 @@ describe('what a touch may do', () => {
     expect(swipeWay(start({ selecting: true }))).toBeUndefined();
     expect(swipeWay(start({ open: true, dialog: true }))).toBeUndefined();
   });
+
+  it('refuses swipe-to-open when allowOpen is false (e.g. Virtual Office), while still letting an open drawer close', () => {
+    expect(swipeWay(start({ allowOpen: false }))).toBeUndefined();
+    expect(swipeWay(start({ open: true, allowOpen: false }))).toBe('close');
+  });
 });
 
 describe('a box that scrolls sideways', () => {

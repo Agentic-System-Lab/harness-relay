@@ -220,6 +220,7 @@
               <a href="#faq">常見問題</a>
               <a href="#start">快速開始</a>
               <a href="docs/">教學文件</a>
+              <a href="eval/">評測</a>
               <a href="pricing/">價格方案</a>
               <a href="https://harnessrelay.substack.com/">部落格</a>
             </nav>
@@ -3297,8 +3298,9 @@
                   <ul class="more">
                     <li><b>分支對話</b>從側欄或指定回覆帶入對話紀錄，開一個可單獨分組的新議題，或在同一串對話下建立子分支。</li>
                     <li><b>釘選與拖曳排序</b>對話、群組與專案都能釘選在側邊欄最上方，並自由拖曳調整已釘選、專案、群組、群組／專案內對話與獨立對話的順序（觸控裝置可用 ⋯ 內的「上移」「下移」），在每個瀏覽器和手機上同步。</li>
-                    <li><b><a href="docs/projects/">專案</a></b>用專案把一個複雜任務拆成數個子任務（對話）一起做：需求還模糊時可先和首席成員對話釐清並直接於背景整理無損規格、檢視規劃假設與疑問，再共用目標、看板與跨任務訊息，預設每個任務完成即自動往下進行並自動套用任務調整建議（目標與需求規格仍先等你確認）；也能明確連結關聯專案以唯讀共享對外工作狀態帳本，並在跨專案關聯地圖上透過彼此的首席成員進行半自動跨專案溝通；還能從捲動時置頂同一列的醒目專案頁首（與「檔案」、「專案設定」並列，並附專案圖示）、卡關診斷與優先順序捷徑或專案訊息隨時唯讀問首席成員，送出即自動展開右側面板即時回答並支援情境範例、歷史切換與刪除問答串，不喚醒任何任務。對話移進移出前，會先告訴你會分享什麼。</li>
-                    <li><b>狀態一目了然、快速切換與快速問首席成員</b>側邊欄標示需要你決定、正在工作或有新回覆的對話；點「搜尋」可分區快速切換進行中、需要回覆與新回覆的對話，點「問首席成員」（支援文字與語音、嚴格唯讀）則能一次問用法與所有對話、自動任務、專案的進度，並一鍵導向對應頁面。切換到別的對話時，原本的對話會繼續執行。</li>
+                    <li><b><a href="docs/projects/">專案</a></b>用專案把一個複雜任務拆成數個子任務（對話）一起做：需求還模糊時可先和首席成員對話釐清並直接於背景整理無損規格、檢視規劃假設與疑問，再共用目標、看板、2.5D 虛擬辦公室分頁與跨任務訊息，預設每個任務完成即自動往下進行並自動套用任務調整建議（目標與需求規格仍先等你確認）；也能明確連結關聯專案以唯讀共享對外工作狀態帳本，並在跨專案關聯地圖上透過彼此的首席成員進行半自動跨專案溝通；還能從捲動時置頂同一列的醒目專案頁首（與「檔案」、「專案設定」並列，並附專案圖示）、卡關診斷與優先順序捷徑或專案訊息隨時唯讀問首席成員，送出即自動展開右側面板即時回答並支援情境範例、歷史切換與刪除問答串，不喚醒任何任務。對話移進移出前，會先告訴你會分享什麼。</li>
+                    <li><b><a href="docs/avatars/#virtual-office">2.5D Agent 虛擬辦公室</a></b>以與成員卡通原畫一致的手繪 2.5D 等距工作室，在統一空間裡俯瞰所有專案空間、群組空間與獨立對話室，並可隨時鑽入單一專案、單一群組或單一對話的專屬子空間（對話內也能直接展開即時工作室劇場）。</li>
+                    <li><b>狀態一目了然、快速切換與快速問首席成員</b>側邊欄標示需要你決定、正在工作或有新回覆的對話；點「搜尋」可分區快速切換進行中、需要回覆與新回覆的對話，點「問首席成員」（支援多則獨立問答、歷史切換與刪除問答串，並支援文字、檔案與語音且嚴格唯讀）則能一次問用法與所有對話、自動任務、專案的進度，並一鍵導向對應頁面。切換到別的對話時，原本的對話會繼續執行。</li>
                     <li><b>把對話或整個專案分享成連結</b>把單段對話（整段或到某則回覆為止）或整個專案——包含目標、靜態 SVG 任務依賴地圖、看板卡片、跨任務訊息、生效中的工作狀態帳本與各個任務的完整對話分頁——用你的 GitHub CLI 上傳成 secret gist（不含工具呼叫、思考過程或本機路徑）；設定頁列出所有連結，可以隨時移除。</li>
                     <li><b>通知與提示音</b>回覆完或成員需要你時，跳出通知並播放提示音；把 Harness Relay 加到手機主畫面後，手機鎖定了也收得到推播。側邊欄的鈴鐺會收著每一則。</li>
                   </ul>
@@ -3336,7 +3338,7 @@
                     <span class="more-group-count">6 項</span>
                   </summary>
                   <ul class="more">
-                    <li><b>會記住的首席成員</b>成員把之後的對話用得到的事記成記憶，你可以修改、釘選或擱置；首席成員也會從你的對話（以及你在 Harness Relay 以外自己使用寫程式 agent CLI 的對話，除非你取消勾選）主動提議值得探索的主題，先問過你，也記得你說沒興趣的。兩者預設開啟，都可以調整或關閉。首席成員也能有自己的代理設定，選擇它的 CLI 載入哪些項目（MCP 伺服器、skill、hook、工具、指示與記憶），不影響團隊成員：<a href="docs/agents/#lead-agent-config">自訂代理設定</a> · <a href="docs/agents/#long-term-memory">長期記憶</a> · <a href="docs/agents/#suggestions-to-explore">主動提議探索</a></li>
+                    <li><b>會記住的首席成員</b>成員把之後的對話用得到的事記成記憶，你可以修改、釘選或擱置；首席成員還會定期將重複出現的工作習慣濃縮成按需載入的全域或專案資料夾技能（新技能先送「需要你處理」確認，未編輯舊技能自動微調收窄觸發並附版本回滾），並從你的對話（以及你在 Harness Relay 以外自己使用寫程式 agent CLI 的對話，除非你取消勾選）主動提議值得探索的主題。這些都預設開啟，隨時可以調整或關閉。首席成員也能有自己的代理設定，選擇它的 CLI 載入哪些項目（MCP 伺服器、skill、hook、工具、指示與記憶），不影響團隊成員：<a href="docs/agents/#lead-agent-config">自訂代理設定</a> · <a href="docs/agents/#long-term-memory">長期記憶</a> · <a href="docs/agents/#experience-distillation">經驗沈澱</a> · <a href="docs/agents/#suggestions-to-explore">主動提議探索</a></li>
                     <li><b>它們自己的 subagent，由你決定</b>subagent 的步驟會收在啟動它的那一步底下。成員的程式有開關時，每個帳號都能關掉它自己的 subagent，或打開 Claude Code 與 Grok 的 workflow：<a href="docs/agents/#subagents">Subagent 與 workflow</a>。</li>
                     <li><b><a href="docs/tools/#runtime-limits">即時客製化執行上限</a></b>直接在「設定 → 進階」調整團隊人數上限、首席成員自動組隊上限、單回合安全逾時、團隊檢查自動修正次數、CLI 帳號上限與背景工作上限，儲存後立即生效，不必重新啟動伺服器。</li>
                     <li><b>在 app 裡登入</b>Anthropic Claude Code、OpenAI Codex、xAI Grok、Google Antigravity、GitHub Copilot 和 Meta Muse Code 都能在 app 裡登入，開源成員則設定模型來源，並可直接在卡片執行隔離唯讀的模型連線乾跑測試確認連線成功；成員自己載入的工具與設定，它允許時也能關掉。</li>
@@ -3520,7 +3522,7 @@
                       <a href="https://dev.meta.ai/products/muse-code/">Meta Muse Code</a>（<code>muse</code>）
                     </li>
                     <li>
-                      或開源的那幾個（測試過的版本）：<a href="https://www.npmjs.com/package/opencode-ai">OpenCode</a>（<code>opencode-ai</code> 1.19.6）、<a href="https://formulae.brew.sh/formula/block-goose-cli">Goose</a>（<code>block-goose-cli</code> 1.64.0）、<a href="https://www.npmjs.com/package/cline">Cline</a>（<code>cline</code> 3.0.77）、<a href="https://pypi.org/project/openhands/">OpenHands</a>（<code>openhands</code> 1.16.0）、<a href="https://www.npmjs.com/package/@earendil-works/pi-coding-agent">Pi</a>（<code>@earendil-works/pi-coding-agent</code> 1.11.0，需要 Node.js 22.19 以上），加上 OpenAI、Anthropic 或 xAI 的 API key，或你自己的端點。完全存取以外，它們在需要 Node.js 22.12 以上的沙箱中執行；在 Linux 上，這個沙箱還需要 <code>bubblewrap</code>、<code>socat</code> 與 <code>ripgrep</code>。
+                      或開源的那幾個（測試過的版本）：<a href="https://www.npmjs.com/package/opencode-ai">OpenCode</a>（<code>opencode-ai</code> 1.19.6）、<a href="https://formulae.brew.sh/formula/block-goose-cli">Goose</a>（<code>block-goose-cli</code> 1.64.0）、<a href="https://www.npmjs.com/package/cline">Cline</a>（<code>cline</code> 3.0.77）、<a href="https://pypi.org/project/openhands/">OpenHands</a>（<code>openhands</code> 1.16.0）、<a href="https://www.npmjs.com/package/@earendil-works/pi-coding-agent">Pi</a>（<code>@earendil-works/pi-coding-agent</code> 1.12.0，需要 Node.js 22.19 以上），加上 OpenAI、Anthropic 或 xAI 的 API key，或你自己的端點。完全存取以外，它們在需要 Node.js 22.12 以上的沙箱中執行；在 Linux 上，這個沙箱還需要 <code>bubblewrap</code>、<code>socat</code> 與 <code>ripgrep</code>。
                     </li>
                     <li><a href="https://git-scm.com/downloads">Git</a>，編輯與平行模式需要。其他都不用裝：app 自己帶著執行所需的一切</li>
                   </ul>

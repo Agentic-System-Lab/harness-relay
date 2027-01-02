@@ -399,9 +399,18 @@ describe("the landing page's team design in its preview", () => {
     expect(rule('html:not(.js) .app-mock-plan-toggle')).toContain('display: none;');
     // Open unless folded: the card hides only while planning or folded.
     expect(css).toMatch(/\.app-mock-plan\.is-planning \.app-mock-plan-card,\n\.app-mock-plan\.is-folded \.app-mock-plan-card,/);
-    // Its buttons are 44px to tap on a touch screen.
+    // Its buttons are 44px to tap on a touch screen (top-right Hide extends its reach via ::after).
     const coarse = css.slice(css.indexOf('@media (pointer: coarse) {', css.indexOf('.app-mock-plan-line {')));
-    expect(coarse.slice(0, coarse.indexOf('\n}\n'))).toMatch(/\.app-mock-plan-toggle \{\n {4}min-height: 44px;/);
+    const coarseBlock = coarse.slice(0, coarse.indexOf('\n}\n'));
+    expect(coarseBlock).toMatch(/\.app-mock-plan-toggle \{\n {4}min-height: 44px;/);
+    expect(coarseBlock).toContain('.app-mock-plan-head .app-mock-plan-toggle::after');
+    expect(coarseBlock).toContain('height: 44px;');
+    // Expanded card keeps Hide/收合 pinned to the top-right corner on every width.
+    expect(rule('.app-mock-plan-card')).toContain('container-name: mock-plan-card;');
+    expect(rule('.app-mock-plan-head')).toContain('display: grid;');
+    expect(rule('.app-mock-plan-head .app-mock-plan-toggle')).toContain('grid-row: 1;');
+    expect(rule('.app-mock-plan-head .app-mock-plan-toggle')).toContain('justify-self: end;');
+    expect(css).toContain('@container mock-plan-card (max-width: 520px)');
   });
 
   it('keeps the preview inside its box on a phone: every grid in it shrinks to the box', () => {

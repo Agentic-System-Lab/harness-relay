@@ -5,6 +5,7 @@
 import { createReadStream, statSync, type Stats } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
+import { EVAL_RESULTS_FINAL_DIR, EVAL_RESULTS_RAW_DIR, listSavedResults } from '../eval/results';
 
 const repo = resolve(import.meta.dirname, '..');
 const siteDir = join(repo, 'site');
@@ -15,6 +16,7 @@ const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.webp': 'image/webp',
@@ -51,6 +53,26 @@ const server = createServer((req, res) => {
     path = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname);
   } catch {
     return notFound(res);
+  }
+
+  if (path === '/eval/results/index.json') {
+    const body = JSON.stringify({ files: listSavedResults() });
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+    return res.end(body);
+  }
+  if (path.startsWith('/eval/results/final/') || path.startsWith('/eval/results/raw/')) {
+    const isFinal = path.startsWith('/eval/results/final/');
+    const rel = path.slice(isFinal ? '/eval/results/final/'.length : '/eval/results/raw/'.length);
+    const base = isFinal ? EVAL_RESULTS_FINAL_DIR : EVAL_RESULTS_RAW_DIR;
+    const resultFile = rel.endsWith('.json') ? inside(base, rel) : null;
+    const resultInfo = resultFile ? stat(resultFile) : null;
+    if (!resultFile || !resultInfo?.isFile()) return notFound(res);
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': resultInfo.size,
+      'Cache-Control': 'no-cache',
+    });
+    return createReadStream(resultFile).pipe(res);
   }
 
   let file = path.startsWith('/media/') ? inside(mediaDir, path.slice('/media/'.length)) : inside(siteDir, path.slice(1));
@@ -98,6 +120,6 @@ const server = createServer((req, res) => {
 
 server.listen(port, '127.0.0.1', () => {
   console.log(
-    `Landing page preview: http://127.0.0.1:${port}/  (繁體中文: http://127.0.0.1:${port}/zh-TW/; docs: http://127.0.0.1:${port}/docs/)`,
+    `Landing page preview: http://127.0.0.1:${port}/  (繁體中文: http://127.0.0.1:${port}/zh-TW/; docs: http://127.0.0.1:${port}/docs/; eval: http://127.0.0.1:${port}/eval/)`,
   );
 });

@@ -22,18 +22,32 @@ import {
 } from '../src/shared/types';
 import { validateAgents, validateLead } from '../src/server/validate';
 import {
+  autoSaveCanActOnSaved,
+  autoSaveDisablesInputs,
+  autoSaveInFlight,
+  autoSaveSettled,
+  autoSaveShowsRetry,
+  autoSaveStep,
+  cardShowsManualSaveButton,
+} from '../src/web/autoSave';
+import {
   changes,
   draftWith,
   initialLeadNative,
+  isValidMemoryEmbedding,
   leadCardShown,
   leadConfigurable,
   leadNativeCounts,
+  leadSettingsPatch,
   leadUpdate,
+  memorySettingsPatch,
   routingDraftWith,
   routingWithModel,
   routingWithProvider,
+  suggestionSettingsPatch,
   switchLeadNative,
   toggleLeadNative,
+  type LeadCardSettingsSnapshot,
 } from '../src/web/leadCard';
 
 const dirs: string[] = [];
@@ -532,5 +546,294 @@ describe('lead-only agent config (native overrides)', () => {
     expect(d2).toEqual({});
     // Clearing an unsaved row leaves the draft empty.
     expect(routingDraftWith(saved, {}, 'review', null)).toEqual({});
+  });
+});
+
+describe('immediate auto-save state machine and Lead/Memory/Suggestions patch builders', () => {
+  it('computes minimal leadSettingsPatch for lead, routing, and toggle changes', () => {
+    const base: LeadCardSettingsSnapshot = {
+      lead: { provider: 'claude', model: 'claude-sonnet-4-6' },
+      leadByKind: { tidy: { provider: 'claude', model: 'claude-haiku-4-5' } },
+      chatTitles: true,
+      focusReading: true,
+      techDepth: 'plain',
+      coachingMode: true,
+    };
+    expect(leadSettingsPatch(base, { ...base })).toBeUndefined();
+
+    // Changing only chatTitles sends only chatTitles.
+    expect(leadSettingsPatch(base, { ...base, chatTitles: false })).toEqual({ chatTitles: false });
+
+    // Changing lead sends full leadUpdate with explicit native: null when cleared.
+    expect(leadSettingsPatch(base, { ...base, lead: { provider: 'codex' } })).toEqual({
+      lead: { provider: 'codex', native: null },
+    });
+
+    // Clearing a per-task routing entry sends null for that kind; adding another sends the new entry.
+    expect(
+      leadSettingsPatch(base, {
+        ...base,
+        leadByKind: { design: { provider: 'grok', model: 'grok-4' } },
+      }),
+    ).toEqual({
+      leadByKind: {
+        tidy: null,
+        design: { provider: 'grok', model: 'grok-4' },
+      },
+    });
+
+    // Changing techDepth, focusReading, and coachingMode together sends only those changed keys.
+    expect(
+      leadSettingsPatch(base, {
+        ...base,
+        focusReading: false,
+        techDepth: 'technical',
+        coachingMode: false,
+      }),
+    ).toEqual({
+      focusReading: false,
+      techDepth: 'technical',
+      coachingMode: false,
+    });
+  });
+
+  it('validates memory embeddings client-side and allows turning embeddings off even when URL/model is half-edited', () => {
+    expect(
+      isValidMemoryEmbedding({
+        enabled: true,
+        provider: 'ollama',
+        baseUrl: 'http://127.0.0.1:11434',
+        model: 'nomic-embed-text',
+      }),
+    ).toBe(true);
+    expect(
+      isValidMemoryEmbedding({
+        enabled: true,
+        provider: 'openai-local',
+        baseUrl: 'https://localhost:8080/v1',
+        model: 'text-embedding-3-small',
+      }),
+    ).toBe(true);
+    expect(
+      isValidMemoryEmbedding({
+        enabled: true,
+        provider: 'ollama',
+        baseUrl: 'https://example.com',
+        model: 'nomic-embed-text',
+      }),
+    ).toBe(false);
+    expect(
+      isValidMemoryEmbedding({
+        enabled: true,
+        provider: 'ollama',
+        baseUrl: 'http://127.0.0.1:abc',
+        model: 'nomic-embed-text',
+      }),
+    ).toBe(false);
+    expect(
+      isValidMemoryEmbedding({
+        enabled: true,
+        provider: 'ollama',
+        baseUrl: 'http://127.0.0.1:11434',
+        model: '   ',
+      }),
+    ).toBe(false);
+
+    const saved = {
+      enabled: true,
+      review: false,
+      autoTidy: true,
+      archiveRetentionDays: 30,
+      legacyRanking: false,
+      embedding: {
+        enabled: true,
+        provider: 'ollama' as const,
+        baseUrl: 'http://127.0.0.1:11434',
+        model: 'nomic-embed-text',
+      },
+    };
+    expect(memorySettingsPatch(saved, { ...saved })).toEqual({
+      patch: {},
+      valid: true,
+      changed: false,
+      embeddingInvalid: false,
+      retentionInvalid: false,
+    });
+    expect(memorySettingsPatch(saved, { ...saved, archiveRetentionDays: 45 })).toEqual({
+      patch: { archiveRetentionDays: 45 },
+      valid: true,
+      changed: true,
+      embeddingInvalid: false,
+      retentionInvalid: false,
+    });
+    // Empty or out-of-range raw archiveRetentionDays never coerces to 0 and never dispatches.
+    expect(memorySettingsPatch(saved, { ...saved }, { archiveRetentionRaw: '' })).toEqual({
+      patch: {},
+      valid: false,
+      changed: true,
+      embeddingInvalid: false,
+      retentionInvalid: true,
+    });
+    expect(memorySettingsPatch(saved, { ...saved }, { archiveRetentionRaw: '400' })).toEqual({
+      patch: {},
+      valid: false,
+      changed: true,
+      embeddingInvalid: false,
+      retentionInvalid: true,
+    });
+    expect(memorySettingsPatch(saved, { ...saved }, { archiveRetentionRaw: '45' })).toEqual({
+      patch: { archiveRetentionDays: 45 },
+      valid: true,
+      changed: true,
+      embeddingInvalid: false,
+      retentionInvalid: false,
+    });
+    // Half-edited invalid URL while enabled blocks saving embedding without spamming HTTP 400.
+    expect(
+      memorySettingsPatch(saved, {
+        ...saved,
+        embedding: { ...saved.embedding, baseUrl: 'http://127.0.0.1:abc' },
+      }),
+    ).toEqual({ patch: {}, valid: false, changed: true, embeddingInvalid: true, retentionInvalid: false });
+    // An invalid embedding draft never silently blocks unrelated valid memory switches from saving.
+    const withInvalidAndToggle = {
+      ...saved,
+      review: true,
+      embedding: { ...saved.embedding, baseUrl: 'http://192.168.1.50:11434' },
+    };
+    expect(memorySettingsPatch(saved, withInvalidAndToggle)).toEqual({
+      patch: { review: true },
+      valid: true,
+      changed: true,
+      embeddingInvalid: true,
+      retentionInvalid: false,
+    });
+    // Once the server confirms `{ review: true }`, re-evaluating leaves only the invalid embedding (stops cleanly, preserves draft).
+    expect(memorySettingsPatch({ ...saved, review: true }, withInvalidAndToggle)).toEqual({
+      patch: {},
+      valid: false,
+      changed: true,
+      embeddingInvalid: true,
+      retentionInvalid: false,
+    });
+    // Turning embedding off falls back to the saved valid loopback URL/model so disabling always succeeds...
+    const disabledWithBadUrl = {
+      ...saved,
+      embedding: { ...saved.embedding, enabled: false, baseUrl: 'not-a-url', model: '' },
+    };
+    const disableEval = memorySettingsPatch(saved, disabledWithBadUrl);
+    expect(disableEval).toEqual({
+      patch: {
+        embedding: {
+          enabled: false,
+          provider: 'ollama',
+          baseUrl: 'http://127.0.0.1:11434',
+          model: 'nomic-embed-text',
+        },
+      },
+      valid: true,
+      changed: true,
+      embeddingInvalid: false,
+      retentionInvalid: false,
+    });
+    // ...and once the server returns that disabled fallback, re-evaluating against the still-unreplaced local draft
+    // reaches a fixed point (`changed: false`) so auto-save settles to idle instead of looping infinitely.
+    const serverAfterDisable = { ...saved, embedding: disableEval.patch.embedding! };
+    expect(memorySettingsPatch(serverAfterDisable, disabledWithBadUrl)).toEqual({
+      patch: {},
+      valid: true,
+      changed: false,
+      embeddingInvalid: false,
+      retentionInvalid: false,
+    });
+    expect(
+      suggestionSettingsPatch({ enabled: true, autoExplore: false, outside: true }, { enabled: true, autoExplore: true, outside: true }),
+    ).toEqual({
+      patch: { autoExplore: true },
+      changed: true,
+    });
+  });
+
+  it('serializes rapid edits, never clobbers invalid/newer drafts, and bounds failures with explicit retry', () => {
+    expect(cardShowsManualSaveButton('lead')).toBe(false);
+    expect(cardShowsManualSaveButton('limits')).toBe(false);
+    expect(autoSaveDisablesInputs('saving')).toBe(false);
+
+    // 1. Valid edit from idle dispatches immediately.
+    const s1 = autoSaveStep('idle', { kind: 'edit', valid: true, changed: true });
+    expect(s1).toEqual({
+      phase: 'saving',
+      dispatch: true,
+      showSaved: false,
+      clearError: true,
+      showError: false,
+      syncDraftFromServer: false,
+    });
+    expect(autoSaveInFlight(s1.phase)).toBe(true);
+    expect(autoSaveCanActOnSaved(s1.phase, false)).toBe(false);
+
+    // 2. Rapid second edit while in-flight coalesces into saving-dirty without concurrent dispatch.
+    const s2 = autoSaveStep(s1.phase, { kind: 'edit', valid: true, changed: true });
+    expect(s2.phase).toBe('saving-dirty');
+    expect(s2.dispatch).toBe(false);
+
+    // 3. First response returns while second edit still differs: immediately drains without showing Saved or clobbering.
+    const s3 = autoSaveStep(s2.phase, { kind: 'response-ok', stillChanged: true, valid: true });
+    expect(s3).toEqual({
+      phase: 'saving',
+      dispatch: true,
+      showSaved: false,
+      clearError: true,
+      showError: false,
+      syncDraftFromServer: false,
+    });
+
+    // 4. Second response settles: idle, shows Saved, allows syncDraftFromServer and saved-state actions.
+    const s4 = autoSaveStep(s3.phase, { kind: 'response-ok', stillChanged: false, valid: true });
+    expect(s4).toEqual({
+      phase: 'idle',
+      dispatch: false,
+      showSaved: true,
+      clearError: true,
+      showError: false,
+      syncDraftFromServer: true,
+    });
+    expect(autoSaveSettled(s4.phase)).toBe(true);
+    expect(autoSaveCanActOnSaved(s4.phase, false)).toBe(true);
+
+    // 5. Invalid edit while in-flight followed by response-ok does NOT clobber the invalid draft and does NOT say Saved.
+    const s5 = autoSaveStep('saving', { kind: 'edit', valid: false, changed: true });
+    expect(s5.phase).toBe('saving');
+    expect(s5.dispatch).toBe(false);
+    const s6 = autoSaveStep(s5.phase, { kind: 'response-ok', stillChanged: true, valid: false });
+    expect(s6).toEqual({
+      phase: 'idle',
+      dispatch: false,
+      showSaved: false,
+      clearError: true,
+      showError: false,
+      syncDraftFromServer: false,
+    });
+
+    // 6. Failure from saving stops in failed (no loop) and shows Retry; Retry re-dispatches once.
+    const sErr = autoSaveStep('saving', { kind: 'response-err', stillChanged: true, valid: true });
+    expect(sErr).toEqual({
+      phase: 'failed',
+      dispatch: false,
+      showSaved: false,
+      clearError: false,
+      showError: true,
+      syncDraftFromServer: false,
+    });
+    expect(autoSaveShowsRetry(sErr.phase)).toBe(true);
+    expect(autoSaveShowsRetry('idle')).toBe(false);
+    const sRetry = autoSaveStep(sErr.phase, { kind: 'retry', valid: true, changed: true });
+    expect(sRetry.phase).toBe('saving');
+    expect(sRetry.dispatch).toBe(true);
+
+    // 7. Failure from saving-dirty tries the newer edit once (transitions to saving, consuming dirty).
+    const sDirtyErr = autoSaveStep('saving-dirty', { kind: 'response-err', stillChanged: true, valid: true });
+    expect(sDirtyErr.phase).toBe('saving');
+    expect(sDirtyErr.dispatch).toBe(true);
   });
 });

@@ -113,6 +113,7 @@ import {
 const SettingsPage = lazyPart(() => import('./components/SettingsPage').then((m) => m.SettingsPage));
 const TaskBoard = lazyPart(() => import('./components/TaskBoard').then((m) => m.TaskBoard));
 const ProjectsMapView = lazyPart(() => import('./components/ProjectsMapView').then((m) => m.ProjectsMapView));
+const VirtualOfficePage = lazyPart(() => import('./components/VirtualOfficePage').then((m) => m.VirtualOfficePage));
 const Onboarding = lazyPart(() => import('./components/Onboarding').then((m) => m.Onboarding));
 const ReportDialog = lazyPart(() => import('./components/ReportDialog').then((m) => m.ReportDialog));
 const SandboxSetupDialog = lazyPart(() => import('./components/SandboxSetupDialog').then((m) => m.SandboxSetupDialog));
@@ -300,10 +301,18 @@ function RelayApp() {
     setTourOpen(false);
     setTourStart(pendingTour());
   };
+  const coachingReqSeqRef = useRef(0);
+  const applyCoachingSnapshot = useCallback((snap: CoachingSnapshot | null) => {
+    coachingReqSeqRef.current += 1;
+    if (snap) setCoachingSnapshot(snap);
+  }, []);
   const refreshCoaching = useCallback(() => {
+    const seq = ++coachingReqSeqRef.current;
     api
       .coaching()
-      .then((snap) => setCoachingSnapshot(snap))
+      .then((snap) => {
+        if (seq === coachingReqSeqRef.current) setCoachingSnapshot(snap);
+      })
       .catch(() => undefined);
   }, []);
   const startCoachingPlaybook = useCallback((playbook: CoachingPlaybookId) => {
@@ -393,7 +402,7 @@ function RelayApp() {
   const [settingsReturn, setSettingsReturn] = useState<SettingsReturn>();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   useEffect(() => {
-    if (route.page === 'home' || route.page === 'settings' || route.page === 'new') refreshCoaching();
+    if (route.page === 'home' || route.page === 'settings') refreshCoaching();
   }, [route.page, conversations.length, refreshCoaching]);
   /** The chats waiting for the user's decision: the menu button says so while the drawer is closed (10.6). */
   const deciding = conversations.filter((c) => c.waiting).length;
@@ -408,8 +417,9 @@ function RelayApp() {
   const [newGroupToken, setNewGroupToken] = useState(0);
   /** Chat whose right-hand meeting panel (and optionally summary modal) should open on arrival. */
   const [openMeetingChat, setOpenMeetingChat] = useState<{ id: string; summarize?: boolean; token: number }>();
-  // A swipe right opens the drawer, a swipe left closes it; a wide screen closes it.
-  useSidebarDrawer(sidebarOpen, setSidebarOpen);
+  // A swipe right opens the drawer (disabled on Virtual Office so touch panning never opens it),
+  // a swipe left closes it, and a wide screen closes it.
+  useSidebarDrawer(sidebarOpen, setSidebarOpen, { allowOpen: route.page !== 'office' });
   /** Wide screens: the sidebar is collapsed (remembered in this browser). */
   const [collapsed, setCollapsedState] = useState(readCollapsed);
   const mobile = isIos(navigator) || /Android/.test(navigator.userAgent);
@@ -1247,6 +1257,8 @@ function RelayApp() {
                 setError={setChatError}
                 providers={providers}
                 catalog={catalog}
+                coachingSnapshot={coachingSnapshot}
+                onCoachingLoaded={applyCoachingSnapshot}
                 onCreated={(conv) => {
                   setChatDraft(emptyChatDraft);
                   showCreated('new', conv.id);
@@ -1314,6 +1326,7 @@ function RelayApp() {
                   pendingLedgerId={route.pendingLedgerId}
                   conversations={conversations}
                   groups={groups}
+                  providers={providers}
                   seen={seen ?? {}}
                   pinned={(() => {
                     const g = groups.find((x) => x.id === route.id);
@@ -1328,6 +1341,11 @@ function RelayApp() {
             {route.page === 'projectsMap' && (
               <Deferred inPage>
                 <ProjectsMapView onChanged={refreshConversations} />
+              </Deferred>
+            )}
+            {route.page === 'office' && (
+              <Deferred inPage>
+                <VirtualOfficePage scope={route.scope} conversations={conversations} groups={groups} providers={providers} />
               </Deferred>
             )}
             {route.page === 'settings' && (

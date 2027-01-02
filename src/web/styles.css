@@ -164,7 +164,8 @@ button {
   cursor: pointer;
 }
 
-button:disabled {
+button:disabled,
+select:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -368,10 +369,10 @@ p {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   font-weight: 700;
-  font-size: 16px;
-  padding: 2px 6px;
+  font-size: 15.5px;
+  padding: 2px 2px;
 }
 
 .conv-dots,
@@ -397,8 +398,9 @@ p {
 .brand-home {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
+  white-space: nowrap;
   text-decoration: none;
   border-radius: 8px;
 }
@@ -1347,13 +1349,24 @@ p {
   display: none;
 }
 
-/* The notification inbox's bell, then the collapse button, at the row's end (the bell alone on a phone). */
+/* The notification inbox's bell, the Virtual Office icon, then the collapse button at the row's end. */
 .brand .inbox-button {
   margin-left: auto;
 }
 
+.brand .inbox-button + .sidebar-office-btn,
+.brand .sidebar-office-btn + .collapse-sidebar,
 .brand .inbox-button + .collapse-sidebar {
-  margin-left: -6px;
+  margin-left: -4px;
+}
+
+.sidebar-office-btn {
+  text-decoration: none;
+}
+
+.sidebar-office-btn[aria-current='page'] {
+  color: var(--text);
+  background: var(--surface-2);
 }
 
 .inbox-button {
@@ -2554,12 +2567,6 @@ p {
   white-space: nowrap;
 }
 
-/* Narrower buttons in a member card (290px at its narrowest), so more of each label fits. */
-.agent-card .segmented button {
-  padding-left: 6px;
-  padding-right: 6px;
-}
-
 .segmented button.on {
   background: var(--bg);
   color: var(--accent, var(--text));
@@ -2571,15 +2578,12 @@ p {
   color: var(--danger);
 }
 
-/* A choice of CLI (nine of them, `CliPicker`), of a schedule's kind (five, `.schedule-kinds`), of the
-   permission level (four in a chat, `.levels`) or of voice input's language (four, `.voice-languages`),
-   and the states long-term memory's notes and the suggestions to explore are listed by (three each, in
-   the lead member's card, `.memory-list-head`): one row, each name whole, that scrolls sideways where it
-   does not fit (a 320px phone); the chosen CLI is scrolled into view. */
-.segmented.cli-picker,
+/* A choice of a schedule's kind (five, `.schedule-kinds`), of the permission level (four in a chat,
+   `.levels`), and the states long-term memory's notes and the suggestions to explore are listed by
+   (three each, in the lead member's card, `.memory-list-head`): one row, each name whole, that scrolls
+   sideways where it does not fit (a 320px phone); the chosen item is scrolled into view. */
 .segmented.schedule-kinds,
 .segmented.levels,
-.segmented.voice-languages,
 .memory-list-head .segmented {
   max-width: 100%;
   overflow-x: auto;
@@ -2589,18 +2593,64 @@ p {
 }
 
 /* Spread over the row where they fit, never narrower than their names. */
-.segmented.cli-picker button,
 .segmented.schedule-kinds button,
 .segmented.levels button,
-.segmented.voice-languages button,
 .memory-list-head .segmented button {
   flex: 1 0 auto;
   scroll-snap-align: start;
 }
 
-.segmented.cli-picker button.paused:disabled {
+/* Native dropdown pickers used across every viewport size (CLI picker, Tool library shared memory
+   scope, and Voice input recognition language): zero horizontal overflow, uniform appearance, and
+   44px touch targets on coarse pointers. */
+.cli-picker-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.cli-picker-dot {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent, var(--text));
+  pointer-events: none;
+}
+
+.cli-picker-dot.all {
+  background: var(--muted);
+}
+
+.cli-picker-wrap:has(select:disabled) .cli-picker-dot,
+.team-fieldset:disabled .cli-picker-dot {
   opacity: 0.45;
-  cursor: not-allowed;
+}
+
+select.cli-picker {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding-left: 26px;
+}
+
+select.voice-languages {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+@media (pointer: coarse) {
+  select.cli-picker,
+  select.voice-languages,
+  select.memory-scopes {
+    min-height: 44px;
+  }
 }
 
 .segmented.wide {
@@ -2613,19 +2663,19 @@ p {
    below its label so adjacent labels cannot collide), and wrap text inside a button only when that
    single label is wider than the entire row (e.g. English labels on a 320px phone). Use :where()
    so .segmented.wide keeps its 440px desktop cap and @media (pointer: coarse) min-width: 44px wins. */
-.voice-row :where(.segmented:not(.voice-languages)),
+.voice-row :where(.segmented),
 .custom-acp-auth-field :where(.segmented) {
   max-width: 100%;
 }
 
-.voice-row :where(.segmented:not(.voice-languages)),
+.voice-row :where(.segmented),
 .custom-acp-auth-field :where(.segmented),
 .segmented.wide:where(:not(.levels):not(.schedule-kinds)) {
   flex-wrap: wrap;
   min-width: 0;
 }
 
-.voice-row :where(.segmented:not(.voice-languages)) button,
+.voice-row :where(.segmented) button,
 .custom-acp-auth-field :where(.segmented) button,
 .segmented.wide:where(:not(.levels):not(.schedule-kinds)) button {
   flex: 1 0 auto;
@@ -8044,6 +8094,23 @@ details.sub summary {
   flex-wrap: wrap;
 }
 
+.plan-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 24px;
+}
+
+.plan-head-title > svg {
+  flex: none;
+}
+
+.plan-head-title > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Its muted words beside the title ("Checked before applying: the folder with @X's result in it") wrap,
    a long name too. */
 .plan-head > .muted {
@@ -12274,20 +12341,6 @@ mark.side-follow-up-mark.flash {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
-}
-
-.memory-scopes button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-
-.scope-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent, var(--text));
 }
 
 /* Picking skills from a folder */
@@ -16616,6 +16669,234 @@ body:has([role='dialog'][aria-modal='true']) .app-preview-resize {
   white-space: nowrap;
 }
 
+/* Experience distillation (Settings → Members → Lead member; ExperienceSection.tsx): mobile-safe cards,
+   wrapping segmented filters, version history list, and 44px touch targets on coarse pointers. */
+.experience-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.experience-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.experience-preview-banner {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--info) 35%, var(--border));
+  background: color-mix(in srgb, var(--info) 8%, var(--bg));
+}
+
+.experience-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.experience-tabs,
+.experience-scope-filter {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.experience-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.experience-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.experience-card.is-pending {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+}
+
+.experience-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.experience-card-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.experience-card-title {
+  font-size: 14.5px;
+  line-height: 1.35;
+}
+
+.experience-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.experience-badge-warn {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+  color: var(--warn);
+}
+
+.experience-badge-protected {
+  border-color: color-mix(in srgb, var(--info) 50%, var(--border));
+  color: var(--info);
+}
+
+.experience-card-desc {
+  margin: 0;
+}
+
+.experience-triggers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.experience-workflow-details {
+  min-width: 0;
+}
+
+.experience-workflow-details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.experience-workflow-pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+
+.experience-proposal-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg));
+}
+
+.experience-proposal-box p {
+  margin: 0;
+}
+
+.experience-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.experience-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+
+.experience-source-tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.experience-card-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.experience-decline-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.experience-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.experience-edit-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.experience-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.experience-cwd-input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.experience-versions-list {
+  margin: 4px 0 0;
+  padding: 8px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.experience-version-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+@media (pointer: coarse) {
+  .experience-card-actions button,
+  .experience-actions button,
+  .experience-version-row button,
+  .experience-tabs button,
+  .experience-scope-filter button {
+    min-height: 44px;
+  }
+}
+
 /* Suggestions to explore (the lead member's; SuggestionCard.tsx): a card each, in Settings and at the top of the inbox. A
    waiting one is edged in the info colour; its buttons are a finger's height on touch, as a decision's. */
 .suggestions-section {
@@ -17279,8 +17560,9 @@ summary:focus-visible,
     height: 44px;
   }
 
-  /* Elsewhere (a folded team design's View team) the button is itself a finger's height. */
-  .route-choice:not(.composer-context .route-choice),
+  /* Elsewhere (a folded team design's View team) the button is itself a finger's height; an expanded
+     card's top-right Hide keeps the title row's height and extends its 44px touch reach via ::after. */
+  .route-choice:not(.composer-context .route-choice):not(.plan-fold),
   .skill-cancel:not(.composer-context .skill-cancel),
   .schedule-skills-design .small-button {
     min-height: 44px;
@@ -17332,9 +17614,68 @@ summary:focus-visible,
   white-space: nowrap;
 }
 
+/* Expanded foldable team design: keep Hide pinned in the top-right corner beside Team design on
+   every width, moving the lead subtitle onto a full-width second row when the card is narrow. */
+.plan-card:has(> .plan-head > .plan-fold) {
+  container-type: inline-size;
+  container-name: plan-card;
+}
+
+.plan-head:has(> .plan-fold) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 8px;
+}
+
+.plan-head:has(> .plan-fold) > .plan-head-by {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+}
+
 .plan-head .plan-fold {
   margin-left: auto;
+  grid-column: -2 / -1;
+  grid-row: 1;
+  justify-self: end;
+  align-self: start;
+  flex: none;
+  white-space: nowrap;
   font-size: 13px;
+  min-height: 24px;
+}
+
+@container plan-card (max-width: 560px) {
+  .plan-head:has(> .plan-fold) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .plan-head:has(> .plan-fold) > .plan-head-by {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-height: 0;
+    display: block;
+  }
+}
+
+@media (pointer: coarse) {
+  /* Visual height stays aligned with the 24px title row while touch reach extends 44x44 into the
+     card's top/right padding (14px up, 6px down, 12px right) without overlapping controls below. */
+  .plan-head .plan-fold {
+    position: relative;
+    min-height: 24px;
+  }
+
+  .plan-head .plan-fold::after {
+    content: '';
+    position: absolute;
+    top: -14px;
+    right: -12px;
+    left: auto;
+    width: max(44px, calc(100% + 16px));
+    height: 44px;
+  }
 }
 
 /* New chat's examples under the box: pills that put a whole question in it. */
@@ -17717,6 +18058,35 @@ summary:focus-visible,
   margin: 0;
   color: var(--muted);
   font-size: 13px;
+}
+
+.lead-save-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+  min-height: 20px;
+}
+
+.autosave-error-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.autosave-error-row .error-line {
+  margin: 0;
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .autosave-error-row .small-button {
+    min-height: 44px;
+  }
 }
 
 /* Soft budget settings fields and header badges. */
@@ -18826,7 +19196,8 @@ mark.side-follow-up-mark:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  max-width: 100%;
 }
 .global-brief-strip {
   display: flex;

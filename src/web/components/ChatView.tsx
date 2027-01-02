@@ -141,6 +141,7 @@ import {
   FolderIcon,
   MeetingIcon,
   MoreIcon,
+  OfficeIcon,
   PanelIcon,
   PinIcon,
   PreviewIcon,
@@ -186,6 +187,7 @@ const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPrevie
 const ComputerPanel = lazyPart(() => import('./ComputerPanel').then((m) => m.ComputerPanel));
 const MeetingPanel = lazyPart(() => import('./MeetingPanel').then((m) => m.MeetingPanel));
 const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
+const ConversationVirtualOffice = lazyPart(() => import('./VirtualOfficeEmbeds').then((m) => m.ConversationVirtualOffice));
 const ScheduleDrawer = lazyPart(() => import('./ScheduleDrawer').then((m) => m.ScheduleDrawer));
 const ShareDialog = lazyPart(() => import('./ShareDialog').then((m) => m.ShareDialog));
 
@@ -701,6 +703,8 @@ export function ChatView({
   const [previewHidden, setPreviewHidden] = useState(false);
   // The chat's computer (Cua), in the panel the app preview takes: one or the other.
   const [computerOpen, setComputerOpen] = useState(false);
+  // Inline 2.5D virtual office studio for this conversation (subset of its parent project/group & unified HQ).
+  const [officeOpen, setOfficeOpen] = useState(false);
   // Local meeting notes side panel (shares the same right-hand slot with AppPreview, ComputerPanel and HtmlWidgetPanel).
   const [meeting, setMeeting] = useState<MeetingView | null>(null);
   const [meetingOpen, setMeetingOpen] = useState(() => Boolean(openMeeting));
@@ -1560,7 +1564,9 @@ export function ChatView({
   const tRef = useRef(t);
   tRef.current = t;
   // A project's chat working in its folder: its team's result is shared with the project, not applied.
-  const projectFolder = chatProjectFolder(state.conv ?? undefined, conversations, groups);
+  // Discovery chats never share or apply worktree changes.
+  const isDiscoveryChat = state.conv?.taskRole === 'discovery';
+  const projectFolder = isDiscoveryChat ? undefined : chatProjectFolder(state.conv ?? undefined, conversations, groups);
   const projectFolderRef = useRef(projectFolder);
   projectFolderRef.current = projectFolder;
 
@@ -1580,7 +1586,7 @@ export function ChatView({
 
   const onApply = useCallback(async (agentId: string): Promise<string | void> => {
     const c = convRef.current;
-    if (!c) return;
+    if (!c || c.taskRole === 'discovery') return;
     try {
       if (agentId === TEAM_WORKTREE && projectFolderRef.current) {
         // Shared as the board's Share is: secrets, check-config drift and failed team checks each ask before override.
@@ -1793,8 +1799,11 @@ export function ChatView({
   const messages = state.conv?.messages;
   const worktrees = state.conv?.worktrees;
   const applyStates = useMemo(
-    () => findApplyStates(messages ?? [], worktrees ?? {}, projectFolder ? TEAM_WORKTREE : undefined),
-    [messages, worktrees, projectFolder],
+    () =>
+      isDiscoveryChat
+        ? new Map<string, ReturnType<typeof findApplyStates> extends Map<string, infer V> ? V : never>()
+        : findApplyStates(messages ?? [], worktrees ?? {}, projectFolder ? TEAM_WORKTREE : undefined),
+    [isDiscoveryChat, messages, worktrees, projectFolder],
   );
   // A string, so that it changes only when a card saves a command: a proposed schedule reads the commands again then.
   const commandsKey = useMemo(() => savedCommandsKey(messages ?? []), [messages]);
@@ -1861,7 +1870,7 @@ export function ChatView({
   }, []);
   const onApplyAnyway = useCallback(async (agentId: string, how: 'force' | 'confirm') => {
     const c = convRef.current;
-    if (!c) return;
+    if (!c || c.taskRole === 'discovery') return;
     if (agentId === TEAM_WORKTREE && projectFolderRef.current) {
       const k = tRef.current.taskGroup;
       let opts: { force?: boolean; skipChecks?: boolean; confirmChecks?: boolean } =
@@ -2420,6 +2429,16 @@ export function ChatView({
               <span className="button-label">{t.chat.teamSettings}</span>
             </button>
             <button
+              type="button"
+              className={`ghost small-button head-button office-head-button ${officeOpen ? 'on' : ''}`}
+              aria-pressed={officeOpen}
+              onClick={openFromHead(() => setOfficeOpen((open) => !open))}
+              title={t.office.chatButtonTitle}
+            >
+              <OfficeIcon size={16} />
+              <span className="button-label">{t.office.chatButton}</span>
+            </button>
+            <button
               className={`ghost small-button head-button preview-head-button ${previewShown ? 'on' : ''}`}
               aria-pressed={previewShown}
               disabled={!appPreview && !ready}
@@ -2620,6 +2639,19 @@ export function ChatView({
           </div>
         </div>
       </header>
+
+      {officeOpen && (
+        <Deferred inPage onClose={() => setOfficeOpen(false)}>
+          <ConversationVirtualOffice
+            conv={conv}
+            group={listed?.groupId ? groups?.find((g) => g.id === listed.groupId) : undefined}
+            activeAgentIds={active}
+            waitingApproval={decisions.length > 0 || Boolean(listed?.waiting)}
+            providers={providers}
+            onClose={() => setOfficeOpen(false)}
+          />
+        </Deferred>
+      )}
 
       {/* Neutral, its dot amber, or blue while a card waits for the user (one amber place on the screen). The draft stays. */}
       {!connected && !gone && (

@@ -498,7 +498,7 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
     expect(calls[0]!.nativeOff).toEqual(NATIVE_OFF_SUPPORT.claude);
     expect(calls[0]!.nativeOn ?? []).toEqual([]);
     expect(calls[0]!.toolless).toBe(true);
-    expect(calls[0]!.systemPrompt).toBe(PROJECT_ASK_BRIEFING);
+    expect(calls[0]!.systemPrompt?.startsWith(PROJECT_ASK_BRIEFING)).toBe(true);
 
     // Zero task wakes, zero task visibility (`taskMessagesFor` / `waiting` exclude `toLead`), project stays 100% finished.
     const boardMessages = store.taskMessages('p1', 'all');
@@ -576,7 +576,7 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
     expect(thread.messages[1]!.status).toBe('done');
     expect(thread.messages[1]!.text).not.toContain(envSecret);
     expect(calls.length).toBe(1);
-    expect(calls[0]!.systemPrompt).toBe(PROJECT_FILES_ASK_BRIEFING);
+    expect(calls[0]!.systemPrompt?.startsWith(PROJECT_FILES_ASK_BRIEFING)).toBe(true);
     expect(calls[0]!.nativeOff).toEqual(NATIVE_OFF_SUPPORT.claude);
     expect(calls[0]!.permission).toBe('read-only');
     if (process.platform !== 'win32') {
@@ -858,7 +858,7 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
     runners.claude = {
       provider: 'claude',
       async run(o) {
-        if (o.systemPrompt !== PROJECT_ASK_BRIEFING && o.systemPrompt !== PROJECT_FILES_ASK_BRIEFING) {
+        if (!o.systemPrompt?.startsWith(PROJECT_ASK_BRIEFING) && !o.systemPrompt?.startsWith(PROJECT_FILES_ASK_BRIEFING)) {
           return originalRunner.run(o);
         }
         callNum += 1;
@@ -1033,7 +1033,7 @@ describe('Ask the Project — Orchestrator & HTTP API integration', () => {
     runners.claude = {
       provider: 'claude',
       async run(o) {
-        if (o.systemPrompt !== PROJECT_ASK_BRIEFING && o.systemPrompt !== PROJECT_FILES_ASK_BRIEFING) {
+        if (!o.systemPrompt?.startsWith(PROJECT_ASK_BRIEFING) && !o.systemPrompt?.startsWith(PROJECT_FILES_ASK_BRIEFING)) {
           return originalRunner.run(o);
         }
         if (mode === 'error') {
@@ -1366,7 +1366,7 @@ describe('Ask the Project — isolated file/folder uploads & inline edit-and-res
       expect(runA.attachmentsDir).toBeTruthy();
       expect(runA.attachmentsDir).not.toContain(projectAskAttachmentsDir('p-alpha', startedA.thread.id));
       expect(existsSync(runA.attachmentsDir!)).toBe(false); // temporary staged slot copy cleaned in finally
-      expect(runA.systemPrompt).toBe(PROJECT_FILES_ASK_BRIEFING);
+      expect(runA.systemPrompt?.startsWith(PROJECT_FILES_ASK_BRIEFING)).toBe(true);
       expect(runA.toolless).toBeFalsy();
       expect(runA.images).toHaveLength(1);
       expect(runA.images![0]!.mimeType).toBe('image/png');
@@ -1408,7 +1408,7 @@ describe('Ask the Project — isolated file/folder uploads & inline edit-and-res
       expect(resPlain.status).toBe(200);
       await orchestrator.projectAsksSettled();
       expect(seenRuns[2]!.attachmentsDir).toBeUndefined();
-      expect(seenRuns[2]!.systemPrompt).toBe(PROJECT_ASK_BRIEFING);
+      expect(seenRuns[2]!.systemPrompt?.startsWith(PROJECT_ASK_BRIEFING)).toBe(true);
       expect(seenRuns[2]!.toolless).toBe(true);
 
       // AuthStore + BROWSER_LOADS regression test & cross-project / cross-thread 404 isolation.

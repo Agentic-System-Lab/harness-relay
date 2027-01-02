@@ -316,6 +316,10 @@ import {
   validateSuggestionDecline,
   validateSuggestionRead,
   validateSuggestionSettings,
+  validateExperienceDecline,
+  validateExperienceRollback,
+  validateExperienceSettings,
+  validateExperienceSkillPatch,
   validConnectorId,
   validOAuthProvider,
   validOAuthUses,
@@ -2168,6 +2172,37 @@ export function createApp({
     return c.json({ read });
   });
 
+  // Experience distillation (src/server/experience.ts): periodic skill dreaming and review lifecycle.
+  const experience = orchestrator.experience;
+  app.get('/api/experience', (c) => c.json(experience.view()));
+  app.put('/api/experience/settings', async (c) => c.json(experience.updateSettings(validateExperienceSettings(await body<unknown>(c)))));
+  app.post('/api/experience/dream', async (c) => {
+    const b = await body<{ dryRun?: unknown }>(c).catch(() => ({}) as { dryRun?: unknown });
+    if (b && b.dryRun === true) {
+      const preview = await experience.dryRunDream();
+      return c.json({ preview, view: experience.view() });
+    }
+    return c.json(experience.dreamNow());
+  });
+  app.post('/api/experience/skills/:id/approve', (c) => c.json(experience.approveSkill(c.req.param('id'))));
+  app.post('/api/experience/skills/:id/decline', async (c) => {
+    const { reason } = validateExperienceDecline(await body<unknown>(c).catch(() => ({})));
+    return c.json(experience.declineSkill(c.req.param('id'), reason));
+  });
+  app.patch('/api/experience/skills/:id', async (c) =>
+    c.json(experience.editSkill(c.req.param('id'), validateExperienceSkillPatch(await body<unknown>(c)))),
+  );
+  app.post('/api/experience/skills/:id/archive', (c) => c.json(experience.archiveSkill(c.req.param('id'))));
+  app.post('/api/experience/skills/:id/restore', (c) => c.json(experience.restoreSkill(c.req.param('id'))));
+  app.post('/api/experience/skills/:id/rollback', async (c) => {
+    const { version } = validateExperienceRollback(await body<unknown>(c));
+    return c.json(experience.rollbackSkill(c.req.param('id'), version));
+  });
+  app.post('/api/experience/skills/:id/feedback', (c) => c.json(experience.recordFalseTrigger(c.req.param('id'))));
+  app.delete('/api/experience/skills/:id', (c) => c.json(experience.removeSkill(c.req.param('id'))));
+  app.post('/api/experience/patterns/:id/promote', (c) => c.json(experience.promotePattern(c.req.param('id'))));
+  app.post('/api/experience/patterns/:id/dismiss', (c) => c.json(experience.dismissPattern(c.req.param('id'))));
+
   // Read the selected provider account's status. Hosted service credentials are managed by the provider.
   app.post('/api/apps/:app/hosted/:provider', async (c) => {
     const app = c.req.param('app');
@@ -3654,6 +3689,8 @@ export function createApp({
 
   // Cross-project links, Lead-to-Lead relays, and global cross-project map (Phase 1 - 3).
   app.get('/api/projects/map', (c) => c.json(orchestrator.projectsMap()));
+  // Unified Agent Virtual Office read-only snapshot (all groups, projects, conversations & live states).
+  app.get('/api/office', (c) => c.json(orchestrator.virtualOffice()));
   app.get('/api/groups/:id/task/links', (c) => {
     const group = getTaskGroup(c.req.param('id'));
     return c.json({ links: store.projectLinks(group.id), linkedProjects: orchestrator.linkedProjectsOf(group.id) });
@@ -4351,6 +4388,10 @@ export function createApp({
 
   // Global read-only background Q&A against the entire Harness Relay workspace via the lead member:
   // never touches host files, mutates workspace state, or wakes any chat, automation, or project task.
+  app.get('/api/workspace/asks', (c) => c.json(orchestrator.workspaceAskThreads()));
+
+  app.get('/api/workspace/asks/:askId', (c) => c.json(orchestrator.workspaceAskThread(c.req.param('askId'))));
+
   app.get('/api/workspace/ask', (c) => c.json(orchestrator.workspaceAskThread()));
 
   app.get('/api/coaching', (c) => {
@@ -4359,7 +4400,8 @@ export function createApp({
     return c.json(buildCoachingSnapshot(settings.coachingMode, store.coachingSignals(convId)));
   });
 
-  app.get('/api/workspace/ask/events', (c) => {
+  const streamWorkspaceAskEvents = (c: Parameters<typeof streamSSE>[0], threadId?: string) => {
+    if (threadId !== undefined) orchestrator.workspaceAskThread(threadId);
     const SSE_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
     const SSE_MAX_QUEUE_EVENTS = 500;
     const res = streamSSE(c, async (stream) => {
@@ -4388,10 +4430,20 @@ export function createApp({
         queuedBytes += bytes;
         notify();
       };
-      const unsubscribe = orchestrator.subscribeWorkspaceAsk((ev) => {
-        if (closed) return;
-        enqueue(JSON.stringify(ev));
-      });
+      const unsubscribe = orchestrator.subscribeWorkspaceAsk(
+        (ev) => {
+          if (closed) return;
+          enqueue(JSON.stringify(ev));
+        },
+        {
+          ...(threadId !== undefined ? { threadId } : {}),
+          onClose: () => {
+            closed = true;
+            unsubscribe();
+            notify();
+          },
+        },
+      );
       const unsubRevoke = watchSessionRevoke(c, () => {
         closed = true;
         unsubscribe();
@@ -4403,8 +4455,16 @@ export function createApp({
         notify();
       });
       try {
-        const initial = JSON.stringify({ type: 'thread', thread: orchestrator.workspaceAskThread() });
+        let initialThread: ReturnType<typeof orchestrator.workspaceAskThread>;
+        try {
+          initialThread = orchestrator.workspaceAskThread(threadId);
+        } catch {
+          return;
+        }
+        const initial = JSON.stringify({ type: 'thread', thread: initialThread });
         if (!closed && !stream.aborted) await stream.writeSSE({ data: initial });
+        const initialThreads = JSON.stringify({ type: 'threads', threads: orchestrator.workspaceAskThreads() });
+        if (!closed && !stream.aborted) await stream.writeSSE({ data: initialThreads });
         while (!stream.aborted && !closed) {
           if (queue.length) {
             const next = queue.shift()!;
@@ -4436,11 +4496,19 @@ export function createApp({
     });
     res.headers.set('cache-control', 'no-store');
     return res;
-  });
+  };
+
+  app.get('/api/workspace/ask/events', (c) => streamWorkspaceAskEvents(c));
+
+  app.get('/api/workspace/asks/:askId/events', (c) => streamWorkspaceAskEvents(c, c.req.param('askId')));
 
   app.post('/api/workspace/ask', async (c) => {
-    const b = await body<{ question?: unknown; attachments?: AttachmentUpload[]; coachingStage?: unknown }>(c);
+    const b = await body<{ question?: unknown; threadId?: unknown; attachments?: AttachmentUpload[]; coachingStage?: unknown }>(c);
     const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
+    if (b.threadId !== undefined && (typeof b.threadId !== 'string' || !b.threadId.trim())) {
+      throw new HttpError(400, t().invalidField('threadId'));
+    }
+    const threadId = typeof b.threadId === 'string' ? b.threadId.trim() : undefined;
     const stage =
       b.coachingStage === undefined || b.coachingStage === null
         ? undefined
@@ -4450,7 +4518,16 @@ export function createApp({
               throw new HttpError(400, t().invalidField('coachingStage'));
             })();
     const v = voice.status();
-    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }, b.attachments, stage));
+    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }, b.attachments, stage, threadId));
+  });
+
+  app.put('/api/workspace/asks/:askId/messages/:messageId', async (c) => {
+    const b = await body<{ question?: unknown }>(c);
+    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
+    const v = voice.status();
+    return c.json(
+      orchestrator.editWorkspaceAsk(c.req.param('messageId'), question, { mode: v.mode, ready: v.ready }, c.req.param('askId')),
+    );
   });
 
   app.put('/api/workspace/ask/messages/:messageId', async (c) => {
@@ -4458,6 +4535,11 @@ export function createApp({
     const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
     const v = voice.status();
     return c.json(orchestrator.editWorkspaceAsk(c.req.param('messageId'), question, { mode: v.mode, ready: v.ready }));
+  });
+
+  app.post('/api/workspace/asks/:askId/messages/:messageId/retry', (c) => {
+    const v = voice.status();
+    return c.json(orchestrator.retryWorkspaceAsk(c.req.param('messageId'), { mode: v.mode, ready: v.ready }, c.req.param('askId')));
   });
 
   app.post('/api/workspace/ask/messages/:messageId/retry', (c) => {
@@ -4471,7 +4553,14 @@ export function createApp({
     return serveAttachment(c, workspaceAskAttachmentsDir(), workspaceAskAttachmentPath(part), part);
   });
 
+  app.post('/api/workspace/asks/:askId/stop', (c) => c.json(orchestrator.stopWorkspaceAsk(c.req.param('askId'))));
+
   app.post('/api/workspace/ask/stop', (c) => c.json(orchestrator.stopWorkspaceAsk()));
+
+  app.delete('/api/workspace/asks/:askId', (c) => {
+    orchestrator.deleteWorkspaceAsk(c.req.param('askId'));
+    return c.json({ ok: true });
+  });
 
   app.delete('/api/workspace/ask', (c) => c.json(orchestrator.clearWorkspaceAsk()));
 
