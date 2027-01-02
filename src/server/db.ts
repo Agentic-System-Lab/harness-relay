@@ -1612,6 +1612,57 @@ const MIGRATIONS: string[] = [
      created_at     INTEGER NOT NULL
    );
    CREATE INDEX IF NOT EXISTS experience_digests_updated ON experience_digests(source_updated DESC);`,
+  // 114: multi-thread global Ask-the-Lead (`workspace_ask_threads`, `workspace_ask_messages.thread_id`)
+  //      so the home/sidebar Ask-the-Lead panel supports multiple independent Q&A threads, in-panel
+  //      history switching, and deleting individual threads (mirroring `project_ask_threads`).
+  `CREATE TABLE IF NOT EXISTS workspace_ask_threads (
+    id            TEXT PRIMARY KEY,
+    lead_provider TEXT NOT NULL,
+    lead_name     TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS workspace_ask_threads_by_updated ON workspace_ask_threads(updated_at DESC);
+  INSERT INTO workspace_ask_threads (id, lead_provider, lead_name, created_at, updated_at)
+    SELECT
+      'default',
+      COALESCE((SELECT lead_provider FROM workspace_ask_state WHERE id = 1), 'claude'),
+      COALESCE((SELECT lead_name FROM workspace_ask_state WHERE id = 1), 'Claude Code'),
+      MIN(created_at),
+      MAX(COALESCE((SELECT updated_at FROM workspace_ask_state WHERE id = 1), 0), MAX(created_at))
+    FROM workspace_ask_messages
+    HAVING COUNT(*) > 0;
+  CREATE TABLE workspace_ask_messages_v114 (
+    id               TEXT PRIMARY KEY,
+    thread_id        TEXT NOT NULL REFERENCES workspace_ask_threads(id) ON DELETE CASCADE,
+    seq              INTEGER NOT NULL,
+    role             TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+    text             TEXT NOT NULL,
+    attachments_json TEXT,
+    status           TEXT NOT NULL CHECK (status IN ('streaming', 'done', 'error', 'aborted')),
+    error            TEXT,
+    notices_json     TEXT,
+    routes_json      TEXT,
+    resumes          INTEGER NOT NULL DEFAULT 0,
+    lang             TEXT,
+    created_at       INTEGER NOT NULL,
+    duration_ms      INTEGER,
+    cost_usd         REAL,
+    input_tokens     INTEGER,
+    output_tokens    INTEGER
+  );
+  INSERT INTO workspace_ask_messages_v114 (
+    id, thread_id, seq, role, text, attachments_json, status, error, notices_json, routes_json,
+    resumes, lang, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+  )
+    SELECT
+      id, 'default', seq, role, text, attachments_json, status, error, notices_json, routes_json,
+      resumes, lang, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+    FROM workspace_ask_messages;
+  DROP TABLE workspace_ask_messages;
+  ALTER TABLE workspace_ask_messages_v114 RENAME TO workspace_ask_messages;
+  CREATE INDEX IF NOT EXISTS workspace_ask_messages_by_thread ON workspace_ask_messages(thread_id, seq);
+  DROP TABLE IF EXISTS workspace_ask_state;`,
 ];
 
 /**

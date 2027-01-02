@@ -13418,3 +13418,120 @@ law vo_idle_release_noop:
   for rem: VOffice.RemainingPointersKind
   for owner: Bool
   {VOffice.pointer_release_outcome(VOffice.ModeIdle{}, rem, owner) == VOffice.OutcomeNoop{} : VOffice.PointerReleaseOutcome}
+
+# --- Multi-thread global Ask-the-Lead (multiple questions & delete) ---------
+
+law workspace_ask_follow_up_requires_existing_thread:
+  for is_streaming: Bool
+  for lead_paused: Bool
+  for closing: Bool
+  {Feat.workspace_ask_follow_up_allowed(False{}, is_streaming, lead_paused, closing) == False{} : Bool}
+
+law workspace_ask_follow_up_refuses_streaming_paused_or_closing:
+  for thread_exists: Bool
+  {Bool.and(
+    Bool.not(Feat.workspace_ask_follow_up_allowed(thread_exists, True{}, False{}, False{})),
+    Bool.and(
+      Bool.not(Feat.workspace_ask_follow_up_allowed(thread_exists, False{}, True{}, False{})),
+      Bool.not(Feat.workspace_ask_follow_up_allowed(thread_exists, False{}, False{}, True{}))
+    )
+  ) == True{} : Bool}
+
+law workspace_ask_follow_up_allows_ready_existing_thread:
+  {Feat.workspace_ask_follow_up_allowed(True{}, False{}, False{}, False{}) == True{} : Bool}
+
+law workspace_ask_edit_requires_existing_user_content_and_idle:
+  {Feat.workspace_ask_edit_allowed(True{}, True{}, False{}, False{}, False{}, True{}) == True{} : Bool}
+
+law workspace_ask_edit_refuses_missing_thread:
+  for target_is_user: Bool
+  for is_streaming: Bool
+  for lead_paused: Bool
+  for closing: Bool
+  for has_content: Bool
+  {Feat.workspace_ask_edit_allowed(False{}, target_is_user, is_streaming, lead_paused, closing, has_content) == False{} : Bool}
+
+law workspace_ask_edit_refuses_agent_or_empty_or_busy:
+  for thread_exists: Bool
+  {Bool.and(
+    Bool.not(Feat.workspace_ask_edit_allowed(thread_exists, False{}, False{}, False{}, False{}, True{})),
+    Bool.and(
+      Bool.not(Feat.workspace_ask_edit_allowed(thread_exists, True{}, False{}, False{}, False{}, False{})),
+      Bool.not(Feat.workspace_ask_edit_allowed(thread_exists, True{}, True{}, False{}, False{}, True{}))
+    )
+  ) == True{} : Bool}
+
+law workspace_ask_delete_requires_existing_and_not_closing:
+  {Feat.workspace_ask_delete_allowed(True{}, False{}) == True{} : Bool}
+
+law workspace_ask_delete_refuses_missing_or_closing:
+  for ex: Bool
+  {Bool.and(
+    Bool.not(Feat.workspace_ask_delete_allowed(False{}, ex)),
+    Bool.not(Feat.workspace_ask_delete_allowed(ex, True{}))
+  ) == True{} : Bool}
+
+law workspace_ask_open_prefers_streaming:
+  for has_hist: Bool
+  {Feat.workspace_ask_open_target(True{}, has_hist) == Feat.WAskOpenStreaming{} : Feat.WorkspaceAskOpenTarget}
+
+law workspace_ask_open_falls_back_to_latest:
+  {Feat.workspace_ask_open_target(False{}, True{}) == Feat.WAskOpenLatest{} : Feat.WorkspaceAskOpenTarget}
+
+law workspace_ask_open_new_when_empty:
+  {Feat.workspace_ask_open_target(False{}, False{}) == Feat.WAskOpenNew{} : Feat.WorkspaceAskOpenTarget}
+
+law workspace_ask_after_delete_selects_next_when_remaining:
+  {Feat.workspace_ask_after_delete(True{}) == Feat.WAskAfterDeleteNext{} : Feat.WorkspaceAskAfterDelete}
+
+law workspace_ask_after_delete_opens_new_when_empty:
+  {Feat.workspace_ask_after_delete(False{}) == Feat.WAskAfterDeleteNew{} : Feat.WorkspaceAskAfterDelete}
+
+law workspace_ask_delta_isolated_by_thread_id_and_streaming:
+  for status: Feat.WorkspaceAskMsgStatus
+  for id_match: Bool
+  {Feat.workspace_ask_apply_delta(status, False{}, id_match) == False{} : Bool}
+
+law workspace_ask_delta_never_mutates_terminal:
+  for thread_match: Bool
+  for id_match: Bool
+  {Bool.and(
+    Bool.not(Feat.workspace_ask_apply_delta(Feat.WAskMsgDone{}, thread_match, id_match)),
+    Bool.and(
+      Bool.not(Feat.workspace_ask_apply_delta(Feat.WAskMsgError{}, thread_match, id_match)),
+      Bool.not(Feat.workspace_ask_apply_delta(Feat.WAskMsgAborted{}, thread_match, id_match))
+    )
+  ) == True{} : Bool}
+
+law workspace_ask_delta_applies_to_matching_streaming_message:
+  {Feat.workspace_ask_apply_delta(Feat.WAskMsgStreaming{}, True{}, True{}) == True{} : Bool}
+
+law workspace_ask_merge_done_never_regresses_to_streaming:
+  for prev_longer: Bool
+  {Feat.workspace_ask_merge_message(Feat.WAskMsgDone{}, Feat.WAskMsgStreaming{}, prev_longer) == Feat.WAskMergeKeepPrev{} : Feat.WorkspaceAskMergeChoice}
+
+law workspace_ask_merge_error_never_regresses_to_streaming:
+  for prev_longer: Bool
+  {Feat.workspace_ask_merge_message(Feat.WAskMsgError{}, Feat.WAskMsgStreaming{}, prev_longer) == Feat.WAskMergeKeepPrev{} : Feat.WorkspaceAskMergeChoice}
+
+law workspace_ask_merge_aborted_never_regresses_to_streaming:
+  for prev_longer: Bool
+  {Feat.workspace_ask_merge_message(Feat.WAskMsgAborted{}, Feat.WAskMsgStreaming{}, prev_longer) == Feat.WAskMergeKeepPrev{} : Feat.WorkspaceAskMergeChoice}
+
+law workspace_ask_merge_never_shortens_streaming_text:
+  {Feat.workspace_ask_merge_message(Feat.WAskMsgStreaming{}, Feat.WAskMsgStreaming{}, True{}) == Feat.WAskMergeKeepPrevText{} : Feat.WorkspaceAskMergeChoice}
+
+law workspace_ask_pill_unread_requires_terminal_unseen_not_viewing:
+  {Feat.workspace_ask_pill_unread(True{}, True{}, False{}) == True{} : Bool}
+
+law workspace_ask_pill_viewing_or_seen_or_non_terminal_clears_unread:
+  for a: Bool
+  for b: Bool
+  {Bool.and(
+    Bool.not(Feat.workspace_ask_pill_unread(False{}, a, b)),
+    Bool.and(
+      Bool.not(Feat.workspace_ask_pill_unread(a, False{}, b)),
+      Bool.not(Feat.workspace_ask_pill_unread(a, b, True{}))
+    )
+  ) == True{} : Bool}
+

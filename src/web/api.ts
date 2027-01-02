@@ -96,6 +96,7 @@ import type {
   ProjectAskStartResponse,
   ProjectAskThread,
   ProjectBriefSynthesis,
+  WorkspaceAskListItem,
   WorkspaceAskThread,
   ProjectStart,
   TaskReview,
@@ -911,7 +912,14 @@ export const api = {
     request<ProjectAskThread>('POST', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/stop`),
   deleteProjectAsk: (id: string, askId: string) =>
     request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`),
-  workspaceAskThread: (signal?: AbortSignal) => request<WorkspaceAskThread>('GET', '/api/workspace/ask', undefined, signal),
+  workspaceAskThreads: (signal?: AbortSignal) => request<WorkspaceAskListItem[]>('GET', '/api/workspace/asks', undefined, signal),
+  workspaceAskThread: (askId?: string, signal?: AbortSignal) =>
+    request<WorkspaceAskThread>(
+      'GET',
+      askId ? `/api/workspace/asks/${encodeURIComponent(askId)}` : '/api/workspace/ask',
+      undefined,
+      signal,
+    ),
   coaching: (conversationId?: string, signal?: AbortSignal) =>
     request<CoachingSnapshot>(
       'GET',
@@ -919,7 +927,7 @@ export const api = {
       undefined,
       signal,
     ),
-  /** Live SSE stream for global Ask-the-Lead text deltas and thread updates (uses header auth via fetch). */
+  /** Live SSE stream for global Ask-the-Lead text deltas, thread updates, and thread list updates (uses header auth via fetch). */
   workspaceAskEvents: async (signal: AbortSignal, resent = false): Promise<Response> => {
     const key = readKey();
     const res = await fetch('/api/workspace/ask/events', {
@@ -935,18 +943,37 @@ export const api = {
     }
     return res;
   },
-  askWorkspace: (question: string, attachments?: AttachmentUpload[], coachingStage?: import('../shared/types').CoachingStageId) =>
+  askWorkspace: (
+    question: string,
+    attachments?: AttachmentUpload[],
+    coachingStage?: import('../shared/types').CoachingStageId,
+    threadId?: string,
+  ) =>
     request<WorkspaceAskThread>('POST', '/api/workspace/ask', {
       question,
+      ...(threadId ? { threadId } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(coachingStage ? { coachingStage } : {}),
     }),
-  editWorkspaceAsk: (messageId: string, question: string) =>
-    request<WorkspaceAskThread>('PUT', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}`, { question }),
-  retryWorkspaceAsk: (messageId: string) =>
-    request<WorkspaceAskThread>('POST', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}/retry`),
+  editWorkspaceAsk: (messageId: string, question: string, askId?: string) =>
+    request<WorkspaceAskThread>(
+      'PUT',
+      askId
+        ? `/api/workspace/asks/${encodeURIComponent(askId)}/messages/${encodeURIComponent(messageId)}`
+        : `/api/workspace/ask/messages/${encodeURIComponent(messageId)}`,
+      { question },
+    ),
+  retryWorkspaceAsk: (messageId: string, askId?: string) =>
+    request<WorkspaceAskThread>(
+      'POST',
+      askId
+        ? `/api/workspace/asks/${encodeURIComponent(askId)}/messages/${encodeURIComponent(messageId)}/retry`
+        : `/api/workspace/ask/messages/${encodeURIComponent(messageId)}/retry`,
+    ),
   workspaceAskAttachmentUrl: (attachmentId: string) => `/api/workspace/ask/attachments/${encodeURIComponent(attachmentId)}`,
-  stopWorkspaceAsk: () => request<WorkspaceAskThread>('POST', '/api/workspace/ask/stop'),
+  stopWorkspaceAsk: (askId?: string) =>
+    request<WorkspaceAskThread>('POST', askId ? `/api/workspace/asks/${encodeURIComponent(askId)}/stop` : '/api/workspace/ask/stop'),
+  deleteWorkspaceAsk: (askId: string) => request<{ ok: true }>('DELETE', `/api/workspace/asks/${encodeURIComponent(askId)}`),
   clearWorkspaceAsk: () => request<WorkspaceAskThread>('DELETE', '/api/workspace/ask'),
   handleTaskMessage: (id: string, messageId: string) =>
     request<{ ok: true }>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/messages/${encodeURIComponent(messageId)}`, {

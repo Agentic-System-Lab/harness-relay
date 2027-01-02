@@ -287,6 +287,119 @@ export function workspaceAskButtonStatus(
   return 'idle';
 }
 
+export type WorkspaceAskMergeChoice = 'keep-prev' | 'take-next' | 'take-next-keep-prev-text';
+
+/**
+ * Pure follow-up gate (`workspace_ask_follow_up_allowed` in `bend/features.bend`):
+ * appending a follow-up turn to an existing global Ask-the-Lead thread is allowed ONLY when the
+ * thread exists, that thread is not streaming, the lead member is not paused, and the server is not closing.
+ */
+export function workspaceAskFollowUpAllowed(threadExists: boolean, isStreaming: boolean, leadPaused: boolean, closing: boolean): boolean {
+  return threadExists && workspaceAskCanSend(isStreaming, leadPaused, closing);
+}
+
+/**
+ * Pure edit-and-resend gate (`workspace_ask_edit_allowed` in `bend/features.bend`):
+ * editing a user message in a global Ask-the-Lead thread is allowed ONLY when the thread exists,
+ * the target message is a user message in that thread, that thread is not streaming, the lead member
+ * is not paused, the server is not closing, and the edited message has content (text or kept attachments).
+ */
+export function workspaceAskEditAllowed(
+  threadExists: boolean,
+  targetIsUser: boolean,
+  isStreaming: boolean,
+  leadPaused: boolean,
+  closing: boolean,
+  hasContent: boolean,
+): boolean {
+  return threadExists && targetIsUser && !isStreaming && !leadPaused && !closing && hasContent;
+}
+
+/**
+ * Pure delete gate (`workspace_ask_delete_allowed` in `bend/features.bend`):
+ * deleting a single persisted global Ask-the-Lead thread is permitted ONLY when the thread exists
+ * and the server is not shutting down (deleting an actively streaming thread is allowed and aborts it).
+ */
+export function workspaceAskDeleteAllowed(exists: boolean, closing: boolean): boolean {
+  return exists && !closing;
+}
+
+/**
+ * Target opened when opening the global Ask-the-Lead panel (`workspace_ask_open_target` in `bend/features.bend`):
+ * active streaming thread first, else most recently updated thread, else blank new-question mode.
+ */
+export function workspaceAskOpenTarget(hasStreaming: boolean, hasHistory: boolean): import('./types').WorkspaceAskOpenTarget {
+  if (hasStreaming) return 'streaming';
+  if (hasHistory) return 'latest';
+  return 'new';
+}
+
+/**
+ * Post-delete selection rule (`workspace_ask_after_delete` in `bend/features.bend`):
+ * after deleting the currently viewed thread, switch to the next remaining thread when one exists,
+ * or return to blank new-question mode when no threads remain.
+ */
+export function workspaceAskAfterDelete(hasRemaining: boolean): import('./types').WorkspaceAskAfterDelete {
+  return hasRemaining ? 'next' : 'new';
+}
+
+/**
+ * Pure live SSE delta guard (`workspace_ask_apply_delta` in `bend/features.bend`):
+ * applies a streamed text delta ONLY when the message is still `'streaming'`, its thread matches,
+ * and its message ID matches (preventing cross-thread delta leaks or terminal message mutation).
+ */
+export function workspaceAskApplyDelta(
+  status: import('./types').WorkspaceAskMessageStatus,
+  threadMatches: boolean,
+  idMatches: boolean,
+): boolean {
+  return status === 'streaming' && threadMatches && idMatches;
+}
+
+/**
+ * Monotonic merge rule for a single `WorkspaceAskMessage` (`workspace_ask_merge_message` in `bend/features.bend`):
+ * never regress a terminal message back to `'streaming'`, and never shorten live streamed text.
+ */
+export function workspaceAskMergeMessage(
+  prevStatus: import('./types').WorkspaceAskMessageStatus,
+  nextStatus: import('./types').WorkspaceAskMessageStatus,
+  prevTextLonger: boolean,
+): WorkspaceAskMergeChoice {
+  if (prevStatus !== 'streaming' && nextStatus === 'streaming') return 'keep-prev';
+  if (prevStatus === 'streaming' && nextStatus === 'streaming' && prevTextLonger) return 'take-next-keep-prev-text';
+  return 'take-next';
+}
+
+/**
+ * Pure history-pill unread gate (`workspace_ask_pill_unread` in `bend/features.bend`):
+ * a pill in the global Ask-the-Lead history bar shows an unread dot ONLY when the thread has a
+ * readable terminal status (`done` or `error`), its `updatedAt` is strictly newer than seen, and
+ * the user is not currently viewing that thread.
+ */
+export function workspaceAskPillUnread(hasTerminal: boolean, updatedAfterSeen: boolean, viewingNow: boolean): boolean {
+  return hasTerminal && updatedAfterSeen && !viewingNow;
+}
+
+/** Applies a live SSE text delta to the matching streaming agent message in `thread`, if thread & message IDs match. */
+export function applyWorkspaceAskDelta(
+  thread: import('./types').WorkspaceAskThread | null | undefined,
+  threadId: string | undefined,
+  messageId: string,
+  text: string,
+): import('./types').WorkspaceAskThread | null | undefined {
+  if (!thread) return thread;
+  const threadMatches = !threadId || !thread.id || thread.id === threadId;
+  if (!threadMatches) return thread;
+  let changed = false;
+  const messages = thread.messages.map((m) => {
+    if (!workspaceAskApplyDelta(m.status, threadMatches, m.id === messageId)) return m;
+    if (m.text === text) return m;
+    changed = true;
+    return { ...m, text };
+  });
+  return changed ? { ...thread, messages } : thread;
+}
+
 /** Category top-level headings in Settings (not individual feature cards, except `apps`, `notifications`, `appearance` which also own cards). */
 const GUIDE_CATEGORY_ONLY_SECTIONS = new Set<string>(['members', 'teams', 'advanced']);
 const PROVIDER_SET = new Set<string>(PROVIDERS);

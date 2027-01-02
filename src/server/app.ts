@@ -4290,6 +4290,10 @@ export function createApp({
 
   // Global read-only background Q&A against the entire Harness Relay workspace via the lead member:
   // never touches host files, mutates workspace state, or wakes any chat, automation, or project task.
+  app.get('/api/workspace/asks', (c) => c.json(orchestrator.workspaceAskThreads()));
+
+  app.get('/api/workspace/asks/:askId', (c) => c.json(orchestrator.workspaceAskThread(c.req.param('askId'))));
+
   app.get('/api/workspace/ask', (c) => c.json(orchestrator.workspaceAskThread()));
 
   app.get('/api/coaching', (c) => {
@@ -4298,7 +4302,8 @@ export function createApp({
     return c.json(buildCoachingSnapshot(settings.coachingMode, store.coachingSignals(convId)));
   });
 
-  app.get('/api/workspace/ask/events', (c) => {
+  const streamWorkspaceAskEvents = (c: Parameters<typeof streamSSE>[0], threadId?: string) => {
+    if (threadId !== undefined) orchestrator.workspaceAskThread(threadId);
     const SSE_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
     const SSE_MAX_QUEUE_EVENTS = 500;
     const res = streamSSE(c, async (stream) => {
@@ -4327,10 +4332,20 @@ export function createApp({
         queuedBytes += bytes;
         notify();
       };
-      const unsubscribe = orchestrator.subscribeWorkspaceAsk((ev) => {
-        if (closed) return;
-        enqueue(JSON.stringify(ev));
-      });
+      const unsubscribe = orchestrator.subscribeWorkspaceAsk(
+        (ev) => {
+          if (closed) return;
+          enqueue(JSON.stringify(ev));
+        },
+        {
+          ...(threadId !== undefined ? { threadId } : {}),
+          onClose: () => {
+            closed = true;
+            unsubscribe();
+            notify();
+          },
+        },
+      );
       const unsubRevoke = watchSessionRevoke(c, () => {
         closed = true;
         unsubscribe();
@@ -4342,8 +4357,16 @@ export function createApp({
         notify();
       });
       try {
-        const initial = JSON.stringify({ type: 'thread', thread: orchestrator.workspaceAskThread() });
+        let initialThread: ReturnType<typeof orchestrator.workspaceAskThread>;
+        try {
+          initialThread = orchestrator.workspaceAskThread(threadId);
+        } catch {
+          return;
+        }
+        const initial = JSON.stringify({ type: 'thread', thread: initialThread });
         if (!closed && !stream.aborted) await stream.writeSSE({ data: initial });
+        const initialThreads = JSON.stringify({ type: 'threads', threads: orchestrator.workspaceAskThreads() });
+        if (!closed && !stream.aborted) await stream.writeSSE({ data: initialThreads });
         while (!stream.aborted && !closed) {
           if (queue.length) {
             const next = queue.shift()!;
@@ -4375,11 +4398,19 @@ export function createApp({
     });
     res.headers.set('cache-control', 'no-store');
     return res;
-  });
+  };
+
+  app.get('/api/workspace/ask/events', (c) => streamWorkspaceAskEvents(c));
+
+  app.get('/api/workspace/asks/:askId/events', (c) => streamWorkspaceAskEvents(c, c.req.param('askId')));
 
   app.post('/api/workspace/ask', async (c) => {
-    const b = await body<{ question?: unknown; attachments?: AttachmentUpload[]; coachingStage?: unknown }>(c);
+    const b = await body<{ question?: unknown; threadId?: unknown; attachments?: AttachmentUpload[]; coachingStage?: unknown }>(c);
     const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
+    if (b.threadId !== undefined && (typeof b.threadId !== 'string' || !b.threadId.trim())) {
+      throw new HttpError(400, t().invalidField('threadId'));
+    }
+    const threadId = typeof b.threadId === 'string' ? b.threadId.trim() : undefined;
     const stage =
       b.coachingStage === undefined || b.coachingStage === null
         ? undefined
@@ -4389,7 +4420,16 @@ export function createApp({
               throw new HttpError(400, t().invalidField('coachingStage'));
             })();
     const v = voice.status();
-    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }, b.attachments, stage));
+    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }, b.attachments, stage, threadId));
+  });
+
+  app.put('/api/workspace/asks/:askId/messages/:messageId', async (c) => {
+    const b = await body<{ question?: unknown }>(c);
+    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
+    const v = voice.status();
+    return c.json(
+      orchestrator.editWorkspaceAsk(c.req.param('messageId'), question, { mode: v.mode, ready: v.ready }, c.req.param('askId')),
+    );
   });
 
   app.put('/api/workspace/ask/messages/:messageId', async (c) => {
@@ -4397,6 +4437,11 @@ export function createApp({
     const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
     const v = voice.status();
     return c.json(orchestrator.editWorkspaceAsk(c.req.param('messageId'), question, { mode: v.mode, ready: v.ready }));
+  });
+
+  app.post('/api/workspace/asks/:askId/messages/:messageId/retry', (c) => {
+    const v = voice.status();
+    return c.json(orchestrator.retryWorkspaceAsk(c.req.param('messageId'), { mode: v.mode, ready: v.ready }, c.req.param('askId')));
   });
 
   app.post('/api/workspace/ask/messages/:messageId/retry', (c) => {
@@ -4410,7 +4455,14 @@ export function createApp({
     return serveAttachment(c, workspaceAskAttachmentsDir(), workspaceAskAttachmentPath(part), part);
   });
 
+  app.post('/api/workspace/asks/:askId/stop', (c) => c.json(orchestrator.stopWorkspaceAsk(c.req.param('askId'))));
+
   app.post('/api/workspace/ask/stop', (c) => c.json(orchestrator.stopWorkspaceAsk()));
+
+  app.delete('/api/workspace/asks/:askId', (c) => {
+    orchestrator.deleteWorkspaceAsk(c.req.param('askId'));
+    return c.json({ ok: true });
+  });
 
   app.delete('/api/workspace/ask', (c) => c.json(orchestrator.clearWorkspaceAsk()));
 

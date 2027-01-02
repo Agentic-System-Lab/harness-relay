@@ -51,20 +51,42 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   await expect(card).toBeVisible();
   await expect(page.locator('.home-workflows')).toHaveCount(0);
 
-  // 3. Clicking a stage button on Home clears prior Ask Lead history first, starts fresh step-by-step stage coaching,
+  // 3. Clicking a stage button on Home starts a fresh step-by-step coaching thread without deleting earlier threads,
   //    and clicking the Lead's one-click handoff route card pre-fills New chat (with prompt, folder, Lead review, & carried files)
   const handoffFolder = relay.workDir;
   let capturedStage: string | undefined;
+  let capturedThreadId: string | undefined;
   const apiOrder: string[] = [];
-  let mockedThread = {
+  const oldThread = {
+    id: 'old-thread',
     leadProvider: 'claude',
     leadName: 'Anthropic Claude Code',
-    updatedAt: Date.now(),
+    createdAt: Date.now() - 5000,
+    updatedAt: Date.now() - 4000,
     messages: [
       { id: 'old-u1', seq: 1, role: 'user', text: 'Old unrelated question', status: 'done', createdAt: Date.now() - 5000 },
       { id: 'old-a1', seq: 2, role: 'agent', text: 'Old answer from earlier', status: 'done', createdAt: Date.now() - 4000 },
     ] as Array<Record<string, unknown>>,
   };
+  let mockedThread = oldThread;
+  let mockedThreads = [
+    {
+      id: 'old-thread',
+      question: 'Old unrelated question',
+      status: 'done',
+      turns: 1,
+      createdAt: oldThread.createdAt,
+      updatedAt: oldThread.updatedAt,
+    },
+  ];
+  await page.route('**/api/workspace/asks', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockedThreads) });
+  });
+  await page.route('**/api/workspace/asks/*', async (route) => {
+    const id = route.request().url().split('/api/workspace/asks/')[1]?.split('/')[0];
+    const target = id === oldThread.id ? oldThread : mockedThread;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(target) });
+  });
   await page.route('**/api/workspace/ask/stop', async (route) => {
     apiOrder.push('STOP');
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockedThread) });
@@ -79,21 +101,25 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
     }
     if (req.method() === 'POST') {
       apiOrder.push('POST');
-      const body = req.postDataJSON() as { question?: string; coachingStage?: string };
+      const body = req.postDataJSON() as { question?: string; coachingStage?: string; threadId?: string };
       capturedStage = body.coachingStage;
+      capturedThreadId = body.threadId;
+      const now = Date.now();
       mockedThread = {
+        id: 'coaching-thread',
         leadProvider: 'claude',
         leadName: 'Anthropic Claude Code',
-        updatedAt: Date.now(),
+        createdAt: now,
+        updatedAt: now,
         messages: [
-          { id: 'u1', seq: 1, role: 'user', text: body.question ?? '', status: 'done', createdAt: Date.now() },
+          { id: 'u1', seq: 1, role: 'user', text: body.question ?? '', status: 'done', createdAt: now },
           {
             id: 'a1',
             seq: 2,
             role: 'agent',
             text: 'Here is how Stage 1 shifts your workflow from one-liners to real deliverables. Click below to jump straight into New chat with your brief and folder.',
             status: 'done',
-            createdAt: Date.now(),
+            createdAt: now,
             routes: [
               {
                 kind: 'action',
@@ -122,6 +148,10 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
           },
         ],
       };
+      mockedThreads = [
+        { id: 'coaching-thread', question: body.question ?? 'Stage 1', status: 'done', turns: 1, createdAt: now, updatedAt: now },
+        ...mockedThreads.filter((th) => th.id !== 'coaching-thread'),
+      ];
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockedThread) });
       return;
     }
@@ -131,7 +161,7 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
     await route.fulfill({
       status: 200,
       contentType: 'text/event-stream',
-      body: `data: ${JSON.stringify({ type: 'thread', thread: mockedThread })}\n\n`,
+      body: `data: ${JSON.stringify({ type: 'thread', thread: mockedThread })}\n\ndata: ${JSON.stringify({ type: 'threads', threads: mockedThreads })}\n\n`,
     });
   });
 
@@ -139,9 +169,11 @@ test('AI collaboration coaching: 4-stage card, mindset tour, New chat playbooks,
   const leadPanel = page.locator('.lead-ask-panel');
   await expect(leadPanel).toBeVisible();
   await expect.poll(() => capturedStage).toBe('delegate');
-  expect(apiOrder).toEqual(['DELETE', 'POST']);
-  await expect(leadPanel).not.toContainText('Old unrelated question');
-  await expect(leadPanel).not.toContainText('Old answer from earlier');
+  expect(capturedThreadId).toBeUndefined();
+  expect(apiOrder).toEqual(['POST']);
+  await expect(leadPanel.locator('.side-follow-up-messages')).not.toContainText('Old unrelated question');
+  await expect(leadPanel.locator('.side-follow-up-messages')).not.toContainText('Old answer from earlier');
+  await expect(leadPanel.locator('.lead-ask-history-pill')).toHaveCount(2);
   const handoffCard = leadPanel.locator('.lead-ask-route-card.is-handoff').first();
   await expect(handoffCard).toBeVisible();
   await expect(handoffCard).toContainText(handoffFolder);

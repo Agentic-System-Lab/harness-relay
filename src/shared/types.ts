@@ -7305,16 +7305,38 @@ export interface WorkspaceAskMessage {
   meta?: MessageMeta;
 }
 
+/** Target opened when opening the global Ask-the-Lead side panel (`workspaceAskOpenTarget`). */
+export type WorkspaceAskOpenTarget = 'streaming' | 'latest' | 'new';
+
+/** Selection outcome after deleting the currently viewed global Ask-the-Lead thread (`workspaceAskAfterDelete`). */
+export type WorkspaceAskAfterDelete = 'next' | 'new';
+
+/** Lightweight summary of one persisted global Ask-the-Lead thread (newest `updatedAt` first). */
+export interface WorkspaceAskListItem {
+  id: string;
+  question: string;
+  status: WorkspaceAskMessageStatus;
+  turns: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 /** Persisted global Ask-the-Lead Q&A thread (runs in the background; survives panel close and page reload). */
 export interface WorkspaceAskThread {
+  /** Persisted thread ID (`workspace_ask_threads.id`); omitted only on an empty unsaved placeholder thread. */
+  id?: string;
   leadProvider: Provider;
   leadName: string;
+  createdAt?: number;
   updatedAt: number;
   messages: WorkspaceAskMessage[];
 }
 
-/** Live Server-Sent Events emitted by `GET /api/workspace/ask/events`. */
-export type WorkspaceAskStreamEvent = { type: 'thread'; thread: WorkspaceAskThread } | { type: 'delta'; messageId: string; text: string };
+/** Live Server-Sent Events emitted by `GET /api/workspace/ask/events` and `GET /api/workspace/asks/:askId/events`. */
+export type WorkspaceAskStreamEvent =
+  | { type: 'thread'; thread: WorkspaceAskThread }
+  | { type: 'delta'; threadId?: string; messageId: string; text: string }
+  | { type: 'threads'; threads: WorkspaceAskListItem[] };
 /** Lifecycle state of a background project brief synthesis run. */
 export type ProjectBriefSynthesisState = 'synthesizing' | 'ready' | 'failed';
 
