@@ -7476,17 +7476,23 @@ export function createApp({
       browserInFront: () => Boolean(alerts?.anyInFront()),
     });
 
-  const hostMatchesPublicOrigin = (host: string, pub: string | undefined): boolean => {
+  const sharedTunnelRequests = new WeakSet<Request>();
+
+  const hostMatchesPublicOrigin = (host: string, pub: string | undefined, allowBareHostname = false): boolean => {
     if (!pub) return false;
     try {
       const u = new URL(pub);
       const reqHost = host.trim().toLowerCase();
+      if (allowBareHostname && reqHost === u.hostname.toLowerCase()) return true;
       if (u.port) return reqHost === u.host.toLowerCase();
       return reqHost === u.hostname.toLowerCase() || reqHost === `${u.hostname.toLowerCase()}:443`;
     } catch {
       return false;
     }
   };
+
+  const effectiveExternalBotPublicOrigin = (cfg: ExternalBotsSettings): string | undefined =>
+    cfg.publicOrigin ?? channelTunnel.activePublicUrl();
 
   const privateUiBase = async (): Promise<string> => {
     if (phoneAddress) {
@@ -7497,15 +7503,22 @@ export function createApp({
   };
 
   const externalBotBaseUrl = (c: Context, cfg: ExternalBotsSettings): string => {
-    if (cfg.publicOrigin) return cfg.publicOrigin;
+    const pub = effectiveExternalBotPublicOrigin(cfg);
+    if (pub) return pub;
     const host = c.req.header('host') || `127.0.0.1:${servingPort()}`;
     const fwdProto = (c.req.header('x-forwarded-proto') ?? '').split(',')[0]?.trim().toLowerCase();
     const proto = hostAllowed(host) && fwdProto === 'https' ? 'https' : c.req.url.startsWith('https://') ? 'https' : 'http';
     return `${proto}://${host}`;
   };
 
-  const externalBotHostAllowed = (host: string): boolean =>
-    hostAllowed(host) || hostMatchesPublicOrigin(host, settings.externalBotsSettings().publicOrigin);
+  const externalBotHostAllowed = (host: string, rawReq?: Request): boolean => {
+    if (hostAllowed(host)) return true;
+    const pub = settings.externalBotsSettings().publicOrigin;
+    if (hostMatchesPublicOrigin(host, pub)) return true;
+    const tunnelUrl = channelTunnel.activePublicUrl();
+    const viaTunnel = Boolean(rawReq && sharedTunnelRequests.has(rawReq));
+    return hostMatchesPublicOrigin(host, tunnelUrl, viaTunnel);
+  };
 
   // Wire bot-owned conversation run outcomes to signed HTTPS outbound webhooks (non-blocking).
   orchestrator.onExternalBotEvent?.((ev) => {
@@ -7535,7 +7548,9 @@ export function createApp({
   const externalBotsView = async (c: Context): Promise<ExternalBotsView> => {
     const cfg = settings.externalBotsSettings();
     const localBase = `http://127.0.0.1:${servingPort()}`;
-    let publicBase = cfg.publicOrigin;
+    const sharedTunnelUrl = channelTunnel.activePublicUrl();
+    const sharedTunnelProvider = channelTunnel.activeProvider();
+    let publicBase = effectiveExternalBotPublicOrigin(cfg);
     if (!publicBase && phoneAddress) {
       const phone = await Promise.resolve(phoneAddress()).catch(() => undefined);
       if (phone) publicBase = phone.replace(/\/+$/, '');
@@ -7546,6 +7561,8 @@ export function createApp({
       localMcpUrl: `${localBase}/mcp/external`,
       mcpUrl: `${effectiveBase}/mcp/external`,
       oauthMetadataUrl: `${effectiveBase}/.well-known/oauth-protected-resource/mcp/external`,
+      ...(sharedTunnelUrl ? { sharedTunnelUrl } : {}),
+      ...(sharedTunnelProvider ? { sharedTunnelProvider } : {}),
       clients: externalBots.listClients(),
       activeBotRuns: orchestrator.activeExternalBotRuns?.() ?? 0,
     };
@@ -7723,8 +7740,11 @@ export function createApp({
     return c.json(decided);
   });
 
-  // Opt-in + Host allowlist guard on External Bot OAuth 2.1 + Streamable HTTP MCP routes.
+  // Isolated sub-app for External Bot OAuth 2.1 + Streamable HTTP MCP routes.
+  // Mounted on both the main `app` (for direct loopback / custom reverse-proxy access) AND on the
+  // shared `channelTunnel` isolated public ingress (never exposing `/`, `/api/*`, or browser auth).
   // Mirrors `route_gate` in `bend/external_bots.bend`: disabled returns 404 BEFORE Host checks.
+  const externalBotApp = new Hono();
   for (const prefix of [
     '/mcp/external',
     '/mcp/external/*',
@@ -7732,32 +7752,38 @@ export function createApp({
     '/.well-known/oauth-protected-resource/*',
     '/.well-known/oauth-authorization-server',
   ]) {
-    app.use(prefix, async (c, next) => {
+    externalBotApp.use(prefix, async (c, next) => {
       const host = c.req.header('host') ?? '';
-      const decision = externalBotRouteGate(settings.externalBotsSettings().enabled, externalBotHostAllowed(host));
+      const decision = externalBotRouteGate(settings.externalBotsSettings().enabled, externalBotHostAllowed(host, c.req.raw));
       if (decision === 'not_found') return c.json({ error: 'External bots are disabled' }, 404);
       if (decision === 'forbidden_host') return c.json({ error: 'Forbidden host' }, 403);
       await next();
     });
   }
 
-  mountExternalBotRoutes(app, {
+  mountExternalBotRoutes(externalBotApp, {
     externalBots,
     store,
     settings,
     orchestrator,
     defaultCwds,
     baseUrlFor: externalBotBaseUrl,
-    uiBaseFor: async (c, cfg) => (cfg.publicOrigin ? await privateUiBase() : externalBotBaseUrl(c, cfg)),
+    uiBaseFor: async (c, cfg) =>
+      sharedTunnelRequests.has(c.req.raw) || effectiveExternalBotPublicOrigin(cfg) ? await privateUiBase() : externalBotBaseUrl(c, cfg),
     consentOriginFor: async (c) => {
+      // Requests coming through the shared isolated public ingress never serve the Web UI (`/`).
+      if (sharedTunnelRequests.has(c.req.raw)) {
+        return { sameOrigin: false, uiBase: await privateUiBase() };
+      }
       const host = c.req.header('host') ?? '';
       const cfg = settings.externalBotsSettings();
+      const effectivePub = effectiveExternalBotPublicOrigin(cfg);
       // Split-tunnel requests arriving on `publicOrigin` (including Tailscale Funnel on `:8443` sharing
       // the same hostname as Tailscale Serve on `:443`) only expose `/mcp/external*` and `/.well-known/oauth-*`,
       // so serve the zero-JS handoff page unless `publicOrigin` is identical to the private UI origin.
-      if (hostMatchesPublicOrigin(host, cfg.publicOrigin)) {
+      if (hostMatchesPublicOrigin(host, effectivePub)) {
         const uiBase = await privateUiBase();
-        if (cfg.publicOrigin && uiBase.toLowerCase() === cfg.publicOrigin.toLowerCase()) {
+        if (effectivePub && uiBase.toLowerCase() === effectivePub.toLowerCase()) {
           return { sameOrigin: true, uiBase: '' };
         }
         return { sameOrigin: false, uiBase };
@@ -7766,6 +7792,18 @@ export function createApp({
       return { sameOrigin: false, uiBase: await privateUiBase() };
     },
   });
+
+  app.route('/', externalBotApp);
+
+  // Share the isolated public HTTPS ingress (`ChannelTunnelService`) cleanly between Inbound Channels
+  // and External Bots with zero port 8443 conflict and zero exposure of `/` or `/api/*`.
+  channelTunnel.setExternalBotHandler(
+    async (req) => {
+      sharedTunnelRequests.add(req);
+      return externalBotApp.fetch(req);
+    },
+    () => settings.externalBotsSettings().enabled,
+  );
 
   return app;
 }

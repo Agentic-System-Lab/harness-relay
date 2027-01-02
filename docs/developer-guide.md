@@ -102,7 +102,7 @@ src/
     wslHostBridge.ts       WSL2-side authenticated loopback bridge (`WslHostBridge`, `wslBridgeCreateConnection`) that tries WSL2 loopback first and transparently falls back over the Windows desktop bridge (`desktop/src/wslBridge.ts`) on `ECONNREFUSED` (local model servers, `LlmCostProxy`, `pinnedSend`, Ollama, embeddings, voice, HTTP MCP servers)
     app.ts                 createApp(): routes, security middleware (Host/Origin, JSON writes, sign-in), SSE (testable with app.request())
     auth.ts                signed-in browsers: one-time codes, sessions (a cookie and a key, only their hashes stored), wrong-code limit
-    externalBotsStore.ts   External Bots persistence (`external_bot_*`, schema 115): hashed Bearer tokens, OAuth 2.1 DCR clients, single-use PKCE S256 codes & consent requests, and SecretStore webhook HMAC secrets
+    externalBotsStore.ts   External Bots persistence (`external_bot_*`, schema 116): hashed Bearer tokens, OAuth 2.1 DCR clients, single-use PKCE S256 codes & consent requests, and SecretStore webhook HMAC secrets
     externalBotWebhooks.ts signed HTTPS outbound webhook delivery for External Bots with SSRF DNS-pinning (`oauth/net.ts`), secret redaction, and browser-in-front quiet suppression
     externalMcp.ts         opt-in External Bot Streamable HTTP MCP (`/mcp/external`) and OAuth 2.1 discovery/DCR/authorize/token endpoints for Claude Duet, Grok Bot, OpenAI Dot, and Meta Muse
     externalBotApps.ts     self-contained SEP-1865 MCP Apps (`ui://harness-relay/*.html`) interactive HTML cards served to external bots over `resources/list` and `resources/read`

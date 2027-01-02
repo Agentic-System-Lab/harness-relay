@@ -327,4 +327,42 @@ def mcp_app_resource_allowed(
 ) -> Bool:
   Bool.and(request_allowed(enabled, token_valid, token_revoked, token_expired, True{}), known_uri)
 
+# Shared isolated public HTTPS ingress router (`sharedIngressRoute` in `src/shared/externalBots.ts`,
+# executed by `ChannelTunnelService`). Multiplexes Inbound Channels (`POST /api/channels/<id>/ingest`)
+# and opt-in External Bots (`/mcp/external*`, `/.well-known/oauth-*`) on one shared tunnel without
+# exposing `/` or `/api/*` and without the two features interfering with each other.
+type SharedIngressPath is Data:
+  IngressChannelIngest{}
+  IngressExtBotGet{}
+  IngressExtBotPost{}
+  IngressOther{}
+
+type SharedIngressMethod is Data:
+  IngressMethodGet{}
+  IngressMethodPost{}
+  IngressMethodOther{}
+
+type SharedIngressRoute is Data:
+  RouteChannel{}
+  RouteExternalBot{}
+  RouteDeny{}
+
+def shared_ingress_route(
+  path: SharedIngressPath,
+  method: SharedIngressMethod,
+  ext_bots_enabled: Bool,
+  channel_req_ok: Bool,
+  body_within_limit: Bool
+) -> SharedIngressRoute:
+  match path method ext_bots_enabled channel_req_ok body_within_limit:
+    case IngressChannelIngest{} IngressMethodPost{} _ True{} _:
+      RouteChannel{}
+    case IngressExtBotGet{} IngressMethodGet{} True{} _ _:
+      RouteExternalBot{}
+    case IngressExtBotPost{} IngressMethodPost{} True{} _ True{}:
+      RouteExternalBot{}
+    case _ _ _ _ _:
+      RouteDeny{}
+
+
 

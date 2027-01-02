@@ -8361,11 +8361,14 @@ export const zhTW = {
     oauthUrl: 'OAuth 2.1 中繼資料',
     copy: '複製',
     copied: '已複製',
-    publicOrigin: '公開 HTTPS 網域（選填）',
+    publicOrigin: '自訂公開 HTTPS 網域（選填覆寫）',
     publicOriginPlaceholder: 'https://relay.example.com',
-    publicOriginHint: '雲端 Bot 需要從這台電腦以外連進來時才要填（只在本機測試可留空），Web UI 與 /api/* 請維持私有。',
+    publicOriginHint: '若要改用自架反向代理或具名 Tunnel 而非上方共用公開 HTTPS 通道才需填寫；Web UI 與 /api/* 請維持私有。',
     publicOriginGuide: '一步步設定公開 HTTPS 網域（附截圖）',
     publicOriginInvalid: '請輸入 https:// 開頭的網域（例如 https://relay.example.com，不要包含路徑或參數）。',
+    sharedTunnelActive: (url: string) => `已自動沿用上方共用的公開 HTTPS 通道（${url}），無需額外設定或搶埠。`,
+    sharedTunnelInactive:
+      '需要讓雲端 Bot 連進來？直接開啟上方共用的「公開 HTTPS 隔離通道」（建議選 Tailscale Funnel 保留固定 .ts.net:8443 網址），或於下方改填自訂 HTTPS 網域。',
     safetyTitle: '安全與資源隔離',
     safetyNote:
       '外部 Bot 預設採用「替我核准」（沙盒內允許修改檔案並由首席成員預審日常指令）；外部 Bot 永遠無法代為核准指令、送出寄件匣、讀取密鑰或執行固定指令，關鍵確認仍留在 Harness Relay 由你拍板。',
@@ -8708,8 +8711,8 @@ export const zhTW = {
       title: '外部事件與通訊通道',
       hint: '接收本機腳本或外部服務（Stripe、GitHub、LINE、表單）的 Webhook 事件。主伺服器直連僅接受本機（127.0.0.1）呼叫；需要外網公開 HTTPS 網址時可一鍵開啟下方隔離通道。收到的內容一律作為不受信任的事件資料，絕不會被當成核准指示。',
       tunnel: {
-        title: '外網公開接收（隔離通道）',
-        hint: '預設完全關閉。啟用後僅開啟獨立窄化埠接受 POST /api/channels/:id/ingest（其他所有路徑一律回 404，主介面與 API 完全不暴露），並透過 Cloudflare Quick Tunnel 或 Tailscale Funnel（:8443）提供公開 HTTPS 網址。',
+        title: '共用公開 HTTPS 隔離通道',
+        hint: '預設完全關閉。啟用後僅開啟單一獨立窄化埠，供「外部事件與通訊通道」（POST /api/channels/:id/ingest）與「外部 Bot」（開啟時放行 /mcp/external 與 /.well-known/oauth-*）安全共用，並透過 Cloudflare Quick Tunnel 或 Tailscale Funnel（:8443）提供公開 HTTPS 網址；兩邊路徑完全區隔不打架，主介面與其餘 /api/* 一律回 404 永不暴露。',
         statusOff: '僅本機接收（127.0.0.1）',
         statusRunning: '外網 HTTPS 已開啟',
         providerLabel: '通道提供方式',

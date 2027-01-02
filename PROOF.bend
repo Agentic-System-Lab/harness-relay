@@ -15652,6 +15652,44 @@ def Laws.external_bot_run_end_dedupes_already_notified_wait(hc, ab):
     case False{} False{}:
       {==}
 
+def Laws.shared_ingress_always_denies_other_paths(m, en, ch, lim):
+  match m:
+    case ExtBots.IngressMethodGet{}:
+      {==}
+    case ExtBots.IngressMethodPost{}:
+      {==}
+    case ExtBots.IngressMethodOther{}:
+      {==}
+
+def Laws.shared_ingress_denies_ext_bots_when_disabled_get(m, ch, lim):
+  match m:
+    case ExtBots.IngressMethodGet{}:
+      {==}
+    case ExtBots.IngressMethodPost{}:
+      {==}
+    case ExtBots.IngressMethodOther{}:
+      {==}
+
+def Laws.shared_ingress_denies_ext_bots_when_disabled_post(m, ch, lim):
+  match m:
+    case ExtBots.IngressMethodGet{}:
+      {==}
+    case ExtBots.IngressMethodPost{}:
+      {==}
+    case ExtBots.IngressMethodOther{}:
+      {==}
+
+def Laws.shared_ingress_channel_unaffected_by_ext_bots(en, lim):
+  {==}
+
+def Laws.shared_ingress_ext_bot_post_requires_body_limit(en, ch):
+  match en:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+
 
 # --- Labs Proactive assistant proofs ----------------------------------------
 

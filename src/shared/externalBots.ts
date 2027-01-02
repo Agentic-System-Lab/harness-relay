@@ -7,6 +7,7 @@
  * the exact same constants and validation rules.
  */
 
+import { ISOLATED_CHANNEL_INGEST_RE } from './workspaceOps';
 import type {
   ExternalBotApprovalPolicy,
   ExternalBotMaxPermission,
@@ -481,4 +482,67 @@ export function normalizeExternalBotsSettings(raw: Partial<ExternalBotsSettings>
     groupName,
     quietWhenBrowserActive,
   };
+}
+
+/** Exact GET paths admitted on the shared isolated public HTTPS ingress when External Bots are enabled. */
+export const EXTERNAL_BOT_INGRESS_GET_PATHS = new Set<string>([
+  '/.well-known/oauth-protected-resource',
+  '/.well-known/oauth-protected-resource/mcp/external',
+  '/.well-known/oauth-authorization-server',
+  '/mcp/external/oauth/authorize',
+]);
+
+/** Exact POST paths admitted on the shared isolated public HTTPS ingress when External Bots are enabled. */
+export const EXTERNAL_BOT_INGRESS_POST_PATHS = new Set<string>([
+  '/mcp/external/oauth/register',
+  '/mcp/external/oauth/token',
+  '/mcp/external',
+]);
+
+/** Strict request body byte cap on the shared isolated public ingress for External Bot POST paths. */
+export function externalBotIngressBodyLimit(path: string): number {
+  if (path === '/mcp/external') return 256 * 1024;
+  if (path === '/mcp/external/oauth/register' || path === '/mcp/external/oauth/token') return 32 * 1024;
+  return 0;
+}
+
+export type SharedIngressPathKind = 'channel_ingest' | 'external_bot_get' | 'external_bot_post' | 'other';
+
+/** Classifies a URL path on the shared isolated public ingress into mutually disjoint surfaces. */
+export function classifySharedIngressPath(path: string): SharedIngressPathKind {
+  if (ISOLATED_CHANNEL_INGEST_RE.test(path)) return 'channel_ingest';
+  if (EXTERNAL_BOT_INGRESS_GET_PATHS.has(path)) return 'external_bot_get';
+  if (EXTERNAL_BOT_INGRESS_POST_PATHS.has(path)) return 'external_bot_post';
+  return 'other';
+}
+
+export type SharedIngressRoute = 'channel' | 'external_bot' | 'deny';
+
+/**
+ * Pure routing & isolation gate for the shared public HTTPS ingress (`ChannelTunnelService`).
+ * Mirrors `shared_ingress_route` in `bend/external_bots.bend`:
+ * - Inbound Channels (`POST /api/channels/<id>/ingest`) and External Bots (`/mcp/external*`,
+ *   `/.well-known/oauth-*`) occupy strictly disjoint path surfaces and never interfere.
+ * - Turning External Bots off denies all External Bot routes without affecting Inbound Channels.
+ * - Every other path (`/`, `/api/*`, browser auth, etc.) is unconditionally denied.
+ */
+export function sharedIngressRoute(input: {
+  path: string;
+  method: string;
+  externalBotsEnabled: boolean;
+  channelRequestOk: boolean;
+  bodyWithinLimit: boolean;
+}): SharedIngressRoute {
+  const kind = classifySharedIngressPath(input.path);
+  const method = input.method.toUpperCase();
+  if (kind === 'channel_ingest') {
+    return method === 'POST' && input.channelRequestOk ? 'channel' : 'deny';
+  }
+  if (kind === 'external_bot_get') {
+    return input.externalBotsEnabled && method === 'GET' ? 'external_bot' : 'deny';
+  }
+  if (kind === 'external_bot_post') {
+    return input.externalBotsEnabled && method === 'POST' && input.bodyWithinLimit ? 'external_bot' : 'deny';
+  }
+  return 'deny';
 }

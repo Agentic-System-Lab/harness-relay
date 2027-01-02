@@ -15,12 +15,21 @@ import { SectionTitle } from './SectionTitle';
 
 /**
  * Settings → Advanced → Inbound channels (`#/settings/channels`):
- * 1. Opt-in isolated public webhook receiver (`cloudflared` or `tailscale funnel --https=8443`),
- *    routing strictly to a dedicated loopback ingress port that accepts only `POST /api/channels/:id/ingest`.
+ * 1. Shared opt-in isolated public HTTPS tunnel (`cloudflared` or `tailscale funnel --https=8443`),
+ *    serving BOTH Inbound channels (`POST /api/channels/:id/ingest`) and External bots (`/mcp/external*`,
+ *    `/.well-known/oauth-*`) through one isolated loopback ingress without exposing `/` or `/api/*`.
  * 2. Per-channel Bearer token (SHA-256 hashed) + optional platform HMAC signing secret (Stripe / GitHub / LINE)
  *    stored in `SecretStore`.
  */
-export function ChannelsCard({ onConversationsChanged }: { onConversationsChanged?: () => void }) {
+export function ChannelsCard({
+  onConversationsChanged,
+  onTunnelChanged,
+  embedded = false,
+}: {
+  onConversationsChanged?: () => void;
+  onTunnelChanged?: (status: ChannelTunnelStatus) => void;
+  embedded?: boolean;
+}) {
   const t = useT();
   const c = t.workspaceOps.channels;
   const [channels, setChannels] = useState<InboundChannel[]>([]);
@@ -50,12 +59,15 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
       ]);
       setChannels(chRes.channels);
       setConversations(convRes.slice(0, 80));
-      if (tunRes) setTunnel(tunRes);
+      if (tunRes) {
+        setTunnel(tunRes);
+        onTunnelChanged?.(tunRes);
+      }
       setError('');
     } catch (e) {
       setError((e as Error).message);
     }
-  }, []);
+  }, [onTunnelChanged]);
 
   useEffect(() => {
     void reload();
@@ -77,6 +89,7 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
     try {
       const next = await api.startChannelTunnel(tunnelChoice);
       setTunnel(next);
+      onTunnelChanged?.(next);
       if (next.error) setError(next.error);
     } catch (e) {
       setError((e as Error).message);
@@ -89,7 +102,9 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
     setTunnelBusy(true);
     setError('');
     try {
-      setTunnel(await api.stopChannelTunnel());
+      const next = await api.stopChannelTunnel();
+      setTunnel(next);
+      onTunnelChanged?.(next);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -175,8 +190,10 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
   const tunnelRunning = tunnel?.state === 'running' && Boolean(tunnel.publicUrl);
   const anyTunnelCli = Boolean(tunnel?.available.cloudflared || tunnel?.available.tailscale);
 
+  const Wrapper = embedded ? 'div' : 'section';
+
   return (
-    <section className="card" id={sectionId('channels')} aria-label={c.title}>
+    <Wrapper className={embedded ? 'ext-access-part' : 'card'} id={sectionId('channels')} aria-label={c.title}>
       <SectionTitle section="channels">{c.title}</SectionTitle>
       <p className="muted small">{c.hint}</p>
       {error && (
@@ -404,6 +421,6 @@ export function ChannelsCard({ onConversationsChanged }: { onConversationsChange
           })}
         </ul>
       )}
-    </section>
+    </Wrapper>
   );
 }

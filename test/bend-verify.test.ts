@@ -12615,6 +12615,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       externalBotSendPermissionAllowed,
       externalBotToolAllowed,
       externalBotWebhookAllowed,
+      sharedIngressRoute,
     } = await import('../src/shared/externalBots');
 
     const bools = [false, true];
@@ -12870,6 +12871,45 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             });
             const bend = Boolean(ext.run_end_webhook_allowed!(hasContinuation, aborted, waitingApproval, alreadyNotifiedInWait));
             expect(ts).toBe(bend);
+          }
+        }
+      }
+    }
+
+    // 14. shared_ingress_route (all 96 states: 4 path kinds × 3 methods × 2 extBotsEnabled × 2 channelReqOk × 2 bodyWithinLimit)
+    const ingressPaths = [
+      { path: '/api/channels/12345678-1234-1234-1234-1234567890ab/ingest', bend: { $: 'IngressChannelIngest' } },
+      { path: '/.well-known/oauth-protected-resource', bend: { $: 'IngressExtBotGet' } },
+      { path: '/mcp/external', bend: { $: 'IngressExtBotPost' } },
+      { path: '/api/settings', bend: { $: 'IngressOther' } },
+    ] as const;
+    const ingressMethods = [
+      { method: 'GET', bend: { $: 'IngressMethodGet' } },
+      { method: 'POST', bend: { $: 'IngressMethodPost' } },
+      { method: 'DELETE', bend: { $: 'IngressMethodOther' } },
+    ] as const;
+    const routeMap: Record<string, 'channel' | 'external_bot' | 'deny'> = {
+      RouteChannel: 'channel',
+      RouteExternalBot: 'external_bot',
+      RouteDeny: 'deny',
+    };
+    for (const p of ingressPaths) {
+      for (const m of ingressMethods) {
+        for (const externalBotsEnabled of bools) {
+          for (const channelRequestOk of bools) {
+            for (const bodyWithinLimit of bools) {
+              const ts = sharedIngressRoute({
+                path: p.path,
+                method: m.method,
+                externalBotsEnabled,
+                channelRequestOk,
+                bodyWithinLimit,
+              });
+              const bendRaw = ext.shared_ingress_route!(p.bend, m.bend, externalBotsEnabled, channelRequestOk, bodyWithinLimit) as {
+                $: string;
+              };
+              expect(ts).toBe(routeMap[bendRaw.$]);
+            }
           }
         }
       }

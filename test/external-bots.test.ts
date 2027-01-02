@@ -1582,4 +1582,147 @@ describe('External Bots HTTP API, OAuth 2.1, Remote MCP, and Outbound Webhooks',
       orchestrator.releaseExternalBotSlot(t2.conversationId);
     }
   });
+
+  it('shares the isolated ChannelTunnelService public HTTPS ingress with Inbound Channels cleanly without interference or exposing / or /api/*', async () => {
+    const { ChannelTunnelService } = await import('../src/server/channelTunnel');
+    const { WorkspaceOpsService } = await import('../src/server/workspaceOps');
+
+    const sharedTunnel = new ChannelTunnelService();
+    const ops = new WorkspaceOpsService(db, store, settings.secretStore());
+    const sharedApp = createApp({
+      auth: null,
+      store,
+      settings,
+      hub: new Hub(),
+      orchestrator,
+      providers: new ProviderService(settings),
+      ops,
+      channelTunnel: sharedTunnel,
+      externalBots,
+      externalBotWebhooks: webhooks,
+      phoneAddress: () => 'https://shared-box.tail1234.ts.net',
+    });
+
+    const port = await sharedTunnel.ensureIngressServer();
+    // Simulate an active Tailscale Funnel (:8443) public URL on the shared tunnel without spawning a CLI.
+    (sharedTunnel as unknown as { state: string; provider: string; publicUrl: string }).state = 'running';
+    (sharedTunnel as unknown as { state: string; provider: string; publicUrl: string }).provider = 'tailscale';
+    (sharedTunnel as unknown as { state: string; provider: string; publicUrl: string }).publicUrl =
+      'https://shared-box.tail1234.ts.net:8443';
+
+    const createdChannel = ops.createChannel({ kind: 'webhook', name: 'Shared Tunnel Hook' });
+    const ingressBase = `http://127.0.0.1:${port}`;
+
+    try {
+      // 1. External Bots OFF: Inbound Channel ingest works on the shared ingress, while External Bot & main UI/API routes return 404.
+      settings.setExternalBotsSettings({ enabled: false, publicOrigin: undefined });
+      const chOkWhenBotsOff = await fetch(`${ingressBase}/api/channels/${createdChannel.channel.id}/ingest`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${createdChannel.token}` },
+        body: JSON.stringify({ type: 'ping', summary: 'channel alive' }),
+      });
+      expect(chOkWhenBotsOff.status).toBe(200);
+
+      for (const blockedPath of ['/', '/api/settings', '/api/conversations', '/.well-known/oauth-protected-resource', '/mcp/external']) {
+        const res = await fetch(`${ingressBase}${blockedPath}`, {
+          method: blockedPath === '/mcp/external' ? 'POST' : 'GET',
+          headers: blockedPath === '/mcp/external' ? { 'content-type': 'application/json' } : {},
+          ...(blockedPath === '/mcp/external' ? { body: '{}' } : {}),
+        });
+        expect(res.status, `blocked path ${blockedPath} when bots off`).toBe(404);
+      }
+
+      // 2. Enable External Bots (no manual publicOrigin needed): /api/external-bots adopts sharedTunnelUrl automatically.
+      settings.setExternalBotsSettings({ enabled: true, publicOrigin: undefined, maxPermission: 'auto' });
+      const viewRes = await sharedApp.request('/api/external-bots', { headers: jsonHeaders });
+      expect(viewRes.status).toBe(200);
+      const view = (await viewRes.json()) as ExternalBotsView;
+      expect(view.sharedTunnelUrl).toBe('https://shared-box.tail1234.ts.net:8443');
+      expect(view.sharedTunnelProvider).toBe('tailscale');
+      expect(view.mcpUrl).toBe('https://shared-box.tail1234.ts.net:8443/mcp/external');
+
+      // 3. BOTH Inbound Channels AND External Bots (discovery, DCR, split-tunnel OAuth handoff, MCP tool call) work on the same ingress port.
+      const prRes = await fetch(`${ingressBase}/.well-known/oauth-protected-resource`, {
+        headers: { host: 'shared-box.tail1234.ts.net' },
+      });
+      expect(prRes.status).toBe(200);
+      const prDoc = (await prRes.json()) as { resource: string };
+      expect(prDoc.resource).toBe('https://shared-box.tail1234.ts.net:8443/mcp/external');
+
+      const regRes = await fetch(`${ingressBase}/mcp/external/oauth/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          client_name: 'Claude Duet',
+          redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+          scope: 'read',
+        }),
+      });
+      expect(regRes.status).toBe(201);
+      const { client_id } = (await regRes.json()) as { client_id: string };
+
+      // Split-tunnel /oauth/authorize over the shared ingress MUST return zero-JS HTML handoff linking to private Serve (:443).
+      const challenge = pkceS256('shared-ingress-verifier-000000000000000000000000000');
+      const authRes = await fetch(
+        `${ingressBase}/mcp/external/oauth/authorize?response_type=code&client_id=${encodeURIComponent(client_id)}` +
+          `&redirect_uri=${encodeURIComponent('https://claude.ai/api/mcp/auth_callback')}` +
+          `&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256&scope=read`,
+      );
+      expect(authRes.status).toBe(200);
+      const handoffHtml = await authRes.text();
+      expect(handoffHtml).toContain('https://shared-box.tail1234.ts.net/#/external-bot-consent/');
+      expect(handoffHtml).not.toContain(':8443/#/external-bot-consent/');
+
+      // MCP POST works over the shared ingress, and oversized OAuth register body returns 413.
+      const bot = externalBots.createClientWithToken({ name: 'Shared Bot', preset: 'claude-duet', scope: 'read' });
+      const mcpRes = await fetch(`${ingressBase}/mcp/external`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${bot.token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'relay_get_attention', arguments: {} } }),
+      });
+      expect(mcpRes.status).toBe(200);
+      const mcpJson = (await mcpRes.json()) as { result?: { structuredContent?: { total: number } } };
+      expect(typeof mcpJson.result?.structuredContent?.total).toBe('number');
+
+      const oversized = await fetch(`${ingressBase}/mcp/external/oauth/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: 'x'.repeat(33 * 1024),
+      });
+      expect(oversized.status).toBe(413);
+
+      // Web UI and non-channel /api/* remain 404 even when External Bots is ON, and wrong HTTP methods are denied.
+      for (const blocked of [
+        { path: '/', method: 'GET' },
+        { path: '/api/settings', method: 'GET' },
+        { path: '/api/external-bots', method: 'GET' },
+        { path: '/mcp/external', method: 'GET' },
+      ]) {
+        const res = await fetch(`${ingressBase}${blocked.path}`, { method: blocked.method });
+        expect(res.status, `${blocked.method} ${blocked.path}`).toBe(404);
+      }
+
+      // Turning External Bots OFF again immediately blocks /mcp/external (404) while Inbound Channels keep working (200).
+      settings.setExternalBotsSettings({ enabled: false });
+      const botOffRes = await fetch(`${ingressBase}/mcp/external`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${bot.token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }),
+      });
+      expect(botOffRes.status).toBe(404);
+
+      const createdChannel2 = ops.createChannel({ kind: 'webhook', name: 'Shared Tunnel Hook 2' });
+      const chStillOk = await fetch(`${ingressBase}/api/channels/${createdChannel2.channel.id}/ingest`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${createdChannel2.token}` },
+        body: JSON.stringify({ type: 'ping2', summary: 'still alive' }),
+      });
+      expect(chStillOk.status).toBe(200);
+    } finally {
+      (sharedTunnel as unknown as { state: string; provider?: string; publicUrl?: string }).state = 'off';
+      (sharedTunnel as unknown as { provider?: string }).provider = undefined;
+      (sharedTunnel as unknown as { publicUrl?: string }).publicUrl = undefined;
+      await sharedTunnel.stop();
+    }
+  });
 });

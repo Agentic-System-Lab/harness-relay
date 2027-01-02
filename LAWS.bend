@@ -11847,6 +11847,35 @@ law external_bot_run_end_dedupes_already_notified_wait:
   for ab: Bool
   {ExtBots.run_end_webhook_allowed(hc, ab, True{}, True{}) == False{} : Bool}
 
+law shared_ingress_always_denies_other_paths:
+  for m: ExtBots.SharedIngressMethod
+  for en: Bool
+  for ch: Bool
+  for lim: Bool
+  {ExtBots.shared_ingress_route(ExtBots.IngressOther{}, m, en, ch, lim) == ExtBots.RouteDeny{} : ExtBots.SharedIngressRoute}
+
+law shared_ingress_denies_ext_bots_when_disabled_get:
+  for m: ExtBots.SharedIngressMethod
+  for ch: Bool
+  for lim: Bool
+  {ExtBots.shared_ingress_route(ExtBots.IngressExtBotGet{}, m, False{}, ch, lim) == ExtBots.RouteDeny{} : ExtBots.SharedIngressRoute}
+
+law shared_ingress_denies_ext_bots_when_disabled_post:
+  for m: ExtBots.SharedIngressMethod
+  for ch: Bool
+  for lim: Bool
+  {ExtBots.shared_ingress_route(ExtBots.IngressExtBotPost{}, m, False{}, ch, lim) == ExtBots.RouteDeny{} : ExtBots.SharedIngressRoute}
+
+law shared_ingress_channel_unaffected_by_ext_bots:
+  for en: Bool
+  for lim: Bool
+  {ExtBots.shared_ingress_route(ExtBots.IngressChannelIngest{}, ExtBots.IngressMethodPost{}, en, True{}, lim) == ExtBots.RouteChannel{} : ExtBots.SharedIngressRoute}
+
+law shared_ingress_ext_bot_post_requires_body_limit:
+  for en: Bool
+  for ch: Bool
+  {ExtBots.shared_ingress_route(ExtBots.IngressExtBotPost{}, ExtBots.IngressMethodPost{}, en, ch, False{}) == ExtBots.RouteDeny{} : ExtBots.SharedIngressRoute}
+
 # --- Labs Proactive assistant (`bend/proactive.bend`) -----------------------
 
 law proactive_off_never_captures:

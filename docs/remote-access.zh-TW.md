@@ -281,8 +281,8 @@ systemctl --user restart harness-relay
 
 完整的圖文一步步設定教學（含 Tailscale Funnel `8443` 埠與 Cloudflare Tunnel 指令，以及主動回推 HTTPS Webhook 設定與 HMAC-SHA256 驗證），請見 [串接外部 Bot](https://harnessrelay.app/zh-TW/docs/external-bots/)。
 
-1. 開啟 **設定 → 進階 → 外部 Bot**，勾選 **啟用外部 Bot 串接**。
-2. 透過 Tailscale Funnel（使用 `8443` 埠與 `--set-path`）或 Cloudflare Tunnel 路徑規則 **僅將** `/mcp/external` 與 `/.well-known/oauth-*` 以 HTTPS 對外開放，並填入 **公開 HTTPS 網域**（例如 `https://relay.example.com`）。Web UI（`/`）與 `/api/*` 請維持在本機或私人 tailnet 內。
+1. 開啟 **設定 → 進階 → 外部 Bot**（與 **外部事件與通訊通道** 收在同一張卡片內），勾選 **啟用外部 Bot 串接**。
+2. 直接在同一張卡片上方開啟 **共用公開 HTTPS 隔離通道**（Cloudflare Quick Tunnel 或 Tailscale Funnel `:8443` —— 與外部事件通道安全共用且不搶埠，僅放行 `/api/channels/:id/ingest`、`/mcp/external` 與 `/.well-known/oauth-*`，Web UI `/` 與其餘 `/api/*` 永不暴露）。若你改用自架反向代理或具名 Cloudflare Tunnel，則可在下方選填 **自訂公開 HTTPS 網域（選填覆寫）**（例如 `https://relay.example.com`）。
 3. 將 **Remote MCP 位址**（`https://<你的網域>/mcp/external`）貼到外部 Bot 的自訂連接器：
    - **Claude Duet**：前往 `claude.ai` → **Customize → Connectors → + Add → Add custom connector**，選用 **OAuth**（自動註冊 DCR）或貼入個人 Bearer 權杖。
    - **Grok Bot**：開啟 **Settings → Plugins → Add custom remote MCP server**，完成 OAuth 2.1 授權（或貼入 Bearer 權杖）。若要在任務完成或需要核准時主動喚醒 Grok Bot，可在 Harness Relay 該筆 Bot 列設定 Grok Bot 的 HTTPS Webhook Trigger 位址。

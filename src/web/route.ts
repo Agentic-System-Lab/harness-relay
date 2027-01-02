@@ -77,12 +77,12 @@ export const CATEGORY_SECTIONS = {
     'limits',
     'handoffs',
     'channels',
+    'external-bots',
     'sessions',
     'remote-preview',
     'publish',
     'shares',
     'browsers',
-    'external-bots',
     'labs',
   ],
 } as const;

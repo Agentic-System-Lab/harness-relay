@@ -21,9 +21,10 @@ const GUIDE_PLATFORMS: readonly GuidePlatform[] = ['claude-duet', 'grok-bot', 'o
 
 /**
  * Settings → Advanced → External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks).
- * Opt-in and disabled by default so users who do not connect external cloud bots see zero UI clutter.
+ * Shares the isolated public HTTPS tunnel with Inbound channels in the same card, and stays opt-in
+ * and disabled by default so users who do not connect external cloud bots see zero UI clutter.
  */
-export function ExternalBotsCard() {
+export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: boolean; tunnelKey?: string }) {
   const { t, lang } = useI18n();
   const eb = t.externalBots;
   const [view, setView] = useState<ExternalBotsView | null>(null);
@@ -82,7 +83,7 @@ export function ExternalBotsCard() {
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, tunnelKey]);
 
   const copyText = async (key: string, value: string) => {
     try {
@@ -236,9 +237,10 @@ export function ExternalBotsCard() {
   };
 
   const when = (ms: number) => new Date(ms).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
+  const Wrapper = embedded ? 'div' : 'section';
 
   return (
-    <section className="card" id={sectionId('external-bots')}>
+    <Wrapper className={embedded ? 'ext-access-part' : 'card'} id={sectionId('external-bots')}>
       <SectionTitle section="external-bots">{eb.title}</SectionTitle>
       <p className="muted small">{eb.hint}</p>
 
@@ -264,6 +266,13 @@ export function ExternalBotsCard() {
             <>
               <div className="ext-bots-section">
                 <h3 className="ext-bots-subhead">{eb.endpointTitle}</h3>
+                {view.sharedTunnelUrl && !view.settings.publicOrigin ? (
+                  <p className="small ext-bots-shared-status" role="status">
+                    {eb.sharedTunnelActive(view.sharedTunnelUrl)}
+                  </p>
+                ) : !view.settings.publicOrigin ? (
+                  <p className="muted small ext-bots-shared-hint">{eb.sharedTunnelInactive}</p>
+                ) : null}
                 <div className="ext-bots-copy-row">
                   <div className="ext-bots-copy-meta">
                     <span className="small muted">{eb.mcpUrl}</span>
@@ -622,6 +631,6 @@ export function ExternalBotsCard() {
 
       {note && <p className="muted small">{note}</p>}
       {(error || loadError) && <p className="error-line">{error || loadError}</p>}
-    </section>
+    </Wrapper>
   );
 }

@@ -8590,12 +8590,15 @@ export const en: Messages = {
     oauthUrl: 'OAuth 2.1 metadata',
     copy: 'Copy',
     copied: 'Copied',
-    publicOrigin: 'Public HTTPS origin (optional)',
+    publicOrigin: 'Custom public HTTPS origin (optional override)',
     publicOriginPlaceholder: 'https://relay.example.com',
     publicOriginHint:
-      'Only needed when a cloud bot connects from outside this computer (leave blank for local testing). Keep the Web UI and /api/* private.',
+      'Optional override when using your own reverse proxy or named tunnel instead of the shared public HTTPS tunnel above. Keep the Web UI and /api/* private.',
     publicOriginGuide: 'Set up a public HTTPS address step by step, with screenshots',
     publicOriginInvalid: 'Enter an https:// origin such as https://relay.example.com (no path or query).',
+    sharedTunnelActive: (url: string) => `Using the shared public HTTPS tunnel (${url}) — no extra port or tunnel setup needed.`,
+    sharedTunnelInactive:
+      'Need cloud access? Turn on the shared Public HTTPS tunnel right above (Tailscale Funnel keeps a stable .ts.net:8443 address), or enter a custom HTTPS origin below.',
     safetyTitle: 'Safety & resource isolation',
     safetyNote:
       'External bots default to Approve for me (sandboxed edits with lead-member pre-review). They can never approve tool calls, send outbox drafts, read secrets, or run fixed commands — those confirmations always stay in Harness Relay for you.',
@@ -8941,8 +8944,8 @@ export const en: Messages = {
       title: 'Inbound channels & webhooks',
       hint: 'Receive events from local scripts or external services (Stripe, GitHub, LINE, forms). Direct calls on this server accept loopback (127.0.0.1) only; turn on the isolated public receiver below when external platforms need a public HTTPS URL. Incoming payloads are stored strictly as untrusted event data and never authorize approvals.',
       tunnel: {
-        title: 'Public webhook receiver (isolated)',
-        hint: 'Off by default. Starts a dedicated loopback ingress port that accepts ONLY POST /api/channels/:id/ingest (every other path returns 404; your main Harness Relay server is never exposed) and publishes it over Cloudflare Quick Tunnel or Tailscale Funnel (:8443).',
+        title: 'Shared public HTTPS tunnel (isolated)',
+        hint: 'Off by default. Starts one dedicated loopback ingress port shared cleanly by Inbound channels (POST /api/channels/:id/ingest) and External bots (/mcp/external & /.well-known/oauth-* when enabled) over Cloudflare Quick Tunnel or Tailscale Funnel (:8443). Every other path returns 404; your Web UI and /api/* are never exposed.',
         statusOff: 'Local only (127.0.0.1)',
         statusRunning: 'Public HTTPS active',
         providerLabel: 'Tunnel provider',

@@ -191,12 +191,12 @@ describe('client routes', () => {
         'limits',
         'handoffs',
         'channels',
+        'external-bots',
         'sessions',
         'remote-preview',
         'publish',
         'shares',
         'browsers',
-        'external-bots',
         'labs',
       ],
     });

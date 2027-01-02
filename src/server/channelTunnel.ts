@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { ChildProcess } from 'node:child_process';
 import type { ChannelTunnelProvider, ChannelTunnelStatus, InboundChannelKind } from '../shared/types';
 import { TRACKING_LIMITS } from '../shared/types';
+import { classifySharedIngressPath, externalBotIngressBodyLimit, sharedIngressRoute } from '../shared/externalBots';
 import { ISOLATED_CHANNEL_INGEST_RE, isolatedIngressAllowed } from '../shared/workspaceOps';
 import { findOnPath } from './executable';
 import { killTree, lfLines, runProcess, spawnInteractive } from './process';
@@ -31,6 +32,20 @@ export type IsolatedIngressHandler = (
   rawBody: Buffer,
   headers: ChannelAuthHeaders,
 ) => Promise<IngressDispatchResult> | IngressDispatchResult;
+
+/** Dispatches an allowlisted External Bot request (`/mcp/external*`, `/.well-known/oauth-*`) on the shared isolated ingress. */
+export type ExternalBotIngressHandler = (req: Request, meta: { publicOrigin?: string }) => Promise<Response> | Response;
+
+/** Safe request headers forwarded from the isolated public ingress to the External Bots sub-app (strips cookies/forwarding headers). */
+const EXTERNAL_BOT_FORWARD_HEADERS = [
+  'host',
+  'authorization',
+  'content-type',
+  'accept',
+  'mcp-session-id',
+  'mcp-protocol-version',
+  'user-agent',
+] as const;
 
 function safeEqualUtf8(a: string, b: string): boolean {
   const ba = Buffer.from(a, 'utf8');
@@ -148,14 +163,18 @@ function headerStr(req: IncomingMessage, name: string): string | undefined {
 }
 
 /**
- * Isolated public webhook ingress + one-click tunnel manager.
+ * Shared isolated public HTTPS ingress + one-click tunnel manager for BOTH Inbound Channels and External Bots.
  *
  * Security model (5 defenses):
  * 1. Never exposes the main Harness Relay server (`:8787`). Runs a dedicated loopback-only HTTP server
- *    on an ephemeral port (`127.0.0.1:0`) that ONLY accepts `POST /api/channels/<uuid>/ingest`.
- *    Every other method or path immediately receives `404`.
- * 2. Strict `Content-Type: application/json` (`415`) and hard byte cap (`TRACKING_LIMITS.eventBytes`, `413`).
- * 3. Mandatory cryptographic verification (Bearer SHA-256 or Stripe/GitHub/LINE HMAC) + auth-failure backoff.
+ *    on an ephemeral port (`127.0.0.1:0`) that ONLY routes two mutually disjoint, allowlisted surfaces
+ *    (`sharedIngressRoute` in `bend/external_bots.bend`):
+ *    - Inbound Channels: `POST /api/channels/<uuid>/ingest`
+ *    - External Bots (only when enabled): `POST /mcp/external`, `/mcp/external/oauth/*`, `/.well-known/oauth-*`
+ *    Every other method or path (`/`, `/api/*`, browser sessions, settings) immediately receives `404`.
+ * 2. Strict `Content-Type` / body byte caps (`TRACKING_LIMITS.eventBytes` for channels; 256 KB MCP / 32 KB OAuth).
+ * 3. Mandatory per-surface cryptographic verification (Bearer SHA-256 / Stripe-GitHub-LINE HMAC for channels;
+ *    OAuth 2.1 PKCE S256 / Bearer SHA-256 for external bots).
  * 4. Off by default; starts only on explicit user action (`POST /api/channels/tunnel/start`) via
  *    `cloudflared` (tracked child via `process.ts`) or `tailscale funnel --bg --https=8443` (never `:443`).
  * 5. Cleanly closes the ingress server and stops the tunnel on `stop()` / server shutdown.
@@ -164,6 +183,8 @@ export class ChannelTunnelService {
   private ingressServer?: Server;
   private ingressPort?: number;
   private ingressHandler?: IsolatedIngressHandler;
+  private externalBotHandler?: ExternalBotIngressHandler;
+  private externalBotsEnabled?: () => boolean;
   private state: ChannelTunnelStatus['state'] = 'off';
   private provider?: ChannelTunnelProvider;
   private publicUrl?: string;
@@ -178,8 +199,24 @@ export class ChannelTunnelService {
     return this.ingressPort;
   }
 
+  /** Active public HTTPS URL when the shared tunnel is running (undefined when off or starting). */
+  activePublicUrl(): string | undefined {
+    return this.state === 'running' ? this.publicUrl : undefined;
+  }
+
+  /** Active tunnel provider when running (`cloudflared` or `tailscale`). */
+  activeProvider(): ChannelTunnelProvider | undefined {
+    return this.state === 'running' ? this.provider : undefined;
+  }
+
   setIngressHandler(handler: IsolatedIngressHandler): void {
     this.ingressHandler = handler;
+  }
+
+  /** Wires the opt-in External Bots isolated Hono sub-app onto the same public ingress without touching main `/api/*`. */
+  setExternalBotHandler(handler: ExternalBotIngressHandler, isEnabled: () => boolean): void {
+    this.externalBotHandler = handler;
+    this.externalBotsEnabled = isEnabled;
   }
 
   /** Starts (or reuses) the isolated loopback-only ingress HTTP server. Exposed for tests too. */
@@ -211,52 +248,118 @@ export class ChannelTunnelService {
 
   private async handleIngressRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = (req.method ?? 'GET').toUpperCase();
-    const rawPath = (req.url ?? '/').split('?')[0] ?? '/';
-    const match = ISOLATED_CHANNEL_INGEST_RE.exec(rawPath);
-    if (method !== 'POST' || !match) {
-      return sendJson(res, 404, { error: 'Not found' });
+    const rawUrl = req.url ?? '/';
+    const rawPath = rawUrl.split('?')[0] ?? '/';
+    const pathKind = classifySharedIngressPath(rawPath);
+
+    if (pathKind === 'channel_ingest') {
+      const match = ISOLATED_CHANNEL_INGEST_RE.exec(rawPath);
+      if (method !== 'POST' || !match) {
+        return sendJson(res, 404, { error: 'Not found' });
+      }
+      const contentType = headerStr(req, 'content-type') ?? '';
+      const mediaType = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+      if (mediaType !== 'application/json') {
+        return sendJson(res, 415, { error: 'Content-Type must be application/json' });
+      }
+      let rawBody: Buffer | null;
+      try {
+        rawBody = await readNodeBodyLimited(req, TRACKING_LIMITS.eventBytes);
+      } catch {
+        return sendJson(res, 400, { error: 'Could not read request body' });
+      }
+      if (rawBody === null) {
+        return sendJson(res, 413, { error: 'Payload too large' });
+      }
+      if (
+        !isolatedIngressAllowed({
+          method,
+          path: rawPath,
+          contentType,
+          bodyWithinLimit: true,
+          authOk: true,
+        }) ||
+        sharedIngressRoute({
+          path: rawPath,
+          method,
+          externalBotsEnabled: Boolean(this.externalBotsEnabled?.()),
+          channelRequestOk: true,
+          bodyWithinLimit: true,
+        }) !== 'channel'
+      ) {
+        return sendJson(res, 404, { error: 'Not found' });
+      }
+      if (!this.ingressHandler) {
+        return sendJson(res, 503, { error: 'Channel ingress unavailable' });
+      }
+      try {
+        const result = await this.ingressHandler(match[1]!, rawBody, {
+          authorization: headerStr(req, 'authorization'),
+          relayToken: headerStr(req, 'x-relay-token'),
+          stripeSignature: headerStr(req, 'stripe-signature'),
+          githubSignature: headerStr(req, 'x-hub-signature-256'),
+          lineSignature: headerStr(req, 'x-line-signature'),
+        });
+        return sendJson(res, result.status, result.body);
+      } catch (err) {
+        console.error('[channelTunnel] isolated ingress error:', err);
+        return sendJson(res, 500, { error: 'Internal error' });
+      }
     }
-    const contentType = headerStr(req, 'content-type') ?? '';
-    const mediaType = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
-    if (mediaType !== 'application/json') {
-      return sendJson(res, 415, { error: 'Content-Type must be application/json' });
-    }
-    let rawBody: Buffer | null;
-    try {
-      rawBody = await readNodeBodyLimited(req, TRACKING_LIMITS.eventBytes);
-    } catch {
-      return sendJson(res, 400, { error: 'Could not read request body' });
-    }
-    if (rawBody === null) {
-      return sendJson(res, 413, { error: 'Payload too large' });
-    }
-    if (
-      !isolatedIngressAllowed({
-        method,
+
+    if (pathKind === 'external_bot_get' || pathKind === 'external_bot_post') {
+      const enabled = Boolean(this.externalBotHandler && this.externalBotsEnabled?.());
+      const route = sharedIngressRoute({
         path: rawPath,
-        contentType,
+        method,
+        externalBotsEnabled: enabled,
+        channelRequestOk: false,
         bodyWithinLimit: true,
-        authOk: true,
-      })
-    ) {
-      return sendJson(res, 404, { error: 'Not found' });
-    }
-    if (!this.ingressHandler) {
-      return sendJson(res, 503, { error: 'Channel ingress unavailable' });
-    }
-    try {
-      const result = await this.ingressHandler(match[1]!, rawBody, {
-        authorization: headerStr(req, 'authorization'),
-        relayToken: headerStr(req, 'x-relay-token'),
-        stripeSignature: headerStr(req, 'stripe-signature'),
-        githubSignature: headerStr(req, 'x-hub-signature-256'),
-        lineSignature: headerStr(req, 'x-line-signature'),
       });
-      return sendJson(res, result.status, result.body);
-    } catch (err) {
-      console.error('[channelTunnel] isolated ingress error:', err);
-      return sendJson(res, 500, { error: 'Internal error' });
+      if (route !== 'external_bot' || !this.externalBotHandler) {
+        return sendJson(res, 404, { error: enabled ? 'Not found' : 'External bots are disabled' });
+      }
+      let rawBody: Buffer | undefined;
+      if (method === 'POST') {
+        const limit = externalBotIngressBodyLimit(rawPath);
+        try {
+          const read = await readNodeBodyLimited(req, limit);
+          if (read === null) {
+            return sendJson(res, 413, { error: 'Payload too large' });
+          }
+          rawBody = read;
+        } catch {
+          return sendJson(res, 400, { error: 'Could not read request body' });
+        }
+      }
+      try {
+        const headers = new Headers();
+        for (const name of EXTERNAL_BOT_FORWARD_HEADERS) {
+          const val = headerStr(req, name);
+          if (val !== undefined) headers.set(name, val);
+        }
+        const hostForUrl = headers.get('host') || '127.0.0.1';
+        const webReq = new Request(`http://${hostForUrl}${rawUrl}`, {
+          method,
+          headers,
+          ...(rawBody !== undefined ? { body: new Uint8Array(rawBody) } : {}),
+        });
+        const response = await this.externalBotHandler(webReq, { publicOrigin: this.activePublicUrl() });
+        const outHeaders: Record<string, string> = {};
+        response.headers.forEach((value, key) => {
+          outHeaders[key] = value;
+        });
+        const buf = Buffer.from(await response.arrayBuffer());
+        res.writeHead(response.status, outHeaders);
+        res.end(buf);
+        return;
+      } catch (err) {
+        console.error('[channelTunnel] external-bot ingress error:', err);
+        return sendJson(res, 500, { error: 'Internal error' });
+      }
     }
+
+    return sendJson(res, 404, { error: 'Not found' });
   }
 
   private async probeAvailable(): Promise<ChannelTunnelStatus['available']> {

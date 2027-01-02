@@ -22090,6 +22090,38 @@ mark.side-follow-up-mark:focus-visible {
 
 /* External bots (Settings → Advanced → External bots + OAuth 2.1 consent + sidebar tag) */
 
+.ext-access-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ext-access-part {
+  min-width: 0;
+}
+
+.ext-access-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 22px 0;
+}
+
+.ext-bots-shared-status {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft, var(--surface));
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ext-bots-shared-hint {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .ext-bots-body {
   display: flex;
   flex-direction: column;

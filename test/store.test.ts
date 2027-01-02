@@ -5981,7 +5981,13 @@ describe('Store schedules', () => {
       (t) => t.name,
     );
     expect(tables112).toEqual(
-      expect.arrayContaining(['action_guard_rules', 'experience_skills', 'workspace_ask_threads', 'proactive_items', 'external_bot_clients']),
+      expect.arrayContaining([
+        'action_guard_rules',
+        'experience_skills',
+        'workspace_ask_threads',
+        'proactive_items',
+        'external_bot_clients',
+      ]),
     );
 
     // 5. Pre-merge DB at schema 115 (main's 104..114 + External Bots applied before main's 115 proactive tables).
@@ -5991,7 +5997,9 @@ describe('Store schedules', () => {
     const tables115 = (repaired115.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(
       (t) => t.name,
     );
-    expect(tables115).toEqual(expect.arrayContaining(['proactive_items', 'proactive_feedback', 'proactive_calibration', 'external_bot_clients']));
+    expect(tables115).toEqual(
+      expect.arrayContaining(['proactive_items', 'proactive_feedback', 'proactive_calibration', 'external_bot_clients']),
+    );
   });
 
   it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {

@@ -10906,10 +10906,14 @@ export interface ExternalBotsView {
   settings: ExternalBotsSettings;
   /** Local loopback MCP URL for testing or reverse-proxy wiring. */
   localMcpUrl: string;
-  /** Public MCP URL derived from `settings.publicOrigin` (or Tailscale address when available). */
+  /** Public MCP URL derived from `settings.publicOrigin`, active shared HTTPS tunnel, or Tailscale address. */
   mcpUrl: string;
   /** OAuth 2.1 Protected Resource Metadata URL (`/.well-known/oauth-protected-resource`). */
   oauthMetadataUrl: string;
+  /** Active shared public HTTPS tunnel URL when `ChannelTunnelService` is running (shared with Inbound Channels). */
+  sharedTunnelUrl?: string;
+  /** Active shared public HTTPS tunnel provider (`cloudflared` or `tailscale`). */
+  sharedTunnelProvider?: ChannelTunnelProvider;
   clients: ExternalBotClientView[];
   activeBotRuns: number;
 }
