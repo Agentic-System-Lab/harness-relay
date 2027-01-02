@@ -35,6 +35,8 @@ import {
   pickWorkspaceAskOpenId,
   readWorkspaceAskSeen,
   resolveWorkspaceRoute,
+  upsertWorkspaceAskSummary,
+  workspaceAskThreadNeedsResync,
   writeWorkspaceAskSeen,
 } from '../workspaceAsk';
 import { CopyButton } from './CopyButton';
@@ -78,29 +80,17 @@ function pendingFileKey(f: PendingFile): string {
   return f.file ? `file:${f.file.name}:${f.file.size}:${f.file.lastModified}` : `folder:${f.id}`;
 }
 
-function summaryFromThread(th: WorkspaceAskThread): WorkspaceAskListItem | null {
-  if (!th.id || th.messages.length === 0) return null;
-  const firstUser = th.messages.find((m) => m.role === 'user');
-  const question = firstUser?.text.trim() || firstUser?.attachments?.map((a) => a.name).join(', ') || '';
-  const turns = th.messages.filter((m) => m.role === 'user').length || 1;
-  const lastAgent = [...th.messages].reverse().find((m) => m.role === 'agent');
-  return {
-    id: th.id,
-    question,
-    status: lastAgent?.status ?? 'done',
-    turns,
-    createdAt: th.createdAt ?? th.updatedAt,
-    updatedAt: th.updatedAt,
-  };
+/** Builds a per-thread TTS sourceId so switching threads preserves playback while edits/deletes of that thread stop it. */
+function leadAskTtsSourceId(threadId: string | undefined, messageId: string): string {
+  return `lead-ask:${threadId ?? LEGACY_THREAD_ID}:${messageId}`;
 }
 
-function upsertAskSummary(list: readonly WorkspaceAskListItem[], th: WorkspaceAskThread): WorkspaceAskListItem[] {
-  const item = summaryFromThread(th);
-  if (!item) return [...list];
-  const next = list.filter((x) => x.id !== item.id);
-  next.push(item);
-  next.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);
-  return next;
+/** Extracts the threadId segment from a `lead-ask:<threadId>:<messageId>` TTS sourceId, if present. */
+function leadAskTtsThreadId(sourceId: string | undefined): string | null {
+  if (!sourceId?.startsWith('lead-ask:')) return null;
+  const rest = sourceId.slice('lead-ask:'.length);
+  const colon = rest.indexOf(':');
+  return colon > 0 ? rest.slice(0, colon) : null;
 }
 
 function RouteIcon({ route }: { route: WorkspaceAskRoute }) {
@@ -208,6 +198,8 @@ export function LeadAskPanel({
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
   const wasStreamingRef = useRef(false);
+  const threadRef = useRef<WorkspaceAskThread | null | undefined>(thread);
+  threadRef.current = thread;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -232,6 +224,41 @@ export function LeadAskPanel({
     markThreadSeen(thread.id, thread.updatedAt);
   }, [thread?.id, thread?.updatedAt, isNewMode, streaming]);
 
+  // Refreshes the currently viewed persisted thread (e.g. after SSE reconnect or when a fast POST
+  // response resolves behind an already-completed SSE threads summary) without interrupting other switches.
+  const refreshCurrentThread = (id: string) => {
+    if (!id || id === LEGACY_THREAD_ID) return;
+    const gen = reqGenRef.current;
+    api
+      .workspaceAskThread(id)
+      .then((loaded) => {
+        if (!mountedRef.current || reqGenRef.current !== gen || selectedIdRef.current !== id) return;
+        hasThreadRef.current = true;
+        setThread((prev) => {
+          const merged = mergeWorkspaceAskThread(prev, loaded);
+          const stillStreaming = merged.messages.some((m) => m.status === 'streaming');
+          const ended = wasStreamingRef.current && !stillStreaming;
+          wasStreamingRef.current = stillStreaming;
+          threadRef.current = merged;
+          if (ended) onUpdatedRef.current();
+          return merged;
+        });
+        setAskThreads((prev) => {
+          const next = upsertWorkspaceAskSummary(prev, loaded);
+          askThreadsRef.current = next;
+          return next;
+        });
+        setLoadError('');
+      })
+      .catch((err) => {
+        if (!mountedRef.current || reqGenRef.current !== gen || selectedIdRef.current !== id) return;
+        if (err instanceof ApiError && err.status === 404) {
+          threadRef.current = null;
+          setThread(null);
+        }
+      });
+  };
+
   // Switch between blank new-question mode (`null`) and any persisted Q&A thread (`string`).
   const selectThread = (nextId: string | null, seeded?: WorkspaceAskThread) => {
     const gen = ++reqGenRef.current;
@@ -251,6 +278,7 @@ export function LeadAskPanel({
 
     if (nextId === null) {
       hasThreadRef.current = true;
+      threadRef.current = null;
       setThread(null);
       wasStreamingRef.current = false;
       if (!narrowRef.current && hasReadyMember) {
@@ -261,11 +289,13 @@ export function LeadAskPanel({
 
     if (seeded && (seeded.id === nextId || nextId === LEGACY_THREAD_ID)) {
       hasThreadRef.current = true;
+      threadRef.current = seeded;
       setThread(seeded);
       wasStreamingRef.current = seeded.messages.some((m) => m.status === 'streaming');
       return;
     }
 
+    threadRef.current = undefined;
     setThread(undefined);
     wasStreamingRef.current = false;
     api
@@ -276,6 +306,7 @@ export function LeadAskPanel({
         setThread((prev) => {
           const merged = mergeWorkspaceAskThread(prev, loaded);
           wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+          threadRef.current = merged;
           return merged;
         });
         setLoadError('');
@@ -283,6 +314,7 @@ export function LeadAskPanel({
       .catch((err) => {
         if (!mountedRef.current || reqGenRef.current !== gen) return;
         if (err instanceof ApiError && err.status === 404) {
+          threadRef.current = null;
           setThread(null);
           return;
         }
@@ -305,21 +337,32 @@ export function LeadAskPanel({
     const controller = new AbortController();
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let retries = 0;
+    let hadConnected = false;
 
     const applyEvent = (ev: WorkspaceAskStreamEvent) => {
       if (!alive) return;
       if (ev.type === 'threads') {
         askThreadsRef.current = ev.threads;
         setAskThreads(ev.threads);
+        const speakingThreadId = leadAskTtsThreadId(ttsPlayer.getSnapshot().current?.sourceId);
+        if (speakingThreadId && speakingThreadId !== LEGACY_THREAD_ID && !ev.threads.some((th) => th.id === speakingThreadId)) {
+          ttsPlayer.stop();
+        }
         const cur = selectedIdRef.current;
-        if (cur && cur !== LEGACY_THREAD_ID && !ev.threads.some((th) => th.id === cur)) {
-          const nextId = pickWorkspaceAskAfterDelete(ev.threads, cur);
-          selectThread(nextId);
+        if (cur && cur !== LEGACY_THREAD_ID) {
+          const curItem = ev.threads.find((th) => th.id === cur);
+          if (!curItem) {
+            const nextId = pickWorkspaceAskAfterDelete(ev.threads, cur);
+            selectThread(nextId);
+          } else if (workspaceAskThreadNeedsResync(threadRef.current ?? null, curItem)) {
+            refreshCurrentThread(cur);
+          }
         } else if (cur === undefined && hasThreadRef.current) {
           const targetId = pickWorkspaceAskOpenId(ev.threads);
           if (targetId === null) {
             selectedIdRef.current = null;
             setSelectedId(null);
+            threadRef.current = null;
             setThread(null);
           } else {
             selectThread(targetId);
@@ -331,7 +374,7 @@ export function LeadAskPanel({
         hasThreadRef.current = true;
         if (ev.thread.id && ev.thread.messages.length > 0) {
           setAskThreads((prev) => {
-            const next = upsertAskSummary(prev, ev.thread);
+            const next = upsertWorkspaceAskSummary(prev, ev.thread);
             askThreadsRef.current = next;
             return next;
           });
@@ -342,18 +385,21 @@ export function LeadAskPanel({
             selectedIdRef.current = ev.thread.id;
             setSelectedId(ev.thread.id);
             wasStreamingRef.current = ev.thread.messages.some((m) => m.status === 'streaming');
+            threadRef.current = ev.thread;
             setThread(ev.thread);
             setLoadError('');
           } else if (ev.thread.messages.length > 0) {
             selectedIdRef.current = LEGACY_THREAD_ID;
             setSelectedId(LEGACY_THREAD_ID);
             wasStreamingRef.current = ev.thread.messages.some((m) => m.status === 'streaming');
+            threadRef.current = ev.thread;
             setThread(ev.thread);
             setLoadError('');
           } else {
             selectedIdRef.current = null;
             setSelectedId(null);
             wasStreamingRef.current = false;
+            threadRef.current = null;
             setThread(null);
             setLoadError('');
           }
@@ -361,11 +407,14 @@ export function LeadAskPanel({
         }
         if (cur === null) return;
         const matchesCurrent =
-          (ev.thread.id && ev.thread.id === cur) || (!ev.thread.id && cur === LEGACY_THREAD_ID) || ev.thread.messages.length === 0;
+          (ev.thread.id && ev.thread.id === cur) ||
+          (!ev.thread.id && cur === LEGACY_THREAD_ID) ||
+          (!ev.thread.id && ev.thread.messages.length === 0);
         if (!matchesCurrent) return;
         if (ev.thread.messages.length === 0 && !ev.thread.id) {
           selectedIdRef.current = null;
           setSelectedId(null);
+          threadRef.current = null;
           setThread(null);
           wasStreamingRef.current = false;
           return;
@@ -373,19 +422,32 @@ export function LeadAskPanel({
         const stillStreaming = ev.thread.messages.some((m) => m.status === 'streaming');
         const ended = wasStreamingRef.current && !stillStreaming;
         wasStreamingRef.current = stillStreaming;
-        setThread((prev) => mergeWorkspaceAskThread(prev, ev.thread));
+        setThread((prev) => {
+          const merged = mergeWorkspaceAskThread(prev, ev.thread);
+          threadRef.current = merged;
+          return merged;
+        });
         setLoadError('');
         if (ended) onUpdatedRef.current();
       } else if (ev.type === 'delta') {
         if (selectedIdRef.current === null) return;
-        setThread((prev) => applyWorkspaceAskDelta(prev, ev.threadId, ev.messageId, ev.text));
+        setThread((prev) => {
+          const next = applyWorkspaceAskDelta(prev, ev.threadId, ev.messageId, ev.text);
+          threadRef.current = next;
+          return next;
+        });
       }
     };
 
     const connect = async () => {
       try {
         const res = await api.workspaceAskEvents(controller.signal);
+        const reconnecting = hadConnected;
+        hadConnected = true;
         retries = 0;
+        if (reconnecting && selectedIdRef.current && selectedIdRef.current !== LEGACY_THREAD_ID) {
+          refreshCurrentThread(selectedIdRef.current);
+        }
         const reader = res.body?.getReader();
         if (!reader) {
           const [threads, loaded] = await Promise.all([
@@ -508,8 +570,9 @@ export function LeadAskPanel({
   useEffect(() => {
     if (!thread) return;
     const liveIds = new Set(thread.messages.map((m) => m.id));
+    const threadPrefix = `lead-ask:${thread.id ?? LEGACY_THREAD_ID}:`;
     const activeSource = ttsPlayer.getSnapshot().current?.sourceId;
-    if (activeSource?.startsWith('lead-ask:') && !liveIds.has(activeSource.slice('lead-ask:'.length))) {
+    if (activeSource?.startsWith(threadPrefix) && !liveIds.has(activeSource.slice(threadPrefix.length))) {
       ttsPlayer.stop();
     }
     if (seenAnswersRef.current === null) {
@@ -527,13 +590,14 @@ export function LeadAskPanel({
       if (seenAnswersRef.current.has(m.id)) continue;
       const finished = m.status !== 'streaming';
       const hasOffset = streamOffsetsRef.current.has(m.id);
+      const sourceId = leadAskTtsSourceId(thread.id, m.id);
       if (ttsSnap.streamRead || hasOffset) {
         const prev = streamOffsetsRef.current.get(m.id) ?? 0;
         const delta = extractStreamingTextDelta(m.text, prev, { lang, flush: finished });
         streamOffsetsRef.current.set(m.id, delta.nextOffset);
         if (delta.text || finished) {
           ttsPlayer.streamPush({
-            sourceId: `lead-ask:${m.id}`,
+            sourceId,
             speakerKey: '__lead__',
             speakerName: t.tts.strip.leadSpeaker,
             provider: leadProvider,
@@ -551,7 +615,7 @@ export function LeadAskPanel({
       if (m.status !== 'done' || !m.text.trim()) continue;
       seenAnswersRef.current.add(m.id);
       ttsPlayer.enqueueAutoReadText({
-        sourceId: `lead-ask:${m.id}`,
+        sourceId,
         text: m.text,
         speakerKey: '__lead__',
         speakerName: t.tts.strip.leadSpeaker,
@@ -616,14 +680,19 @@ export function LeadAskPanel({
       setThread((prev) => {
         const merged = mergeWorkspaceAskThread(prev, updated);
         wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+        threadRef.current = merged;
         return merged;
       });
       if (updated.id) {
+        const existingSummary = askThreadsRef.current.find((x) => x.id === updated.id);
         setAskThreads((prev) => {
-          const next = upsertAskSummary(prev, updated);
+          const next = upsertWorkspaceAskSummary(prev, updated);
           askThreadsRef.current = next;
           return next;
         });
+        if (workspaceAskThreadNeedsResync(updated, existingSummary)) {
+          refreshCurrentThread(updated.id);
+        }
       }
       setLoadError('');
       if (attachedNow.length) {
@@ -660,11 +729,11 @@ export function LeadAskPanel({
     sendingRef.current = true;
     selectedIdRef.current = null;
     setSelectedId(null);
+    threadRef.current = null;
     setThread(null);
     setError('');
     setLoadError('');
     setSending(true);
-    if (ttsPlayer.getSnapshot().current?.sourceId?.startsWith('lead-ask:')) ttsPlayer.stop();
     seenAnswersRef.current = new Set();
     streamOffsetsRef.current.clear();
     setSessionFiles([]);
@@ -678,14 +747,19 @@ export function LeadAskPanel({
       const nextId = updated.id ?? LEGACY_THREAD_ID;
       selectedIdRef.current = nextId;
       setSelectedId(nextId);
+      threadRef.current = updated;
       setThread(updated);
       wasStreamingRef.current = updated.messages.some((m) => m.status === 'streaming');
       if (updated.id) {
+        const existingSummary = askThreadsRef.current.find((x) => x.id === updated.id);
         setAskThreads((prev) => {
-          const next = upsertAskSummary(prev, updated);
+          const next = upsertWorkspaceAskSummary(prev, updated);
           askThreadsRef.current = next;
           return next;
         });
+        if (workspaceAskThreadNeedsResync(updated, existingSummary)) {
+          refreshCurrentThread(updated.id);
+        }
       }
       setLoadError('');
       onUpdatedRef.current();
@@ -733,7 +807,7 @@ export function LeadAskPanel({
       });
       if (updated.id) {
         setAskThreads((prev) => {
-          const next = upsertAskSummary(prev, updated);
+          const next = upsertWorkspaceAskSummary(prev, updated);
           askThreadsRef.current = next;
           return next;
         });
@@ -765,11 +839,12 @@ export function LeadAskPanel({
       setThread((prev) => {
         const merged = mergeWorkspaceAskThread(prev, updated);
         wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+        threadRef.current = merged;
         return merged;
       });
       if (updated.id) {
         setAskThreads((prev) => {
-          const next = upsertAskSummary(prev, updated);
+          const next = upsertWorkspaceAskSummary(prev, updated);
           askThreadsRef.current = next;
           return next;
         });
@@ -795,11 +870,15 @@ export function LeadAskPanel({
       const updated = await api.stopWorkspaceAsk(thread.id);
       if (!mountedRef.current || reqGenRef.current !== gen) return;
       hasThreadRef.current = true;
-      setThread((prev) => mergeWorkspaceAskThread(prev, updated));
+      setThread((prev) => {
+        const merged = mergeWorkspaceAskThread(prev, updated);
+        threadRef.current = merged;
+        return merged;
+      });
       wasStreamingRef.current = false;
       if (updated.id) {
         setAskThreads((prev) => {
-          const next = upsertAskSummary(prev, updated);
+          const next = upsertWorkspaceAskSummary(prev, updated);
           askThreadsRef.current = next;
           return next;
         });
@@ -819,9 +898,9 @@ export function LeadAskPanel({
     const gen = reqGenRef.current;
     setDeleting(true);
     setError('');
-    const liveIds = new Set(thread.messages.map((m) => m.id));
+    const threadPrefix = `lead-ask:${targetId ?? LEGACY_THREAD_ID}:`;
     const activeSource = ttsPlayer.getSnapshot().current?.sourceId;
-    if (activeSource?.startsWith('lead-ask:') && liveIds.has(activeSource.slice('lead-ask:'.length))) {
+    if (activeSource?.startsWith(threadPrefix)) {
       ttsPlayer.stop();
     }
     try {
@@ -1075,7 +1154,7 @@ export function LeadAskPanel({
                 <LeadAskUserMessage key={m.id} m={m} canEdit={!busy && !noMembers} onResend={editMessage} />
               ) : (
                 (() => {
-                  const sourceId = `lead-ask:${m.id}`;
+                  const sourceId = leadAskTtsSourceId(thread.id, m.id);
                   const speaking = ttsSnap.current?.sourceId === sourceId && ttsSnap.state !== 'idle';
                   return (
                     <div key={m.id} className={`side-follow-up-msg agent${speaking ? ' tts-speaking-highlight' : ''}`}>

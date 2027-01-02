@@ -5814,6 +5814,21 @@ describe('Store schedules', () => {
     expect(reloaded.workspaceAskThreadById('default')).toBeUndefined();
   });
 
+  it('migrates schema 113 to 114 cleanly when workspace_ask_state has a row but workspace_ask_messages is empty', () => {
+    db.exec(`${UNDO_SCHEMA_114} PRAGMA user_version = 113;`);
+    db.prepare('INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at) VALUES (1, ?, ?, ?)').run(
+      'claude',
+      'Claude Code',
+      1234,
+    );
+
+    const upgraded = reopen();
+    expect(Number((upgraded.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(114);
+    expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'workspace_ask_state'").get()).toBeUndefined();
+    const storeAfter = new Store(upgraded);
+    expect(storeAfter.workspaceAskList()).toEqual([]);
+  });
+
   it('round-trips memory-recalled message parts and sanitizes malformed persisted entries', () => {
     const store = new Store(db);
     const conv = { ...sampleConversation(), id: 'c_mem_rec' };

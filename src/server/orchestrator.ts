@@ -15326,19 +15326,30 @@ export class Orchestrator {
       }
       return updated;
     }
-    let partialText: string | undefined;
-    const hadActive = this.workspaceAskRuns.size > 0 || this.store.workspaceAskRunning();
+    const partials = new Map<string, string | undefined>();
+    const streamingIds = new Set<string>();
     for (const [id, active] of [...this.workspaceAskRuns.entries()]) {
-      if (!partialText && active.streamingText) partialText = active.streamingText;
+      streamingIds.add(id);
+      partials.set(id, active.streamingText || undefined);
       this.workspaceAskRuns.delete(id);
       active.abort.abort();
     }
-    const thread = this.store.stopWorkspaceAsk(this.workspaceAskFallbackLead(), Date.now(), partialText);
-    if (hadActive) {
-      this.emitWorkspaceAsk({ type: 'thread', thread });
+    for (const item of this.store.workspaceAskList()) {
+      if (item.status === 'streaming') streamingIds.add(item.id);
+    }
+    const now = Date.now();
+    const stoppedThreads: WorkspaceAskThread[] = [];
+    for (const id of streamingIds) {
+      const stopped = this.store.stopWorkspaceAskThread(id, now, partials.get(id));
+      if (stopped) stoppedThreads.push(stopped);
+    }
+    if (stoppedThreads.length) {
+      for (const stopped of stoppedThreads) {
+        this.emitWorkspaceAsk({ type: 'thread', thread: stopped });
+      }
       this.emitWorkspaceAskList();
     }
-    return thread;
+    return this.store.workspaceAskThread(this.workspaceAskFallbackLead());
   }
 
   /**
@@ -15377,6 +15388,15 @@ export class Orchestrator {
     const res = this.store.clearWorkspaceAsk(this.workspaceAskFallbackLead());
     if (!res.ok) throw new HttpError(409, t().workspaceAskBusy);
     removeWorkspaceAskAttachments();
+    for (const sub of [...this.workspaceAskListeners]) {
+      if (sub.threadId === undefined) continue;
+      this.workspaceAskListeners.delete(sub);
+      try {
+        sub.onClose?.();
+      } catch {
+        /* isolate subscriber errors */
+      }
+    }
     this.emitWorkspaceAsk({ type: 'thread', thread: res.thread });
     this.emitWorkspaceAskList();
     return res.thread;

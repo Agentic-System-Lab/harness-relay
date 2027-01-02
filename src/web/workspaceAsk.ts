@@ -134,6 +134,56 @@ export function mergeWorkspaceAskThread(prev: WorkspaceAskThread | null | undefi
   };
 }
 
+/** Builds a `WorkspaceAskListItem` summary from a loaded thread snapshot, or `null` if unsaved/empty. */
+export function summaryFromWorkspaceAskThread(th: WorkspaceAskThread): WorkspaceAskListItem | null {
+  if (!th.id || th.messages.length === 0) return null;
+  const firstUser = th.messages.find((m) => m.role === 'user');
+  const question = firstUser?.text.trim() || firstUser?.attachments?.map((a) => a.name).join(', ') || '';
+  const turns = th.messages.filter((m) => m.role === 'user').length || 1;
+  const lastAgent = [...th.messages].reverse().find((m) => m.role === 'agent');
+  return {
+    id: th.id,
+    question,
+    status: lastAgent?.status ?? 'done',
+    turns,
+    createdAt: th.createdAt ?? th.updatedAt,
+    updatedAt: th.updatedAt,
+  };
+}
+
+/**
+ * Monotonically upserts a thread summary into the newest-first history pill list: never regresses an
+ * existing newer `updatedAt` or a terminal status (`done`/`error`/`aborted`) back to `streaming` when
+ * an initial HTTP POST response resolves after a faster SSE completion event.
+ */
+export function upsertWorkspaceAskSummary(list: readonly WorkspaceAskListItem[], th: WorkspaceAskThread): WorkspaceAskListItem[] {
+  const item = summaryFromWorkspaceAskThread(th);
+  if (!item) return [...list];
+  const existing = list.find((x) => x.id === item.id);
+  const keepExisting =
+    existing !== undefined &&
+    (existing.updatedAt > item.updatedAt ||
+      (existing.updatedAt === item.updatedAt && existing.status !== 'streaming' && item.status === 'streaming'));
+  const chosen = keepExisting ? existing : item;
+  const next = list.filter((x) => x.id !== item.id);
+  next.push(chosen);
+  next.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);
+  return next;
+}
+
+/**
+ * Returns true when the server's thread list summary is ahead of the currently loaded thread snapshot
+ * (e.g. a fast completion arrived over SSE before POST resolved, or a non-latest thread updated during
+ * an SSE reconnect).
+ */
+export function workspaceAskThreadNeedsResync(thread: WorkspaceAskThread | null, listItem: WorkspaceAskListItem | undefined): boolean {
+  if (!listItem) return false;
+  if (!thread) return true;
+  if (listItem.updatedAt > thread.updatedAt) return true;
+  if (listItem.status !== 'streaming' && thread.messages.some((m) => m.status === 'streaming')) return true;
+  return false;
+}
+
 /**
  * Resolves a server-verified `WorkspaceAskRoute` into an in-app navigation href or modal action,
  * checking live client conversations/groups so deleted items never produce broken links.

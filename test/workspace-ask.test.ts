@@ -46,6 +46,8 @@ import {
   pickWorkspaceAskAfterDelete,
   pickWorkspaceAskOpenId,
   resolveWorkspaceRoute,
+  upsertWorkspaceAskSummary,
+  workspaceAskThreadNeedsResync,
 } from '../src/web/workspaceAsk';
 import {
   WORKSPACE_ASK_BRIEFING,
@@ -1944,9 +1946,14 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
         body: JSON.stringify({ threadId: threadA.id, question: 'Follow-up on Alpha while Gamma streams' }),
       });
       expect(followA.status).toBe(200);
-      await new Promise((r) => setTimeout(r, 30));
+      for (let i = 0; i < 40 && store.workspaceAskThreadById(threadA.id!)?.messages.at(-1)?.status === 'streaming'; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(store.workspaceAskThreadById(threadA.id!)?.messages.at(-1)?.status).toBe('done');
+      const askNotifsBeforeDelG = store.notifications().filter((n) => n.kind === 'workspaceAsk' || n.kind === 'workspaceAskError').length;
 
-      // Delete streaming Thread Gamma -> 200, aborts run, closes thread-scoped SSE, leaves Alpha & Beta intact.
+      // Delete streaming Thread Gamma -> 200, aborts run, closes thread-scoped SSE, leaves Alpha & Beta intact,
+      // and never emits a late workspaceAsk/workspaceAskError notification after settling.
       const delG = await app.request(`/api/workspace/asks/${threadG.id}`, { method: 'DELETE', headers: postHeaders });
       expect(delG.status).toBe(200);
       expect(closedGammaSub).toBe(true);
@@ -1954,6 +1961,9 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
       releaseSlow();
       await orchestrator.workspaceAsksSettled();
 
+      expect(store.notifications().filter((n) => n.kind === 'workspaceAsk' || n.kind === 'workspaceAskError').length).toBe(
+        askNotifsBeforeDelG,
+      );
       expect((await app.request(`/api/workspace/asks/${threadG.id}`, { headers: HOST })).status).toBe(404);
       const afterDelG = (await (await app.request('/api/workspace/asks', { headers: HOST })).json()) as WorkspaceAskListItem[];
       expect(afterDelG.map((th) => th.id).sort()).toEqual([threadA.id, threadB.id].sort());
@@ -2091,6 +2101,157 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
         messages: [{ id: 'm2', seq: 1, role: 'user', text: 'Other', status: 'done', createdAt: 5 }],
       };
       expect(mergeWorkspaceAskThread(thA, thB)).toBe(thB);
+
+      // Monotonic summary upsert never regresses a newer/terminal summary back to streaming,
+      // and workspaceAskThreadNeedsResync flags snapshots lagging behind the server thread list.
+      const doneList: WorkspaceAskListItem[] = [{ id: 'tA', question: 'Q', status: 'done', turns: 1, createdAt: 10, updatedAt: 50 }];
+      const staleStreaming: WorkspaceAskThread = {
+        id: 'tA',
+        leadProvider: 'claude',
+        leadName: 'Claude',
+        createdAt: 10,
+        updatedAt: 50,
+        messages: [
+          { id: 'u1', seq: 1, role: 'user', text: 'Q', status: 'done', createdAt: 10 },
+          { id: 'a1', seq: 2, role: 'agent', text: '', status: 'streaming', createdAt: 10 },
+        ],
+      };
+      expect(upsertWorkspaceAskSummary(doneList, staleStreaming)[0]!.status).toBe('done');
+      expect(workspaceAskThreadNeedsResync(staleStreaming, doneList[0])).toBe(true);
+      expect(
+        workspaceAskThreadNeedsResync(
+          { ...staleStreaming, messages: [staleStreaming.messages[0]!, { ...staleStreaming.messages[1]!, status: 'done' }] },
+          doneList[0],
+        ),
+      ).toBe(false);
+
+      // 7. HTTP SSE GET /api/workspace/asks/:askId/events isolates events from other threads and closes cleanly on delete.
+      const sseRes = await app.request(`/api/workspace/asks/${threadB.id}/events`, { headers: HOST });
+      expect(sseRes.status).toBe(200);
+      const sseReader = sseRes.body!.getReader();
+      const decoder = new TextDecoder();
+      const sseChunks: string[] = [];
+      const firstChunk = await sseReader.read();
+      expect(firstChunk.done).toBe(false);
+      sseChunks.push(decoder.decode(firstChunk.value, { stream: true }));
+      expect(sseChunks.join('')).toContain(threadB.id!);
+
+      // Start a brand-new unrelated thread C while listening to thread B's SSE -> B's stream ignores C's thread/delta events.
+      const resC = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ question: 'Unrelated Thread C' }),
+      });
+      expect(resC.status).toBe(200);
+      const threadC = (await resC.json()) as WorkspaceAskThread;
+      await orchestrator.workspaceAsksSettled();
+
+      // Deleting thread B closes its HTTP SSE stream cleanly (reader resolves { done: true }).
+      expect((await app.request(`/api/workspace/asks/${threadB.id}`, { method: 'DELETE', headers: postHeaders })).status).toBe(200);
+      let closed = false;
+      for (let i = 0; i < 20; i++) {
+        const next = await sseReader.read();
+        if (next.value) sseChunks.push(decoder.decode(next.value, { stream: true }));
+        if (next.done) {
+          closed = true;
+          break;
+        }
+      }
+      expect(closed).toBe(true);
+      const sseEvents = sseChunks
+        .join('')
+        .split('\n\n')
+        .map((frame) => frame.trim())
+        .filter((frame) => frame.startsWith('data: '))
+        .map((frame) => JSON.parse(frame.slice('data: '.length)) as { type: string; thread?: { id?: string }; threadId?: string });
+      expect(sseEvents.some((ev) => ev.type === 'thread' && ev.thread?.id === threadB.id)).toBe(true);
+      expect(sseEvents.some((ev) => ev.type === 'thread' && ev.thread?.id === threadC.id)).toBe(false);
+      expect(sseEvents.some((ev) => ev.type === 'delta' && ev.threadId === threadC.id)).toBe(false);
+
+      // 8. Legacy POST /api/workspace/ask/stop stops multiple concurrently streaming threads preserving EACH thread's own partial text
+      //    and emitting per-thread 'aborted' updates to every subscriber without cross-thread text corruption.
+      const heldReleases: Array<() => void> = [];
+      let enteredCount = 0;
+      let bothEntered!: () => void;
+      const bothReady = new Promise<void>((r) => {
+        bothEntered = r;
+      });
+      runners.claude = {
+        ...origRunner,
+        async run(req) {
+          const isOne = req.prompt.includes('CONCURRENT_STOP_ONE');
+          const partial = isOne ? 'Alpha partial text' : 'Beta partial text';
+          req.onEvent({ type: 'text', text: JSON.stringify({ answer: partial }).slice(0, -1) });
+          enteredCount++;
+          if (enteredCount >= 2) bothEntered();
+          await new Promise<void>((resolve) => {
+            heldReleases.push(resolve);
+            if (req.signal.aborted) return resolve();
+            req.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          throw new AgentRunError('aborted', true);
+        },
+      };
+
+      const stopRes1 = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ question: 'CONCURRENT_STOP_ONE' }),
+      });
+      const stopRes2 = await app.request('/api/workspace/ask', {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify({ question: 'CONCURRENT_STOP_TWO' }),
+      });
+      expect(stopRes1.status).toBe(200);
+      expect(stopRes2.status).toBe(200);
+      const stopTh1 = (await stopRes1.json()) as WorkspaceAskThread;
+      const stopTh2 = (await stopRes2.json()) as WorkspaceAskThread;
+      await bothReady;
+
+      const abortedSeen = new Set<string>();
+      const unsubStop1 = orchestrator.subscribeWorkspaceAsk(
+        (ev) => {
+          if (ev.type === 'thread' && ev.thread.messages.at(-1)?.status === 'aborted' && ev.thread.id) abortedSeen.add(ev.thread.id);
+        },
+        { threadId: stopTh1.id },
+      );
+      const unsubStop2 = orchestrator.subscribeWorkspaceAsk(
+        (ev) => {
+          if (ev.type === 'thread' && ev.thread.messages.at(-1)?.status === 'aborted' && ev.thread.id) abortedSeen.add(ev.thread.id);
+        },
+        { threadId: stopTh2.id },
+      );
+      try {
+        const legacyStop = await app.request('/api/workspace/ask/stop', { method: 'POST', headers: postHeaders });
+        expect(legacyStop.status).toBe(200);
+        for (const r of heldReleases) r();
+        await orchestrator.workspaceAsksSettled();
+
+        const afterStop1 = store.workspaceAskThreadById(stopTh1.id!)!;
+        const afterStop2 = store.workspaceAskThreadById(stopTh2.id!)!;
+        expect(afterStop1.messages.at(-1)!.status).toBe('aborted');
+        expect(afterStop2.messages.at(-1)!.status).toBe('aborted');
+        expect(afterStop1.messages.at(-1)!.text).toBe('Alpha partial text');
+        expect(afterStop2.messages.at(-1)!.text).toBe('Beta partial text');
+        expect(abortedSeen.has(stopTh1.id!)).toBe(true);
+        expect(abortedSeen.has(stopTh2.id!)).toBe(true);
+      } finally {
+        unsubStop1();
+        unsubStop2();
+      }
+
+      // Legacy DELETE /api/workspace/ask closes remaining thread-scoped SSE listeners cleanly.
+      let closedOnClear = false;
+      const unsubClear = orchestrator.subscribeWorkspaceAsk(() => {}, {
+        threadId: threadC.id,
+        onClose: () => {
+          closedOnClear = true;
+        },
+      });
+      expect((await app.request('/api/workspace/ask', { method: 'DELETE', headers: postHeaders })).status).toBe(200);
+      expect(closedOnClear).toBe(true);
+      unsubClear();
     } finally {
       runners.claude = origRunner;
     }
