@@ -791,9 +791,8 @@ export function SettingsPage({
             </CategoryPanel>
 
             <CategoryPanel category="advanced" shown={shownCategory}>
-              {/* What is changed most first (the version, plan & license, default folder, voice input), Labs last. */}
+              {/* What is changed most first (the version, default folder, voice input), Labs last. */}
               <VersionCard status={update} onUpdate={onInstallUpdate} onRollback={onRollbackUpdate} />
-              <LicenseCard />
 
               <section className="card" id={sectionId('cwd')}>
                 <SectionTitle section="cwd">{t.settings.cwd}</SectionTitle>
@@ -829,6 +828,10 @@ export function SettingsPage({
               <BrowsersCard browsers={browsers} />
               <LabsCard providers={providers} catalog={catalog} />
             </CategoryPanel>
+
+            <CategoryPanel category="plan" shown={shownCategory}>
+              <LicenseCard />
+            </CategoryPanel>
           </div>
         </div>
       </div>
@@ -837,7 +840,7 @@ export function SettingsPage({
 }
 
 /**
- * One of Settings' six categories: its name, its first sentence and its cards. Every category stays on the
+ * One of Settings' seven categories: its name, its first sentence and its cards. Every category stays on the
  * page, the others hidden, so that what is typed in one is kept while another is read (or while searching,
  * when none shows).
  */

@@ -49,16 +49,17 @@ export interface SettingsReturn {
 }
 
 /**
- * Settings' six categories, in the order the page lists them on its left (a row on a phone): clicking one
+ * Settings' seven categories, in the order the page lists them on its left (a row on a phone): clicking one
  * shows its cards alone. Each category's own name leads to its top (#/settings/members).
  */
-export const SETTINGS_CATEGORIES = ['members', 'teams', 'apps', 'notifications', 'appearance', 'advanced'] as const;
+export const SETTINGS_CATEGORIES = ['members', 'teams', 'apps', 'notifications', 'appearance', 'advanced', 'plan'] as const;
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 /**
  * The cards of each category, in page order; each is the element `settings-<section>`. A category's first
- * entry is its own name (the top of its column; Apps and Notifications are also their first card's). The
- * model connections come after the members: the open agents run on them, the others on their endpoints too.
+ * entry is its own name (the top of its column; Apps, Notifications and Plan & license are also their first
+ * card's). The model connections come after the members: the open agents run on them, the others on their
+ * endpoints too.
  */
 export const CATEGORY_SECTIONS = {
   members: ['members', 'overview', 'lead', ...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS, 'custom-acp', 'backends'],
@@ -69,7 +70,6 @@ export const CATEGORY_SECTIONS = {
   advanced: [
     'advanced',
     'version',
-    'plan',
     'cwd',
     'voice',
     'tts',
@@ -84,6 +84,7 @@ export const CATEGORY_SECTIONS = {
     'browsers',
     'labs',
   ],
+  plan: ['plan'],
 } as const;
 
 /** Every card of the settings page and every category's top, category by category. */

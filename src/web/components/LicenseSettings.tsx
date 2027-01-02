@@ -16,7 +16,7 @@ function formatDate(epochMs: number | undefined, lang: string): string {
 }
 
 /**
- * Settings → Advanced → Plan & license (`#/settings/plan`).
+ * Settings → Plan & license (`#/settings/plan`).
  * Displays current Free / Pro Monthly / Pro Perpetual status, quota usage, device activations,
  * license key activation, refresh, and Paddle Customer Portal management.
  */

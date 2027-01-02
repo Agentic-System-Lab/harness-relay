@@ -432,7 +432,7 @@ src/
                            OAuthAccounts（常用 App 的 OAuth 帳號，以及「登入設定（OAuth 2.0）」中的服務提供者註冊（含 Google Cloud Personal Mode 捷徑與 `client_secret.json` 匯入）、啟用與解除帳號連結）、McpSignIn（HTTP MCP 伺服器自己的登入，在它那一列）、OAuthCallback（服務的登入回到的頁面，/oauth/callback）、
                            NewSchedule（「新自動任務」頁面）、NewProject（「新專案」頁面）、
                            ReportDialog（側邊欄的「回報問題」）、StarDialog（它旁邊的星星：到 GitHub 給 repo 一顆星星）、
-                           LicenseSettings（設定 → 進階 → 方案與授權）、
+                           LicenseSettings（設定 → 方案與授權與 402 配額提示視窗）、
                            VersionSettings（設定 → 進階 → 版本）、UpdateDialog（新版本，只提示一次）、
                            TaskBoard（專案看板，#/task/<id>；樣式在 src/web/taskBoard.css）、TaskMap（它的任務地圖，由 src/web/taskMap.ts 排版）、CrossProjectPanel（專案看板上的關聯專案、對外共享帳本與半自動首席對首席通訊面板）、CrossProjectRelayList（具限定高度捲動、搜尋、意圖／狀態過濾與排序的跨專案往來紀錄元件，供 CrossProjectPanel 與 ProjectsMapView 共用）、ProjectsMapView（全站跨專案關聯地圖 #/projects/map，具備 SVG 連線路由、縮放／全覽／拖曳、精簡詳細切換與全螢幕檢視，由 src/web/projectsMap.ts 排版）、VirtualOfficeBuilding／VirtualOfficeStage／VirtualOfficePage／VirtualOfficeEmbeds（2.5D 手繪等距 Agent 虛擬辦公室，支援全部空間 #/office——超過 50 間時自動切分為整棟樓層預覽與每層最多 50 間之樓層並搭配 GPU 合成平移／雙指捏合縮放、自適應 LOD 與視窗裁切——以及三大區 #/office/wing/:macro、專案／群組／對話子空間切片，由 src/shared/virtualOffice.ts、GET /api/office 與 bend/virtual_office.bend 支撐）、
                            TaskDepends（DependsPicker 與 DependsEditor：任務依賴哪些任務）、TaskDialogs（轉成專案、專案設定、移動警告，以及新專案共用的欄位）、ProjectAdjustments（看板上 lead 建議的調整）、

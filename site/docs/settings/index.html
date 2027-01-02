@@ -6,7 +6,7 @@
     <title>Settings · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: a complete guide to every category and option in Settings — Members, Teams, Tools, Notifications, Appearance, and Advanced runtime limits."
+      content="Harness Relay docs: every Settings category and option — Members, Teams, Tools, Notifications, Appearance, Advanced limits, and Plan & license."
     />
     <link rel="canonical" href="https://harnessrelay.app/docs/settings/" />
     <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/settings/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="Settings · Harness Relay docs" />
     <meta
       property="og:description"
-      content="Every category and option in Harness Relay Settings, organized from Members and Teams to Tools, Notifications, Appearance, and Advanced runtime limits."
+      content="Every category and option in Harness Relay Settings, organized from Members and Teams to Tools, Notifications, Appearance, Advanced runtime limits, and Plan & license."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/settings/" />
     <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=7636bce607" />
@@ -54,7 +54,7 @@
         "@id": "https://harnessrelay.app/docs/settings/#webpage",
         "url": "https://harnessrelay.app/docs/settings/",
         "name": "Settings · Harness Relay docs",
-        "description": "Harness Relay docs: a complete guide to every category and option in Settings — Members, Teams, Tools, Notifications, Appearance, and Advanced runtime limits.",
+        "description": "Harness Relay docs: every Settings category and option — Members, Teams, Tools, Notifications, Appearance, Advanced limits, and Plan & license.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://harnessrelay.app/#website"
@@ -251,7 +251,7 @@
       <nav class="doc-toc" aria-label="On this page">
         <p class="doc-toc-title">On this page</p>
         <ol>
-          <li><a href="#categories">Six categories at a glance</a></li>
+          <li><a href="#categories">Seven categories at a glance</a></li>
           <li>
             <details>
               <summary>Members</summary>
@@ -275,16 +275,17 @@
               </ol>
             </details>
           </li>
+          <li><a href="#plan">Plan &amp; license</a></li>
           <li><a href="#trouble">If something goes wrong</a></li>
         </ol>
       </nav>
 
       <div class="doc-body">
         <section id="categories" aria-labelledby="categories-title">
-          <h2 id="categories-title">Six categories at a glance</h2>
+          <h2 id="categories-title">Seven categories at a glance</h2>
           <p>
             Open <b>Settings</b> from the bottom-left of the sidebar (or type any keyword into <b>Search settings</b> at the
-            top of the Settings rail — including environment variable names). Everything is organized into six categories:
+            top of the Settings rail — including environment variable names). Everything is organized into seven categories:
           </p>
           <ul>
             <li><b><a href="#members">Members</a></b>: choose your lead member, per-task model routing, long-term memory, sign-in accounts, local/custom model connections, and member avatars.</li>
@@ -292,7 +293,8 @@
             <li><b><a href="#tools">Tools</a></b>: recommended tool kits, connected apps (mail, calendar, chat, docs, GitHub, computer), voice input/output, and token &amp; cost optimization.</li>
             <li><b><a href="#notifications">Notifications</a></b>: desktop/push alerts, sound cues, quiet background runs (on by default), and pairing your phone or another device.</li>
             <li><b><a href="#appearance">Appearance</a></b>: light/dark/system theme, interface language (English or Traditional Chinese), and seasonal accents.</li>
-            <li><b><a href="#advanced">Advanced</a></b>: version &amp; updates, <b>Plan &amp; license</b> (Free / Pro Monthly / Pro Perpetual), tool library (shared memory, MCP servers, skills, background jobs), Labs, cloud publishing, CLI install folder, and live <b>Runtime limits</b>.</li>
+            <li><b><a href="#advanced">Advanced</a></b>: version &amp; updates, tool library (shared memory, MCP servers, skills, background jobs), Labs, cloud publishing, CLI install folder, and live <b>Runtime limits</b>.</li>
+            <li><b><a href="#plan">Plan &amp; license</a></b>: Free quotas, Pro Monthly (US$9.99/month) or Pro Perpetual (US$79.99 one-time) license activation, up to 3 active devices, and Paddle billing portal.</li>
           </ul>
         </section>
 
@@ -433,7 +435,6 @@
             operational bounds:
           </p>
           <ul>
-            <li><b>Plan &amp; license</b>: view your Free quotas (up to 1 project, 3 members per chat, 3 automations, and 3 meeting notes), activate a Pro Monthly (US$9.99/month, cancel anytime) or Pro Perpetual (US$79.99 one-time, permanent offline use of covered versions + 1 year of updates) license key, manage up to 3 active devices, or open the Paddle Customer Portal (<a href="../../pricing/">pricing &amp; plans</a>).</li>
             <li><b>Tool library</b>: user-written shared memory files, custom MCP servers (stdio and HTTP), custom skills, <a href="../tools/#action-guard">action guard &amp; audit log</a>, hooks, and background job settings.</li>
             <li><b>Inbound channels &amp; webhooks</b>: token-authenticated external event bridges (web forms, payment hooks, GitHub/LINE callbacks, messaging bridges) with loopback-only default ingestion, optional platform HMAC signing secrets in your credential store, and an opt-in one-click isolated public webhook receiver (<a href="../automations/#webhook">learn more</a>).</li>
             <li><b>Labs</b>: opt-in experimental features including sandboxed <code>run_code</code> execution and RLM mode.</li>
@@ -468,6 +469,18 @@
             </a>
             <figcaption>Live Runtime limits in Settings → Advanced: override any RELAY_* limit and reset individually or all at once.</figcaption>
           </figure>
+        </section>
+
+        <section id="plan" aria-labelledby="plan-title">
+          <h2 id="plan-title">Plan &amp; license</h2>
+          <p>
+            <b>Settings → Plan &amp; license</b> sits below <b>Advanced</b> at the bottom of the Settings categories:
+          </p>
+          <ul>
+            <li>View your Free quotas (up to 1 project, 3 members per chat, 3 automations, and 3 meeting notes) alongside live usage.</li>
+            <li>Activate a Pro Monthly (US$9.99/month, cancel anytime) or Pro Perpetual (US$79.99 one-time, permanent offline use of covered versions + 1 year of updates) license key or offline <code>hr1.</code> token (<a href="../../pricing/">pricing &amp; plans</a>).</li>
+            <li>Manage up to 3 active devices with self-service deactivation, refresh your lease, or open the Paddle Customer Portal to manage or cancel a subscription.</li>
+          </ul>
         </section>
 
         <section id="trouble" aria-labelledby="trouble-title">

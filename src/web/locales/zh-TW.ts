@@ -6919,7 +6919,7 @@ export const zhTW = {
       deactivatedNotice: '已停用裝置授權。',
       quotaDialogTitle: '已達 Free 方案上限',
       quotaDialogHint:
-        '你既有的專案、對話、自動化與會議筆記皆可繼續閱讀與編輯。前往「設定 → 進階 → 方案與授權」升級 Pro 或輸入授權碼，即可解除所有上限。',
+        '你既有的專案、對話、自動化與會議筆記皆可繼續閱讀與編輯。前往「設定 → 方案與授權」升級 Pro 或輸入授權碼，即可解除所有上限。',
       openPlanSettings: '前往方案與授權',
     },
     version: {
@@ -7032,6 +7032,7 @@ export const zhTW = {
       notifications: '通知',
       appearance: '外觀',
       advanced: '進階',
+      plan: '方案與授權',
     },
     categoryLead: {
       members: '這裡列出可以開始工作的成員。',
@@ -7040,6 +7041,7 @@ export const zhTW = {
       notifications: '團隊做完，或需要你決定時告訴你。',
       appearance: '選語言與深淺色主題。',
       advanced: '語音輸入、沙箱、實驗室，以及其他不常改的項目。',
+      plan: '管理 Free 或 Pro 方案、工作區配額與已啟用裝置。',
     },
     templates: '團隊範本',
     /** Settings' search (settingsSearch.ts): above the categories, its results in place of the category shown. */
@@ -8107,7 +8109,7 @@ export const zhTW = {
       },
       {
         title: '客製化設定',
-        body: '在「設定 → 團隊」管範本；「設定 → 工具」管 MCP、skill、記憶、省 Token 優化（顯示於問題用量明細）、動作安全護欄與檢查；「進階」管方案與授權、外部通道與 30 項上限。',
+        body: '在「設定 → 團隊」管範本；「工具」管 MCP、skill、記憶、省 Token 優化（見問題用量明細）與動作護欄；「進階」管通道與 30 項上限；進階下方「方案與授權」管方案與裝置。',
         action: ['開啟工具庫', '開啟執行上限與環境參數'],
       },
       {

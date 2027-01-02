@@ -7111,7 +7111,7 @@ export const en: Messages = {
       deactivatedNotice: 'Device deactivated.',
       quotaDialogTitle: 'Free plan limit reached',
       quotaDialogHint:
-        'Your existing projects, chats, automations and meeting notes remain readable and editable. Upgrade to Pro or activate a license key in Settings → Advanced → Plan & license to lift all caps.',
+        'Your existing projects, chats, automations and meeting notes remain readable and editable. Upgrade to Pro or activate a license key in Settings → Plan & license to lift all caps.',
       openPlanSettings: 'Open Plan & license',
     },
     version: {
@@ -7230,6 +7230,7 @@ export const en: Messages = {
       notifications: 'Notifications',
       appearance: 'Appearance',
       advanced: 'Advanced',
+      plan: 'Plan & license',
     },
     categoryLead: {
       members: 'The members who can start working are listed here.',
@@ -7238,6 +7239,7 @@ export const en: Messages = {
       notifications: 'Hear when the team is done, or needs you to decide.',
       appearance: 'Pick the language and light or dark.',
       advanced: 'Voice input, sandboxes, Labs and other things you rarely change.',
+      plan: 'Manage your Free or Pro plan, workspace quotas, and activated devices.',
     },
     templates: 'Team templates',
     /** Settings' search (settingsSearch.ts): above the categories, its results in place of the category shown. */
@@ -8318,7 +8320,7 @@ export const en: Messages = {
       },
       {
         title: 'Customize settings',
-        body: 'Manage templates in Settings → Teams, tools (MCP, skills, memory, token cost optimization in Question usage, action guard) in Tools, and Plan & license, channels & limits in Advanced.',
+        body: 'Manage templates in Settings → Teams, tools (MCP, skills, memory, token cost optimization in Question usage, action guard) in Tools, channels & limits in Advanced, plus Plan & license.',
         action: ['Open Tool library', 'Open Runtime limits'],
       },
       {

@@ -12434,7 +12434,7 @@ mark.side-follow-up-mark.flash {
   scroll-margin-top: 16px;
 }
 
-/* Settings' six categories (design 9.2): their names on the left, kept in view as the page scrolls, and the
+/* Settings' seven categories (design 9.2): their names on the left, kept in view as the page scrolls, and the
    category picked on the right, alone. On a phone the names are a row above it. */
 .settings-layout {
   max-width: 1000px;

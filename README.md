@@ -215,7 +215,7 @@ Thanks to everyone who has helped make Harness Relay. A workflow keeps this list
 - **Pro Monthly (US$9.99/month)**: Unlimited projects, team members, automations, and meeting notes on up to **3 devices**, with a **14-day offline grace period**; cancel anytime via Paddle Customer Portal.
 - **Pro Perpetual (US$79.99 one-time)**: Permanent offline Ed25519 license for every version released within **1 year of purchase** (`updatesUntil`), up to **3 devices**, with automatic desktop updater protection so updates never accidentally downgrade a perpetual build.
 
-See [harnessrelay.app/pricing/](https://harnessrelay.app/pricing/) and activate keys under **Settings → Advanced → Plan & license**.
+See [harnessrelay.app/pricing/](https://harnessrelay.app/pricing/) and activate keys under **Settings → Plan & license**.
 
 ## License
 

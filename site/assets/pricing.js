@@ -48,8 +48,8 @@ function initPricing() {
           if (claimBox) claimBox.hidden = false;
           setStatus(
             isZh
-              ? '付款已完成！請複製下方授權碼並貼到 Harness Relay 的「設定 → 進階 → 方案與授權」。'
-              : 'Payment complete! Copy your license key below and paste it in Harness Relay → Settings → Advanced → Plan & license.',
+              ? '付款已完成！請複製下方授權碼並貼到 Harness Relay 的「設定 → 方案與授權」。'
+              : 'Payment complete! Copy your license key below and paste it in Harness Relay → Settings → Plan & license.',
           );
           return;
         }

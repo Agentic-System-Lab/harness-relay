@@ -1507,7 +1507,7 @@ If a member cannot fulfill your request because of its own model's content, safe
 
 ### Plan & license (Free / Pro)
 
-Open **Settings → Advanced → Plan & license** (`#/settings/plan`) to see your current plan, Free quota usage, and active devices:
+Open **Settings → Plan & license** (`#/settings/plan`, placed below **Advanced**) to see your current plan, Free quota usage, and active devices:
 
 - **Free**: includes up to **1 project**, **3 team members** per conversation, **3 automations**, and **3 meeting notes**.
 - **Pro Monthly (US$9.99/month)**: lifts all workspace caps across up to **3 devices**, includes a **14-day offline grace period**, and can be canceled anytime via **Manage subscription** (Paddle Customer Portal).

@@ -601,7 +601,6 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
 
   // Advanced, in page order.
   card('version', s.version.title, s.version.hint, 'version');
-  card('plan', s.plan.title, s.plan.subtitle, 'plan');
   card('cwd', s.cwd, s.cwdHint, 'cwd');
   entries.push(
     {
@@ -745,6 +744,10 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
       shared: [],
     },
   );
+
+  // Plan & license (placed after Advanced).
+  card('plan', s.plan.title, s.plan.subtitle, 'plan');
+
   const seen = new Set<string>();
   for (const entry of entries) {
     // Only category entries get `first` (header actions like Guided tour live outside categories).

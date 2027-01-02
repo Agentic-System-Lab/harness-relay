@@ -1,5 +1,5 @@
 /**
- * Settings → Advanced → Plan & license (`#/settings/plan`):
+ * Settings → Plan & license (`#/settings/plan`), its own top-level Settings category below Advanced:
  * - Displays Free tier quota usage, upgrade CTA, and license key activation cleanly across desktop (1280px),
  *   tablet (768px), phone (390px), and narrow (320px) viewports in both English and Traditional Chinese,
  *   light and dark themes, with zero horizontal overflow.
@@ -34,7 +34,11 @@ test('renders Plan & license across desktop, tablet, phone and 320px viewports w
   ];
 
   await page.goto(`${relay.base}/#/settings/plan`);
-  const card = page.locator('#settings-plan');
+  const navLinks = page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link');
+  await expect(navLinks.last()).toHaveText('Plan & license');
+  await expect(navLinks.last()).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#settings-category-advanced #settings-plan')).toHaveCount(0);
+  const card = page.locator('#settings-category-plan #settings-plan');
   await expect(card).toBeVisible();
   await expect(card).toContainText('Plan & license');
   await expect(card.locator('.license-actions a.primary')).toBeVisible();

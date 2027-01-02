@@ -215,7 +215,7 @@ agent 會修改你的檔案、執行指令，所以 Harness Relay 讓它們只�
 - **Pro Monthly（US$9.99／月）**：專案、成員、自動化與會議筆記皆無上限，最多啟用 **3 台裝置**，含 **14 天離線寬限期**，可隨時透過 Paddle 客戶入口取消。
 - **Pro Perpetual（US$79.99 買斷）**：永久離線使用購買日起一年內（`updatesUntil`）發布的既有版本（Ed25519 簽章驗證），最多啟用 **3 台裝置**，並附桌面更新器保護，不會誤升超過更新期限的版本。
 
-詳見 [harnessrelay.app/zh-TW/pricing/](https://harnessrelay.app/zh-TW/pricing/)，購買後可於 **設定 → 進階 → 方案與授權** 輸入授權碼啟用。
+詳見 [harnessrelay.app/zh-TW/pricing/](https://harnessrelay.app/zh-TW/pricing/)，購買後可於 **設定 → 方案與授權** 輸入授權碼啟用。
 
 ## 授權
 
