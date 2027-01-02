@@ -28,7 +28,7 @@ export const TOUR_STEPS = [
   { id: 'phone', revision: 103 }, // 2-step computer Tailscale setup with persistent --bg sharing across restarts and automatic Home Screen web app session restore without re-entering a code + optional External Bots (Claude Duet, Grok Bot, OpenAI Dot, Meta Muse) over Remote MCP + OAuth 2.1
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
   { id: 'customize', revision: 99, introduced: 62 }, // Settings → Teams (team templates), Settings → Tools (tool library incl. Token cost optimization & Action guard), Settings → Notifications (quiet background runs), and Settings → Advanced (inbound channels & 30 live runtime limits)
-  { id: 'labs', revision: 60, introduced: 48 }, // CodeAct, RLM, and Decision model (Laya / SystemOne or fast model connection)
+  { id: 'labs', revision: 103, introduced: 48 }, // CodeAct, RLM, Decision model (Laya / SystemOne or fast model connection), and Proactive assistant
 ] as const satisfies readonly { id: string; revision: number; introduced?: number }[];
 
 export type TopicId = (typeof TOUR_STEPS)[number]['id'];

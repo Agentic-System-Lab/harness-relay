@@ -1401,6 +1401,8 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
         DROP TABLE IF EXISTS external_bot_clients;
         ALTER TABLE conversations DROP COLUMN bot_source;
         ALTER TABLE conversation_groups DROP COLUMN bot_source;
+        DROP INDEX IF EXISTS idx_proactive_feedback_created; DROP INDEX IF EXISTS idx_proactive_items_state_created;
+        DROP TABLE IF EXISTS proactive_calibration; DROP TABLE IF EXISTS proactive_feedback; DROP TABLE IF EXISTS proactive_items;
         DROP INDEX IF EXISTS experience_digests_updated; DROP TABLE IF EXISTS experience_digests;
         DROP INDEX IF EXISTS experience_dream_runs_started; DROP TABLE IF EXISTS experience_dream_runs;
         DROP INDEX IF EXISTS experience_patterns_state; DROP TABLE IF EXISTS experience_patterns;

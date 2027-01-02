@@ -52,11 +52,14 @@ const clampCount = (n: number | undefined): number => (n !== undefined && Number
  * `total === attention + notifications + suggestions`.
  * Uses `suggestionsCount` when present, falling back to `suggestions.unread` (and always `>= unseenSuggestions`).
  */
-export function inboxCounts(summary: Pick<InboxSummary, 'unread' | 'attentionCount' | 'suggestions' | 'suggestionsCount'>): InboxCounts {
+export function inboxCounts(
+  summary: Pick<InboxSummary, 'unread' | 'attentionCount' | 'suggestions' | 'suggestionsCount' | 'proactive'>,
+): InboxCounts {
   const attention = clampCount(summary.attentionCount);
   const notifications = clampCount(summary.unread);
-  const unseenSuggestions = clampCount(summary.suggestions?.unread);
-  const suggestions = Math.max(clampCount(summary.suggestionsCount), unseenSuggestions);
+  const proactiveUnread = clampCount(summary.proactive?.unread);
+  const unseenSuggestions = clampCount(summary.suggestions?.unread) + proactiveUnread;
+  const suggestions = Math.max(clampCount(summary.suggestionsCount), clampCount(summary.suggestions?.unread)) + proactiveUnread;
   return {
     attention,
     notifications,
@@ -193,6 +196,8 @@ export function sameSummary(a: InboxSummary, b: InboxSummary): boolean {
     Boolean(a.workspaceAskRunning) === Boolean(b.workspaceAskRunning) &&
     a.suggestions?.unread === b.suggestions?.unread &&
     a.suggestions?.newest === b.suggestions?.newest &&
+    a.proactive?.unread === b.proactive?.unread &&
+    a.proactive?.newest === b.proactive?.newest &&
     sameStrings(a.unreadIn, b.unreadIn) &&
     sameStrings(a.unreadProjects, b.unreadProjects) &&
     sameAdjustments(a.projectAdjustments, b.projectAdjustments) &&
