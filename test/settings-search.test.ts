@@ -406,9 +406,16 @@ describe('settings search: what the page shows', () => {
     expect(entry('claude#env').where).toEqual(['Members', 'Anthropic Claude Code']);
   });
 
+  it('shows Plan & license only when commercial licensing enforcement is active', () => {
+    expect(entryShown(entry('plan'), none)).toBe(false);
+    expect(entryShown(entry('plan'), all)).toBe(false);
+    expect(entryShown(entry('plan'), { ...none, licenseEnforced: true })).toBe(true);
+    expect(entryShown(entry('plan'), { ...all, licenseEnforced: true })).toBe(true);
+  });
+
   it('lists every other card, row and member whatever the page has', () => {
     const always = entries.en.filter(
-      (e) => !['lead', 'sessions'].includes(e.section) && !e.id.endsWith('#env') && e.item !== 'hooks' && e.item !== 'checks',
+      (e) => !['lead', 'sessions', 'plan'].includes(e.section) && !e.id.endsWith('#env') && e.item !== 'hooks' && e.item !== 'checks',
     );
     expect(always.length).toBeGreaterThan(40);
     for (const e of always) expect(entryShown(e, none), e.id).toBe(true);

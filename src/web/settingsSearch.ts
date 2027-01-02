@@ -864,10 +864,13 @@ export interface SettingsShown {
   settings: boolean;
   /** A member's CLI has environment variables to pass on (their card shows only then). */
   env: boolean;
+  /** Whether commercial licensing enforcement is enabled (`RELAY_LICENSE_ENFORCE=on`); Plan & license hides otherwise. */
+  licenseEnforced?: boolean;
 }
 
 /** Whether the page shows what an entry leads to now: the search lists only those. */
 export function entryShown(entry: SettingsEntry, shown: SettingsShown): boolean {
+  if (entry.section === 'plan') return Boolean(shown.licenseEnforced);
   if (entry.id.endsWith('#env')) return shown.settings && shown.env;
   if (entry.section === 'lead' || entry.section === 'sessions' || entry.item === 'hooks' || entry.item === 'checks') return shown.settings;
   return true;

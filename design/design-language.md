@@ -874,7 +874,7 @@ App 預覽的工具列是「重新整理」「在新視窗開啟」「發布」�
 
 ### 11.10 方案與授權（`Settings → 方案與授權`，`LicenseSettings.tsx`）
 
-延用設定頁 `.card`、`.input-row`、`.primary`、`.ghost`、`.small-button` 與 `.warn-text` 既定視覺語彙，獨立作為設定頁第七個分類置於 **進階** 下方最底部（`#/settings/plan`，`#settings-plan`），絕不以促銷彈窗或橫幅強迫推銷（僅在實際觸發 HTTP `402 LICENSE_QUOTA_EXCEEDED` 時由 `LicenseQuotaDialog` 引導前往 `#/settings/plan`）：
+延用設定頁 `.card`、`.input-row`、`.primary`、`.ghost`、`.small-button` 與 `.warn-text` 既定視覺語彙，獨立作為設定頁第七個分類置於 **進階** 下方最底部（`#/settings/plan`，`#settings-plan`）；當伺服器未啟用配額檢查（`enforce: false`）時，設定頁分類列、面板與搜尋結果皆隱藏此分類，絕不以促銷彈窗或橫幅強迫推銷（僅在實際觸發 HTTP `402 LICENSE_QUOTA_EXCEEDED` 時由 `LicenseQuotaDialog` 引導前往 `#/settings/plan`）：
 
 - **資訊階層**：頂端以粗體顯示目前方案（Free／Pro 月繳／Pro 買斷）與遮罩金鑰提示（`HRPRO-••••-XXXX`，永不顯示明文），接著以響應式四格呈現目前額度與用量（專案、團隊成員、自動化、會議筆記），下方為單列授權碼輸入框與啟用鈕，以及依方案條件顯示的「升級至 Pro」「重新整理狀態」「管理訂閱／取消（Paddle Customer Portal）」「停用此裝置」與已啟用裝置清單（最多 3 台）。
 - **版本保護連動**：當買斷版（Pro Perpetual）遇到晚於 `updatesUntil` 的 GitHub 新版本時，**版本**卡（`VersionSettings.tsx`）以 `.warn-text` 溫和提醒「目前版本可永久以 Pro 使用，續購一年更新即可升級」，不提供會導致降級的一鍵更新按鈕，並提供 `#/settings/plan` 跳轉連結。

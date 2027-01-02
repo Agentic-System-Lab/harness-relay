@@ -221,7 +221,26 @@ export function SettingsPage({
   onCoachingChanged,
 }: Props) {
   const { t, lang, setLang } = useI18n();
-  const category = categoryOf(section);
+  /** Commercial licensing enforcement flag from `/api/license`: hides the Plan & license category when false. */
+  const [licenseEnforced, setLicenseEnforced] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api.license().then(
+      (v) => {
+        if (live) setLicenseEnforced(v.enforced);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const rawCategory = categoryOf(section);
+  const category = !licenseEnforced && rawCategory === 'plan' ? 'members' : rawCategory;
+  const visibleCategories = useMemo(
+    () => (licenseEnforced ? SETTINGS_CATEGORIES : SETTINGS_CATEGORIES.filter((c) => c !== 'plan')),
+    [licenseEnforced],
+  );
   /** A language chosen whose words could not be loaded. */
   const [langFailed, setLangFailed] = useState<Lang | null>(null);
   const [backendsTick, setBackendsTick] = useState(0);
@@ -490,8 +509,8 @@ export function SettingsPage({
   const entries = useMemo(() => settingsEntries(t, settings?.customAcp), [t, settings?.customAcp]);
   const envShown = Boolean(settings?.providers.some((p) => !isOpenProvider(p.provider) && p.environment));
   const hits = useMemo(
-    () => searchSettings(entries, query).filter((entry) => entryShown(entry, { settings: loaded, env: envShown })),
-    [entries, query, loaded, envShown],
+    () => searchSettings(entries, query).filter((entry) => entryShown(entry, { settings: loaded, env: envShown, licenseEnforced })),
+    [entries, query, loaded, envShown, licenseEnforced],
   );
   const shownCategory = searching ? undefined : category;
   /** Where the category was scrolled to when a search began: cleared, the search goes back there. */
@@ -568,7 +587,7 @@ export function SettingsPage({
             />
             <nav ref={categories} className={`settings-categories ${stuck ? 'stuck' : ''}`} aria-label={t.settings.categoriesLabel}>
               <ul>
-                {SETTINGS_CATEGORIES.map((c) => {
+                {visibleCategories.map((c) => {
                   // While searching no category shows: none is the current one.
                   const current = category === c && !searching;
                   return (
@@ -829,9 +848,11 @@ export function SettingsPage({
               <LabsCard providers={providers} catalog={catalog} />
             </CategoryPanel>
 
-            <CategoryPanel category="plan" shown={shownCategory}>
-              <LicenseCard />
-            </CategoryPanel>
+            {licenseEnforced && (
+              <CategoryPanel category="plan" shown={shownCategory}>
+                <LicenseCard />
+              </CategoryPanel>
+            )}
           </div>
         </div>
       </div>
