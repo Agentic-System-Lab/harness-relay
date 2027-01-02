@@ -40,7 +40,10 @@ export const TOPIC_LINKS: Partial<Record<TopicId, TopicLink | readonly TopicLink
   replies: { href: settingsHref('tts'), section: 'tts' },
   automations: { href: hashFor({ page: 'schedule' }) },
   tasks: { href: hashFor({ page: 'newProject' }) },
-  phone: { href: settingsHref('home-screen'), section: 'home-screen' },
+  phone: [
+    { href: settingsHref('home-screen'), section: 'home-screen' },
+    { href: settingsHref('external-bots'), section: 'external-bots' },
+  ],
   computer: { href: itemHref('computer'), item: 'computer' },
   customize: [
     { href: settingsHref('tools'), section: 'tools' },

@@ -1705,6 +1705,52 @@ const MIGRATIONS: string[] = [
     context_weight REAL NOT NULL,
     updated_at INTEGER NOT NULL
   );`,
+  // 116: External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks): provenance columns and client/token/OAuth tables.
+  `ALTER TABLE conversations ADD COLUMN bot_source TEXT;
+  ALTER TABLE conversation_groups ADD COLUMN bot_source TEXT;
+  CREATE TABLE IF NOT EXISTS external_bot_clients (
+    id                 TEXT PRIMARY KEY,
+    name               TEXT NOT NULL,
+    preset             TEXT NOT NULL DEFAULT 'custom',
+    redirect_uris_json TEXT NOT NULL DEFAULT '[]',
+    scope              TEXT NOT NULL DEFAULT 'read',
+    webhook_url        TEXT,
+    webhook_secret_key TEXT,
+    created_at         INTEGER NOT NULL,
+    last_used_at       INTEGER,
+    revoked_at         INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS external_bot_tokens (
+    id          TEXT PRIMARY KEY,
+    client_id   TEXT NOT NULL REFERENCES external_bot_clients(id) ON DELETE CASCADE,
+    token_hash  TEXT NOT NULL UNIQUE,
+    scope       TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    expires_at  INTEGER,
+    last_used_at INTEGER,
+    revoked_at  INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS external_bot_tokens_client ON external_bot_tokens(client_id);
+  CREATE TABLE IF NOT EXISTS external_bot_oauth_codes (
+    code_hash      TEXT PRIMARY KEY,
+    client_id      TEXT NOT NULL REFERENCES external_bot_clients(id) ON DELETE CASCADE,
+    redirect_uri   TEXT NOT NULL,
+    scope          TEXT NOT NULL,
+    code_challenge TEXT NOT NULL,
+    created_at     INTEGER NOT NULL,
+    expires_at     INTEGER NOT NULL,
+    used_at        INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS external_bot_oauth_pending (
+    request_id     TEXT PRIMARY KEY,
+    client_id      TEXT NOT NULL REFERENCES external_bot_clients(id) ON DELETE CASCADE,
+    redirect_uri   TEXT NOT NULL,
+    scope          TEXT NOT NULL,
+    state          TEXT,
+    code_challenge TEXT NOT NULL,
+    created_at     INTEGER NOT NULL,
+    expires_at     INTEGER NOT NULL
+  );`,
 ];
 
 /**
@@ -1854,15 +1900,46 @@ function repairEarlyProactiveNumbering(db: Database, version: number): number {
   return 112;
 }
 
+/**
+ * On earlier builds of `feat/external-bot-mcp` before `main`'s migrations 104–115 were merged in,
+ * the External Bots migration had number 104, 105, 111, 112, or 115. A data folder migrated by any
+ * of those builds already has `external_bot_clients` and `bot_source` at `user_version` 104..115
+ * without the later `main` migrations (`workspace_ask_messages.resumes` at 104,
+ * `conversation_groups.task_extra_roots` at 105..110, `conversations.tech_depth` at 111,
+ * `action_guard_rules` at 112..114, or `proactive_items` at 115). Apply the missing migrations and
+ * advance `user_version` to 116 so migration 116 is not replayed.
+ */
+function repairEarlyExternalBotsNumbering(db: Database, version: number): number {
+  if (version < 104 || version > 115) return version;
+  const has = (sql: string) => Boolean(db.prepare(sql).get());
+  const hasExternalBots = has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'external_bot_clients'");
+  if (!hasExternalBots) return version;
+  const missing104 = !has("SELECT 1 FROM pragma_table_info('workspace_ask_messages') WHERE name = 'resumes'");
+  const missing105 = !has("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'task_extra_roots'");
+  const missing111 = !has("SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'tech_depth'");
+  const missing112 = !has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'action_guard_rules'");
+  const missing115 = !has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'proactive_items'");
+  if (!missing104 && !missing105 && !missing111 && !missing112 && !missing115) return version;
+  const startIndex = missing104 ? 103 : missing105 ? 104 : missing111 ? 110 : missing112 ? 111 : 114;
+  transaction(db, () => {
+    for (let i = startIndex; i <= 114; i++) db.exec(MIGRATIONS[i]!);
+    db.exec('PRAGMA user_version = 116');
+  });
+  return 116;
+}
+
 function migrate(db: Database): void {
   const initial = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-  const current = repairEarlyProactiveNumbering(
+  const current = repairEarlyExternalBotsNumbering(
     db,
-    repairEarlyCrossProjectNumbering(
+    repairEarlyProactiveNumbering(
       db,
-      repairEarlyHarnessImprovementsNumbering(
+      repairEarlyCrossProjectNumbering(
         db,
-        repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial))),
+        repairEarlyHarnessImprovementsNumbering(
+          db,
+          repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial))),
+        ),
       ),
     ),
   );
@@ -1876,6 +1953,10 @@ function migrate(db: Database): void {
   const hasSideTable = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'side_follow_up_messages'").get());
   if (hasSideTable && !db.prepare("SELECT 1 FROM pragma_table_info('side_follow_up_messages') WHERE name = 'attachments_json'").get()) {
     db.exec('ALTER TABLE side_follow_up_messages ADD COLUMN attachments_json TEXT');
+  }
+  // Unreleased schema-104/105 databases created on feat/external-bot-mcp before bot-owned projects were added lack `conversation_groups.bot_source`.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'bot_source'").get()) {
+    db.exec('ALTER TABLE conversation_groups ADD COLUMN bot_source TEXT');
   }
 }
 

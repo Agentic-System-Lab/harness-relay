@@ -1396,6 +1396,11 @@ describe('GET/POST/DELETE /api/workspace/ask — persisted background HTTP API &
         CREATE INDEX workspace_ask_messages_by_seq ON workspace_ask_messages(seq);
         INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at) VALUES (1, 'claude', 'Claude Code', 100);
         INSERT INTO workspace_ask_messages (id, seq, role, text, status, created_at) VALUES ('u1', 1, 'user', 'Hi', 'done', 100);
+        DROP TABLE IF EXISTS external_bot_oauth_pending; DROP TABLE IF EXISTS external_bot_oauth_codes;
+        DROP INDEX IF EXISTS external_bot_tokens_client; DROP TABLE IF EXISTS external_bot_tokens;
+        DROP TABLE IF EXISTS external_bot_clients;
+        ALTER TABLE conversations DROP COLUMN bot_source;
+        ALTER TABLE conversation_groups DROP COLUMN bot_source;
         DROP INDEX IF EXISTS idx_proactive_feedback_created; DROP INDEX IF EXISTS idx_proactive_items_state_created;
         DROP TABLE IF EXISTS proactive_calibration; DROP TABLE IF EXISTS proactive_feedback; DROP TABLE IF EXISTS proactive_items;
         DROP INDEX IF EXISTS experience_digests_updated; DROP TABLE IF EXISTS experience_digests;

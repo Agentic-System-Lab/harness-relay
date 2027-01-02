@@ -285,10 +285,11 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('Quiet runs suppress empty alerts');
     await expect(tour(page)).toContainText('cross-chat outbox items in Inbox');
     await expect(tour(page)).toContainText('soft budgets');
-    // Connect other devices: updated in v90 with 2-step Tailscale setup and Home Screen session restore.
-    await expect(listed(page, 'Connect other devices')).toContainText('Updated');
-    await listed(page, 'Connect other devices').click();
+    // Devices & external bots: updated with 2-step Tailscale setup, Home Screen session restore, and External bots.
+    await expect(listed(page, 'Devices & external bots')).toContainText('Updated');
+    await listed(page, 'Devices & external bots').click();
     await expect(tour(page)).toContainText('2-step Tailscale setup');
+    await expect(tour(page)).toContainText('External bots');
     // Labs: its ways of using the tools only (long-term memory and suggestions are the lead member's now, background jobs the tool library's).
     await listed(page, 'Labs').click();
     await expect(tour(page)).toContainText('CodeAct');
@@ -345,7 +346,7 @@ test.describe('the guided tour', () => {
 
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     await replayTour(page);
-    await listed(page, 'Connect other devices').click();
+    await listed(page, 'Devices & external bots').click();
     await tour(page).getByRole('link', { name: 'Open on another device' }).click();
     await expect(tour(page)).toBeHidden();
     await expect(page).toHaveURL(/#\/settings\/home-screen$/);

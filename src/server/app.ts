@@ -11,6 +11,21 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { AUTH_KEY_HEADER, RELAY_FOLDER, SIGNED_OUT, browserLabel, mobileBrowserLabel } from '../shared/auth';
 import { CODE_TTL_MS, HOST_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from './auth';
+import { externalBotRouteGate, normalizeExternalBotPublicOrigin, normalizeExternalBotWebhookUrl } from '../shared/externalBots';
+import {
+  EXTERNAL_BOT_APPROVAL_POLICIES,
+  EXTERNAL_BOT_MAX_PERMISSIONS,
+  EXTERNAL_BOT_PRESETS,
+  type ExternalBotApprovalPolicy,
+  type ExternalBotMaxPermission,
+  type ExternalBotPreset,
+  type ExternalBotScope,
+  type ExternalBotsSettings,
+  type ExternalBotsView,
+} from '../shared/types';
+import { ExternalBotsStore } from './externalBotsStore';
+import { ExternalBotWebhooks } from './externalBotWebhooks';
+import { mountExternalBotRoutes } from './externalMcp';
 import { AppPreviews, isPreviewHost } from './appPreviews';
 import { PreviewTlsManager } from './previewTls';
 import {
@@ -481,6 +496,10 @@ export interface AppDeps {
   labsUnavailable?: () => Promise<string | undefined>;
   /** Returns true once the server has entered shutdown draining (rejects new requests with 503 while agents stop). */
   isShuttingDown?: () => boolean;
+  /** External bots client/token/OAuth 2.1 store (defaults to one backed by `store.database` + `settings.secretStore()`). */
+  externalBots?: ExternalBotsStore;
+  /** Outbound signed HTTPS webhook dispatcher for External Bots (injectable in tests). */
+  externalBotWebhooks?: ExternalBotWebhooks;
 }
 
 /** A recording of the longest allowed length (16 kHz, 16-bit mono WAV) in base64, with room to spare. */
@@ -731,6 +750,8 @@ export function createApp({
     return sandbox.ok ? undefined : sandbox.reason;
   },
   isShuttingDown,
+  externalBots = new ExternalBotsStore(store.database, settings.secretStore()),
+  externalBotWebhooks,
 }: AppDeps): Hono {
   const app = new Hono();
   const baseLimits = limits ?? limitsOf(CONFIG);
@@ -7444,6 +7465,345 @@ export function createApp({
 
   orchestrator.workspaceOps ??= ops;
   registerWorkspaceOpsRoutes(app, { ops, orchestrator, store, settings, hub, tunnel: channelTunnel });
+
+  // --- External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks) ---------------------
+
+  const botWebhooks =
+    externalBotWebhooks ??
+    new ExternalBotWebhooks({
+      store: externalBots,
+      settings: () => settings.externalBotsSettings(),
+      browserInFront: () => Boolean(alerts?.anyInFront()),
+    });
+
+  const sharedTunnelRequests = new WeakSet<Request>();
+
+  const hostMatchesPublicOrigin = (host: string, pub: string | undefined, allowBareHostname = false): boolean => {
+    if (!pub) return false;
+    try {
+      const u = new URL(pub);
+      const reqHost = host.trim().toLowerCase();
+      if (allowBareHostname && reqHost === u.hostname.toLowerCase()) return true;
+      if (u.port) return reqHost === u.host.toLowerCase();
+      return reqHost === u.hostname.toLowerCase() || reqHost === `${u.hostname.toLowerCase()}:443`;
+    } catch {
+      return false;
+    }
+  };
+
+  const effectiveExternalBotPublicOrigin = (cfg: ExternalBotsSettings): string | undefined =>
+    cfg.publicOrigin ?? channelTunnel.activePublicUrl();
+
+  const privateUiBase = async (): Promise<string> => {
+    if (phoneAddress) {
+      const phone = await Promise.resolve(phoneAddress()).catch(() => undefined);
+      if (phone) return phone.replace(/\/+$/, '');
+    }
+    return `http://127.0.0.1:${servingPort()}`;
+  };
+
+  const externalBotBaseUrl = (c: Context, cfg: ExternalBotsSettings): string => {
+    const pub = effectiveExternalBotPublicOrigin(cfg);
+    if (pub) return pub;
+    const host = c.req.header('host') || `127.0.0.1:${servingPort()}`;
+    const fwdProto = (c.req.header('x-forwarded-proto') ?? '').split(',')[0]?.trim().toLowerCase();
+    const proto = hostAllowed(host) && fwdProto === 'https' ? 'https' : c.req.url.startsWith('https://') ? 'https' : 'http';
+    return `${proto}://${host}`;
+  };
+
+  const externalBotHostAllowed = (host: string, rawReq?: Request): boolean => {
+    if (hostAllowed(host)) return true;
+    const pub = settings.externalBotsSettings().publicOrigin;
+    if (hostMatchesPublicOrigin(host, pub)) return true;
+    const tunnelUrl = channelTunnel.activePublicUrl();
+    const viaTunnel = Boolean(rawReq && sharedTunnelRequests.has(rawReq));
+    return hostMatchesPublicOrigin(host, tunnelUrl, viaTunnel);
+  };
+
+  // Wire bot-owned conversation run outcomes to signed HTTPS outbound webhooks (non-blocking).
+  orchestrator.onExternalBotEvent?.((ev) => {
+    const eventName =
+      ev.status === 'budget_exceeded'
+        ? 'task.budget_exceeded'
+        : ev.status === 'needs_user'
+          ? 'task.needs_user'
+          : ev.status === 'error'
+            ? 'task.error'
+            : 'task.done';
+    void (async () => {
+      const base = await privateUiBase();
+      await botWebhooks.deliver({
+        event: eventName,
+        clientId: ev.clientId,
+        conversationId: ev.conversationId,
+        title: ev.title,
+        status: ev.status,
+        summary: ev.summary,
+        urgent: ev.urgent,
+        url: `${base}/#/c/${encodeURIComponent(ev.conversationId)}`,
+      });
+    })().catch(() => undefined);
+  });
+
+  const externalBotsView = async (c: Context): Promise<ExternalBotsView> => {
+    const cfg = settings.externalBotsSettings();
+    const localBase = `http://127.0.0.1:${servingPort()}`;
+    const sharedTunnelUrl = channelTunnel.activePublicUrl();
+    const sharedTunnelProvider = channelTunnel.activeProvider();
+    let publicBase = effectiveExternalBotPublicOrigin(cfg);
+    if (!publicBase && phoneAddress) {
+      const phone = await Promise.resolve(phoneAddress()).catch(() => undefined);
+      if (phone) publicBase = phone.replace(/\/+$/, '');
+    }
+    const effectiveBase = publicBase ?? externalBotBaseUrl(c, cfg);
+    return {
+      settings: cfg,
+      localMcpUrl: `${localBase}/mcp/external`,
+      mcpUrl: `${effectiveBase}/mcp/external`,
+      oauthMetadataUrl: `${effectiveBase}/.well-known/oauth-protected-resource/mcp/external`,
+      ...(sharedTunnelUrl ? { sharedTunnelUrl } : {}),
+      ...(sharedTunnelProvider ? { sharedTunnelProvider } : {}),
+      clients: externalBots.listClients(),
+      activeBotRuns: orchestrator.activeExternalBotRuns?.() ?? 0,
+    };
+  };
+
+  app.get('/api/external-bots', async (c) => c.json(await externalBotsView(c)));
+
+  app.put('/api/external-bots', async (c) => {
+    const b = await body<Record<string, unknown>>(c);
+    const patch: Partial<ExternalBotsSettings> = {};
+    if (b.enabled !== undefined) {
+      if (typeof b.enabled !== 'boolean') throw new HttpError(400, t().invalidField('enabled'));
+      patch.enabled = b.enabled;
+    }
+    if (b.publicOrigin !== undefined) {
+      if (b.publicOrigin === null || b.publicOrigin === '') {
+        patch.publicOrigin = undefined;
+      } else if (typeof b.publicOrigin === 'string') {
+        const checked = normalizeExternalBotPublicOrigin(b.publicOrigin);
+        if (checked.error) throw new HttpError(400, t().invalidField('publicOrigin'));
+        patch.publicOrigin = checked.value;
+      } else {
+        throw new HttpError(400, t().invalidField('publicOrigin'));
+      }
+    }
+    if (b.maxPermission !== undefined) {
+      if (typeof b.maxPermission !== 'string' || !(EXTERNAL_BOT_MAX_PERMISSIONS as readonly string[]).includes(b.maxPermission)) {
+        throw new HttpError(400, t().invalidField('maxPermission'));
+      }
+      const nextPerm = b.maxPermission as ExternalBotMaxPermission;
+      const curPerm = settings.externalBotsSettings().maxPermission;
+      if (nextPerm === 'full' && curPerm !== 'full' && b.confirmFullAccess !== true) {
+        throw new HttpError(400, t().invalidField('confirmFullAccess'));
+      }
+      patch.maxPermission = nextPerm;
+    }
+    if (b.approvals !== undefined) {
+      if (typeof b.approvals !== 'string' || !(EXTERNAL_BOT_APPROVAL_POLICIES as readonly string[]).includes(b.approvals)) {
+        throw new HttpError(400, t().invalidField('approvals'));
+      }
+      patch.approvals = b.approvals as ExternalBotApprovalPolicy;
+    }
+    if (b.maxConcurrentRuns !== undefined) {
+      if (
+        typeof b.maxConcurrentRuns !== 'number' ||
+        !Number.isInteger(b.maxConcurrentRuns) ||
+        b.maxConcurrentRuns < 1 ||
+        b.maxConcurrentRuns > 5
+      ) {
+        throw new HttpError(400, t().invalidField('maxConcurrentRuns'));
+      }
+      patch.maxConcurrentRuns = b.maxConcurrentRuns;
+    }
+    if (b.defaultBudgetUsd !== undefined) {
+      if (b.defaultBudgetUsd === null || b.defaultBudgetUsd === '') {
+        patch.defaultBudgetUsd = undefined;
+      } else if (
+        typeof b.defaultBudgetUsd === 'number' &&
+        Number.isFinite(b.defaultBudgetUsd) &&
+        b.defaultBudgetUsd > 0 &&
+        b.defaultBudgetUsd <= 500
+      ) {
+        patch.defaultBudgetUsd = b.defaultBudgetUsd;
+      } else {
+        throw new HttpError(400, t().invalidField('defaultBudgetUsd'));
+      }
+    }
+    if (b.groupName !== undefined) {
+      if (typeof b.groupName !== 'string' || !b.groupName.trim()) throw new HttpError(400, t().invalidField('groupName'));
+      patch.groupName = b.groupName.trim();
+    }
+    if (b.quietWhenBrowserActive !== undefined) {
+      if (typeof b.quietWhenBrowserActive !== 'boolean') throw new HttpError(400, t().invalidField('quietWhenBrowserActive'));
+      patch.quietWhenBrowserActive = b.quietWhenBrowserActive;
+    }
+    settings.setExternalBotsSettings(patch);
+    return c.json(await externalBotsView(c));
+  });
+
+  app.post('/api/external-bots/tokens', async (c) => {
+    const b = await body<{ name?: unknown; preset?: unknown; scope?: unknown; webhookUrl?: unknown }>(c);
+    if (typeof b.name !== 'string' || !b.name.trim()) throw new HttpError(400, t().invalidField('name'));
+    const scope: ExternalBotScope = b.scope === 'write' ? 'write' : 'read';
+    const preset: ExternalBotPreset | undefined =
+      typeof b.preset === 'string' && (EXTERNAL_BOT_PRESETS as readonly string[]).includes(b.preset)
+        ? (b.preset as ExternalBotPreset)
+        : undefined;
+    let webhookUrl: string | undefined;
+    if (typeof b.webhookUrl === 'string' && b.webhookUrl.trim()) {
+      const checked = normalizeExternalBotWebhookUrl(b.webhookUrl);
+      if (checked.error) throw new HttpError(400, t().invalidField('webhookUrl'));
+      webhookUrl = checked.value;
+    }
+    try {
+      const created = externalBots.createClientWithToken({
+        name: b.name.trim(),
+        ...(preset ? { preset } : {}),
+        scope,
+        ...(webhookUrl ? { webhookUrl } : {}),
+      });
+      return c.json(created, 201);
+    } catch (err) {
+      throw new HttpError(400, (err as Error).message);
+    }
+  });
+
+  app.patch('/api/external-bots/clients/:id', async (c) => {
+    const id = c.req.param('id');
+    const b = await body<{ name?: unknown; scope?: unknown; webhookUrl?: unknown; rotateWebhookSecret?: unknown }>(c);
+    const patch: { name?: string; scope?: ExternalBotScope; webhookUrl?: string | null; rotateWebhookSecret?: boolean } = {};
+    if (b.name !== undefined) {
+      if (typeof b.name !== 'string' || !b.name.trim()) throw new HttpError(400, t().invalidField('name'));
+      patch.name = b.name.trim();
+    }
+    if (b.scope !== undefined) {
+      if (b.scope !== 'read' && b.scope !== 'write') throw new HttpError(400, t().invalidField('scope'));
+      patch.scope = b.scope;
+    }
+    if (b.webhookUrl !== undefined) {
+      if (b.webhookUrl === null || b.webhookUrl === '') patch.webhookUrl = null;
+      else if (typeof b.webhookUrl === 'string') {
+        const checked = normalizeExternalBotWebhookUrl(b.webhookUrl);
+        if (checked.error) throw new HttpError(400, t().invalidField('webhookUrl'));
+        patch.webhookUrl = checked.value ?? null;
+      } else {
+        throw new HttpError(400, t().invalidField('webhookUrl'));
+      }
+    }
+    if (b.rotateWebhookSecret === true) patch.rotateWebhookSecret = true;
+    try {
+      const updated = externalBots.updateClient(id, patch);
+      if (!updated) throw new HttpError(404, 'External bot client not found');
+      return c.json(updated);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, (err as Error).message);
+    }
+  });
+
+  app.post('/api/external-bots/clients/:id/webhook/test', async (c) => {
+    const id = c.req.param('id');
+    if (!externalBots.getClient(id)) throw new HttpError(404, 'External bot client not found');
+    const cfg = settings.externalBotsSettings();
+    const res = await botWebhooks.test(id, externalBotBaseUrl(c, cfg));
+    if (!res.sent) throw new HttpError(400, res.error ?? res.skippedReason ?? 'Webhook delivery failed');
+    return c.json({ ok: true, status: res.status });
+  });
+
+  app.delete('/api/external-bots/clients/:id', (c) => {
+    const id = c.req.param('id');
+    if (!externalBots.revokeClient(id)) throw new HttpError(404, 'External bot client not found');
+    return c.json({ ok: true });
+  });
+
+  // OAuth 2.1 browser consent API (signed-in browser only).
+  app.get('/api/external-bots/oauth/pending/:requestId', (c) => {
+    const cfg = settings.externalBotsSettings();
+    if (!cfg.enabled) throw new HttpError(404, 'External bots are disabled');
+    const pending = externalBots.getPendingConsent(c.req.param('requestId'), cfg.maxPermission);
+    if (!pending) throw new HttpError(404, 'Authorization request not found or expired');
+    return c.json(pending);
+  });
+
+  app.post('/api/external-bots/oauth/pending/:requestId/decision', async (c) => {
+    const cfg = settings.externalBotsSettings();
+    if (!cfg.enabled) throw new HttpError(404, 'External bots are disabled');
+    const b = await body<{ approve?: unknown; scope?: unknown }>(c);
+    if (typeof b.approve !== 'boolean') throw new HttpError(400, t().invalidField('approve'));
+    const grantedScope: ExternalBotScope = b.scope === 'write' ? 'write' : 'read';
+    const decided = externalBots.decidePendingConsent(c.req.param('requestId'), {
+      approve: b.approve,
+      grantedScope,
+    });
+    if (!decided) throw new HttpError(404, 'Authorization request not found or expired');
+    return c.json(decided);
+  });
+
+  // Isolated sub-app for External Bot OAuth 2.1 + Streamable HTTP MCP routes.
+  // Mounted on both the main `app` (for direct loopback / custom reverse-proxy access) AND on the
+  // shared `channelTunnel` isolated public ingress (never exposing `/`, `/api/*`, or browser auth).
+  // Mirrors `route_gate` in `bend/external_bots.bend`: disabled returns 404 BEFORE Host checks.
+  const externalBotApp = new Hono();
+  for (const prefix of [
+    '/mcp/external',
+    '/mcp/external/*',
+    '/.well-known/oauth-protected-resource',
+    '/.well-known/oauth-protected-resource/*',
+    '/.well-known/oauth-authorization-server',
+  ]) {
+    externalBotApp.use(prefix, async (c, next) => {
+      const host = c.req.header('host') ?? '';
+      const decision = externalBotRouteGate(settings.externalBotsSettings().enabled, externalBotHostAllowed(host, c.req.raw));
+      if (decision === 'not_found') return c.json({ error: 'External bots are disabled' }, 404);
+      if (decision === 'forbidden_host') return c.json({ error: 'Forbidden host' }, 403);
+      await next();
+    });
+  }
+
+  mountExternalBotRoutes(externalBotApp, {
+    externalBots,
+    store,
+    settings,
+    orchestrator,
+    defaultCwds,
+    baseUrlFor: externalBotBaseUrl,
+    uiBaseFor: async (c, cfg) =>
+      sharedTunnelRequests.has(c.req.raw) || effectiveExternalBotPublicOrigin(cfg) ? await privateUiBase() : externalBotBaseUrl(c, cfg),
+    consentOriginFor: async (c) => {
+      // Requests coming through the shared isolated public ingress never serve the Web UI (`/`).
+      if (sharedTunnelRequests.has(c.req.raw)) {
+        return { sameOrigin: false, uiBase: await privateUiBase() };
+      }
+      const host = c.req.header('host') ?? '';
+      const cfg = settings.externalBotsSettings();
+      const effectivePub = effectiveExternalBotPublicOrigin(cfg);
+      // Split-tunnel requests arriving on `publicOrigin` (including Tailscale Funnel on `:8443` sharing
+      // the same hostname as Tailscale Serve on `:443`) only expose `/mcp/external*` and `/.well-known/oauth-*`,
+      // so serve the zero-JS handoff page unless `publicOrigin` is identical to the private UI origin.
+      if (hostMatchesPublicOrigin(host, effectivePub)) {
+        const uiBase = await privateUiBase();
+        if (effectivePub && uiBase.toLowerCase() === effectivePub.toLowerCase()) {
+          return { sameOrigin: true, uiBase: '' };
+        }
+        return { sameOrigin: false, uiBase };
+      }
+      if (hostAllowed(host)) return { sameOrigin: true, uiBase: '' };
+      return { sameOrigin: false, uiBase: await privateUiBase() };
+    },
+  });
+
+  app.route('/', externalBotApp);
+
+  // Share the isolated public HTTPS ingress (`ChannelTunnelService`) cleanly between Inbound Channels
+  // and External Bots with zero port 8443 conflict and zero exposure of `/` or `/api/*`.
+  channelTunnel.setExternalBotHandler(
+    async (req) => {
+      sharedTunnelRequests.add(req);
+      return externalBotApp.fetch(req);
+    },
+    () => settings.externalBotsSettings().enabled,
+  );
 
   return app;
 }

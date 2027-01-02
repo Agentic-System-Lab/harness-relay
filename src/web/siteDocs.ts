@@ -14,6 +14,12 @@ export const SITE_DOCS = {
   tokenCostOptimization: { page: 'tools', anchor: 'token-cost-optimization' },
   projectGoal: { page: 'projects', anchor: 'goal-examples' },
   leadModelRouting: { page: 'agents', anchor: 'lead-model-routing' },
+  externalBotHttpsSetup: { page: 'external-bots', anchor: 'external-bots-https' },
+  externalBotWebhookSetup: { page: 'external-bots', anchor: 'external-bots-webhook' },
+  externalBotClaudeDuet: { page: 'external-bots', anchor: 'platform-claude-duet' },
+  externalBotGrokBot: { page: 'external-bots', anchor: 'platform-grok-bot' },
+  externalBotOpenaiDot: { page: 'external-bots', anchor: 'platform-openai-dot' },
+  externalBotMetaMuse: { page: 'external-bots', anchor: 'platform-meta-muse' },
   remotePreview: { page: 'phone', anchor: 'app-previews' },
   aiCollaboration: { page: 'ai-collaboration', anchor: 'mindset-shift' },
 } as const;

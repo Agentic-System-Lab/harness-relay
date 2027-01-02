@@ -22087,3 +22087,390 @@ mark.side-follow-up-mark:focus-visible {
     min-height: 44px;
   }
 }
+
+/* External bots (Settings → Advanced → External bots + OAuth 2.1 consent + sidebar tag) */
+
+.ext-access-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ext-access-part {
+  min-width: 0;
+}
+
+.ext-access-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 22px 0;
+}
+
+.ext-bots-shared-status {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft, var(--surface));
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ext-bots-shared-hint {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ext-bots-save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.ext-bots-save-ok {
+  margin: 0;
+  color: var(--ok, #16a34a);
+  font-weight: 500;
+  animation: ext-bots-fade-in 0.18s ease-out;
+}
+
+.ext-bots-inline-error {
+  margin: 0;
+}
+
+@keyframes ext-bots-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ext-bots-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ext-bots-toggle-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.ext-bots-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.ext-bots-subhead {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ext-bots-safety-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.ext-bots-copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.ext-bots-copy-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.ext-bots-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ext-bots-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .ext-bots-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ext-bots-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ext-bots-field input,
+.ext-bots-field select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ext-bots-field-hint {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ext-bots-field-hint a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ext-bots-field-hint a:hover {
+  color: var(--text);
+}
+
+.ext-bots-guide-hint {
+  margin: 0;
+}
+
+.ext-bots-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .ext-bots-guide-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ext-bots-guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  min-width: 0;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.ext-bots-guide-card:hover {
+  border-color: var(--text);
+  background: var(--surface-2, var(--surface));
+}
+
+.ext-bots-guide-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.ext-bots-guide-arrow {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.ext-bots-secret-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--warn, #d97706);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.ext-bots-secret-box > p {
+  margin: 0;
+  font-weight: 500;
+}
+
+.ext-bots-clients-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.ext-bots-client-row {
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+
+.ext-bots-client-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ext-bots-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ext-bots-webhook-line {
+  overflow-wrap: anywhere;
+}
+
+.ext-bots-webhook-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  min-width: 0;
+}
+
+.ext-bots-webhook-edit input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ext-bots-client-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.conv-bot-tag {
+  display: inline-block;
+  flex-shrink: 0;
+  max-width: 5.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+/* Signed-in OAuth 2.1 browser consent view */
+
+.ext-bots-consent-wrap {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 32px 16px;
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .ext-bots-consent-wrap {
+    padding-top: 64px;
+  }
+}
+
+.ext-bots-consent-card {
+  width: 100%;
+  max-width: 540px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.ext-bots-consent-title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.ext-bots-consent-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ext-bots-consent-origin {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ext-bots-boundaries {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.ext-bots-consent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (pointer: coarse) {
+  .ext-bots-guide-card,
+  .ext-bots-field input,
+  .ext-bots-field select,
+  .ext-bots-webhook-edit input,
+  .ext-bots-copy-row button,
+  .ext-bots-client-actions button,
+  .ext-bots-consent-actions button {
+    min-height: 44px;
+  }
+}

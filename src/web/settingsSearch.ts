@@ -711,6 +711,7 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
   });
   card('shares', t.share.list.title, t.share.list.hint, 'shares');
   card('browsers', t.browsers.title, t.browsers.hint, 'browsers');
+  card('external-bots', t.externalBots.title, t.externalBots.hint, 'externalBots');
   card('labs', t.labs.title, t.labs.hint, 'labs');
   entries.push(
     {

@@ -221,6 +221,9 @@ import {
   approvalsOf,
   cwdSettings,
   pendingPlan,
+  EXTERNAL_BOT_PRESETS,
+  type ExternalBotPreset,
+  type ExternalBotSource,
   type ScheduleTrigger,
 } from '../shared/types';
 import { byAge, families, familyOf, type FamilyMember } from '../shared/family';
@@ -349,6 +352,18 @@ interface ConversationRow {
   branch: string | null;
   budget: string | null;
   task_role: string | null;
+  bot_source: string | null;
+}
+
+function parseBotSource(raw: string | null | undefined): ExternalBotSource | undefined {
+  if (!raw) return undefined;
+  const v = parseJson<Record<string, unknown>>(raw, {});
+  if (typeof v.clientId !== 'string' || !v.clientId || typeof v.name !== 'string' || !v.name) return undefined;
+  const preset =
+    typeof v.preset === 'string' && (EXTERNAL_BOT_PRESETS as readonly string[]).includes(v.preset)
+      ? (v.preset as ExternalBotPreset)
+      : undefined;
+  return { clientId: v.clientId, name: v.name, ...(preset ? { preset } : {}) };
 }
 
 interface AgentRow {
@@ -507,10 +522,11 @@ interface GroupRow {
   task_review: string | null;
   task_start: string | null;
   task_budget: string | null;
+  bot_source: string | null;
 }
 
 /** The columns a group is read with (`Orchestrator.listGroups()` adds live execution-task progress for projects). */
-const GROUP_COLUMNS = `g.id, g.name, g.pinned_at, g.pin_position, g.task_position, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_extra_roots, g.task_permission, g.task_lead_review, g.task_tech_depth, g.task_review, g.task_start, g.task_budget`;
+const GROUP_COLUMNS = `g.id, g.name, g.pinned_at, g.pin_position, g.task_position, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_extra_roots, g.task_permission, g.task_lead_review, g.task_tech_depth, g.task_review, g.task_start, g.task_budget, g.bot_source`;
 
 function parseExtraRoots(value: string | null | undefined): string[] | undefined {
   if (!value) return undefined;
@@ -551,6 +567,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
   const leadReview = Boolean(r.task_lead_review);
   const techDepth = parseTechDepth(r.task_tech_depth);
   const budget = parseBudget(r.task_budget);
+  const botSource = parseBotSource(r.bot_source);
   const extraRoots = r.task_root ? parseExtraRoots(r.task_extra_roots) : undefined;
   const pin = {
     ...(r.pinned_at !== null ? { pinnedAt: r.pinned_at } : {}),
@@ -574,6 +591,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
         ...(start ? { start } : {}),
         ...(budget ? { budget } : {}),
       },
+      ...(botSource ? { botSource } : {}),
     };
   }
   return {
@@ -587,6 +605,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
     ...(leadReview ? { keptLeadReview: true } : {}),
     ...(techDepth ? { keptTechDepth: techDepth } : {}),
     ...(budget ? { keptBudget: budget } : {}),
+    ...(botSource ? { botSource } : {}),
   };
 }
 
@@ -2249,13 +2268,13 @@ export class Store {
   ): ConversationSummary[] {
     const rows = this.db
       .prepare(
-        `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.pin_position, c.sort_order, c.branch, c.pause IS NOT NULL AS asking, c.queue IS NOT NULL AS queued,
+        `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.pin_position, c.sort_order, c.branch, c.bot_source, c.pause IS NOT NULL AS asking, c.queue IS NOT NULL AS queued,
                 CASE WHEN g.task_since IS NOT NULL THEN c.task_purpose END AS task_purpose,
                 CASE WHEN g.task_since IS NOT NULL THEN c.task_role END AS task_role,
                 EXISTS (SELECT 1 FROM meetings m WHERE m.conversation_id = c.id) AS has_meeting
          FROM conversations c LEFT JOIN conversation_groups g ON g.id = c.group_id ORDER BY c.updated_at DESC`,
       )
-      .all() as (Pick<ConversationRow, 'id' | 'title' | 'created_at' | 'updated_at' | 'branch'> & {
+      .all() as (Pick<ConversationRow, 'id' | 'title' | 'created_at' | 'updated_at' | 'branch' | 'bot_source'> & {
       group_id: string | null;
       pinned_at: number | null;
       pin_position: number | null;
@@ -2504,6 +2523,7 @@ export class Store {
                 },
               }
             : {}),
+          ...((live?.botSource ?? parseBotSource(r.bot_source)) ? { botSource: live?.botSource ?? parseBotSource(r.bot_source) } : {}),
         };
       })
       .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -2886,6 +2906,7 @@ export class Store {
       ...(parseBudget(c.budget) ? { budget: parseBudget(c.budget) } : {}),
       ...(parseTaskRole(c.task_role) ? { taskRole: parseTaskRole(c.task_role) } : {}),
       ...branchOf(c.branch),
+      ...(parseBotSource(c.bot_source) ? { botSource: parseBotSource(c.bot_source) } : {}),
       ...(sideFollowUps.length ? { sideFollowUps } : {}),
     };
   }
@@ -3278,8 +3299,8 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                   auto_team, auto_confirm, lead_review, tech_depth, approvals, allow_rules, pause, branch, checks, steer, budget, task_role)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   auto_team, auto_confirm, lead_review, tech_depth, approvals, allow_rules, pause, branch, checks, steer, budget, task_role, bot_source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         conv.id,
@@ -3304,6 +3325,7 @@ export class Store {
         s.steer ? 1 : 0,
         conv.budget ? JSON.stringify(conv.budget) : null,
         nul(conv.taskRole),
+        conv.botSource ? JSON.stringify(conv.botSource) : null,
       );
     if (request) this.recordTask(request, conv.id, null);
     this.writeAgents(conv);
@@ -4077,10 +4099,59 @@ export class Store {
   createGroup(group: ConversationGroup): void {
     this.db
       .prepare(
-        `INSERT INTO conversation_groups (id, name, position, created_at)
-         VALUES (?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM conversation_groups), ?)`,
+        `INSERT INTO conversation_groups (id, name, position, created_at, bot_source)
+         VALUES (?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM conversation_groups), ?, ?)`,
       )
-      .run(group.id, group.name, Date.now());
+      .run(group.id, group.name, Date.now(), nul(group.botSource ? JSON.stringify(group.botSource) : undefined));
+  }
+
+  /**
+   * Finds or lazily creates the non-project sidebar group used for external-bot conversations so
+   * bot-started chats never crowd the user's main chat list, and users who never connect a bot
+   * never see an empty group.
+   */
+  ensureExternalBotsGroup(name: string): ConversationGroup {
+    const trimmed = name.trim() || 'External Bots';
+    const existing = this.listGroups().find((g) => !g.task && g.name.toLowerCase() === trimmed.toLowerCase());
+    if (existing) return existing;
+    const group: ConversationGroup = { id: randomUUID(), name: trimmed };
+    this.createGroup(group);
+    return group;
+  }
+
+  /**
+   * Creates a brand-new bot-owned Project (cannot modify any existing group or project's goal).
+   * Enforces `botSource` provenance and cleans up on failure.
+   */
+  createBotProject(input: {
+    id: string;
+    name: string;
+    goal: string;
+    botSource: ExternalBotSource;
+    now?: number;
+    root?: string;
+    permission: PermissionLevel;
+    review?: TaskReview;
+    budget?: BudgetLimit;
+  }): void {
+    const now = input.now ?? Date.now();
+    this.createGroup({ id: input.id, name: input.name, botSource: input.botSource });
+    try {
+      this.setTaskGroup(input.id, true, input.goal, now, {
+        ...(input.root ? { root: input.root } : {}),
+        permission: input.permission,
+        review: input.review,
+        ...(input.budget ? { budget: input.budget } : {}),
+        skipAdjustmentReview: true,
+      });
+    } catch (err) {
+      try {
+        this.deleteGroup(input.id);
+      } catch {
+        /* best effort cleanup */
+      }
+      throw err;
+    }
   }
 
   renameGroup(id: string, name: string): void {

@@ -132,6 +132,7 @@ import { UsagePanel } from './UsagePanel';
 import { SectionTitle } from './SectionTitle';
 import type { BrowserSessions } from '../browserSessions';
 import { BrowsersCard } from './BrowsersSettings';
+import { ExternalBotsCard } from './ExternalBotsSettings';
 import { HomeScreenGuide } from './HomeScreenGuide';
 import { SessionsCard } from './SessionsSettings';
 import { SharesCard } from './SharesSettings';
@@ -224,6 +225,7 @@ export function SettingsPage({
   /** A language chosen whose words could not be loaded. */
   const [langFailed, setLangFailed] = useState<Lang | null>(null);
   const [backendsTick, setBackendsTick] = useState(0);
+  const [sharedTunnelKey, setSharedTunnelKey] = useState('');
   const returnText = settingsReturn?.page === 'new' ? t.newChat : t.newSchedule;
   // New project's page has a draft to return to, or the project (or its first chat) it made meanwhile.
   const returnLabel = settingsReturn?.createdId
@@ -819,7 +821,15 @@ export function SettingsPage({
               <SandboxSetupCard />
               <LimitsCard />
               <HandoffsCard />
-              <ChannelsCard onConversationsChanged={onWorkspaceChanged} />
+              <section className="card ext-access-card">
+                <ChannelsCard
+                  embedded
+                  onConversationsChanged={onWorkspaceChanged}
+                  onTunnelChanged={(st) => setSharedTunnelKey(`${st.state}:${st.publicUrl ?? ''}`)}
+                />
+                <hr className="ext-access-divider" />
+                <ExternalBotsCard embedded tunnelKey={sharedTunnelKey} />
+              </section>
               {settings && <SessionsCard settings={settings} onSettings={setSettings} onHomeChanged={() => void refreshProviders(true)} />}
               <RemotePreviewCard />
               <PublishCard />

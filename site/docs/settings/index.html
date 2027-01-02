@@ -148,6 +148,7 @@
               <a href="../../#agents">Members</a>
               <a href="../../#teams">Teams</a>
               <a href="../../#more">Features</a>
+              <a href="../../#external-bots">Personal bots</a>
               <a href="../../#safety">Safety</a>
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
@@ -218,6 +219,7 @@
           <p class="doc-nav-title">More</p>
           <ul>
             <li><a href="../phone/">Use it from your phone</a></li>
+            <li><a href="../external-bots/">Connect external bots</a></li>
             <li><a href="../avatars/">Characters and outfits</a></li>
             <li><a href="../troubleshooting/">Troubleshooting</a></li>
           </ul>
@@ -433,7 +435,7 @@
           </p>
           <ul>
             <li><b>Tool library</b>: user-written shared memory files, custom MCP servers (stdio and HTTP), custom skills, <a href="../tools/#action-guard">action guard &amp; audit log</a>, hooks, and background job settings.</li>
-            <li><b>Inbound channels &amp; webhooks</b>: token-authenticated external event bridges (web forms, payment hooks, GitHub/LINE callbacks, messaging bridges) with loopback-only default ingestion, optional platform HMAC signing secrets in your credential store, and an opt-in one-click isolated public webhook receiver (<a href="../automations/#webhook">learn more</a>).</li>
+            <li><b>Inbound channels &amp; External bots</b>: unified card hosting both token-authenticated inbound event bridges (web forms, payment hooks, GitHub/LINE callbacks; <a href="../automations/#webhook">learn more</a>) and opt-in Remote MCP + OAuth 2.1 external personal assistants (Claude Duet, Grok Bot, OpenAI Dot, Meta Muse; <a href="../external-bots/">Connect external bots</a>) behind one shared opt-in isolated public HTTPS tunnel that never exposes <code>/</code> or <code>/api/*</code>.</li>
             <li><b>Labs</b>: opt-in experimental features including sandboxed <code>run_code</code> execution and RLM mode.</li>
             <li><b>Remote app previews</b> (<code>RELAY_PREVIEW_DOMAIN</code>): set up a dedicated HTTPS preview domain — either with one-click DuckDNS / Cloudflare automatic wildcard DNS &amp; Let&rsquo;s Encrypt HTTPS over Tailscale or manually — and run the built-in 3-step check (<a href="../phone/#app-previews">preview apps on your phone</a>).</li>
             <li><b>Publish to cloud</b>: save credentials for one-click publishing to Render, Neon, and Cloudflare.</li>

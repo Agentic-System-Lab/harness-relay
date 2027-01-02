@@ -272,3 +272,31 @@ systemctl --user restart harness-relay
 | 主畫面圖示打開後是空白或錯誤頁 | 開啟手機的 Tailscale，再點一次圖示。 |
 | 在 iPhone 或 iPad 上無法開啟 **顯示系統通知** | 從主畫面的圖示打開 Harness Relay（第 4 步），不要在 Safari 裡打開，而且要 iOS 16.4 以上。如果顯示通知被封鎖，請在手機的 **設定 → 通知** 允許 Harness Relay 的通知。 |
 | 手機鎖定時收不到通知 | 在手機上按 **傳送測試通知**。如果說推播服務沒有接受，就把 **顯示系統通知** 關掉再打開。確認執行 Harness Relay 的電腦醒著、連得上網路，而且手機設定裡允許這個瀏覽器（或主畫面 App）的通知，也沒有被專注模式擋住。 |
+
+## 外部 Bot（Claude Duet、Grok Bot、OpenAI Dot、Meta Muse）
+
+你也可以讓常駐型個人 AI 助理透過標準 **Remote MCP**（`/mcp/external`）與 **OAuth 2.1**（PKCE S256 + 動態用戶端註冊 DCR），或使用個人 Bearer 權杖串接 Harness Relay。此功能在 **設定 → 進階 → 外部 Bot**（`#/settings/external-bots`）**預設關閉**——關閉時所有 `/mcp/external` 與 `/.well-known/oauth-*` 端點一律回傳 `404`，完全不影響本機使用體驗。
+
+### 串接步驟
+
+完整的圖文一步步設定教學（含 Tailscale Funnel `8443` 埠與 Cloudflare Tunnel 指令，以及主動回推 HTTPS Webhook 設定與 HMAC-SHA256 驗證），請見 [串接外部 Bot](https://harnessrelay.app/zh-TW/docs/external-bots/)。
+
+1. 開啟 **設定 → 進階 → 外部 Bot**（與 **外部事件與通訊通道** 收在同一張卡片內），勾選 **啟用外部 Bot 串接**。
+2. 直接在同一張卡片上方開啟 **共用公開 HTTPS 隔離通道**（Cloudflare Quick Tunnel 或 Tailscale Funnel `:8443` —— 與外部事件通道安全共用且不搶埠，僅放行 `/api/channels/:id/ingest`、`/mcp/external` 與 `/.well-known/oauth-*`，Web UI `/` 與其餘 `/api/*` 永不暴露）。若你改用自架反向代理或具名 Cloudflare Tunnel，則可在下方選填 **自訂公開 HTTPS 網域（選填覆寫）**（例如 `https://relay.example.com`）。
+3. 將 **Remote MCP 位址**（`https://<你的網域>/mcp/external`）貼到外部 Bot 的自訂連接器：
+   - **Claude Duet**：前往 `claude.ai` → **Customize → Connectors → + Add → Add custom connector**，選用 **OAuth**（自動註冊 DCR）或貼入個人 Bearer 權杖。
+   - **Grok Bot**：開啟 **Settings → Plugins → Add custom remote MCP server**，完成 OAuth 2.1 授權（或貼入 Bearer 權杖）。若要在任務完成或需要核准時主動喚醒 Grok Bot，可在 Harness Relay 該筆 Bot 列設定 Grok Bot 的 HTTPS Webhook Trigger 位址。
+   - **OpenAI Dot**：在 ChatGPT 的 **Plugins / Connectors** 新增自訂 MCP 連接器，並於本機瀏覽器確認 OAuth 2.1 授權。
+   - **Meta Muse**：開啟 **Settings → Connectors → Add custom connector**，於 Harness Relay 授權頁確認權限範圍。
+4. 在已登入的 Harness Relay 瀏覽器頁面（`#/external-bot-consent/<id>`）確認權限並按下 **允許連線**。若公開通道僅開放 `/mcp/external` 與 `/.well-known/oauth-*`（`/` 與 `/api/*` 維持私有），`/mcp/external/oauth/authorize` 會回傳零腳本的轉接頁，提供一鍵開啟本機或 tailnet 私有 Harness Relay 同意頁的連結。
+
+### 安全邊界與體驗隔離
+
+- **零側邊欄干擾**：外部 Bot 發起的對話會自動放進獨立的可收合群組（預設 `External Bots`）並加上安靜的來源小標籤，由 Bot 建立的專案標題旁也會顯示相同標籤，不打亂原本的工作對話與專案。
+- **完整專案支援**：`read` 權限可檢視任意專案看板（`relay_get_project`）、列出專案進度（`relay_list_projects`）、讀取問專案結果（`relay_get_project_ask`）與搜尋專案（`relay_ask_workspace`）；`write` 權限另可建立 Bot 專屬專案（`relay_create_project`）、在指定專案內發起受權限夾制與工作樹隔離的新任務（`relay_start_task` 搭配 `groupId`）、向專案 Lead 提問（`relay_ask_project`）、新增 Bot 署名看板卡片（`relay_add_project_card`），以及在自己建立的專案中觸發 review 模式規劃或發布看板訊息（`relay_plan_project`、`relay_post_project_message`）。「分享變更至專案資料夾」與「修改專案目標」則永遠保留給你在 Harness Relay 介面親自確認。
+- **Bot 端專屬互動 UI（MCP Apps）**：Harness Relay 透過 SEP-1865 MCP Apps 標準提供 3 套零外部連線的自訂互動卡片（`ui://harness-relay/attention.html`、`ui://harness-relay/project.html`、`ui://harness-relay/task.html`）。支援 MCP Apps 的 Bot 會在對話中直接顯示 Harness Relay 專屬卡片（支援淺／深色同步、分頁切換、唯讀重新整理與一鍵返回 Harness Relay 審核）；不支援的 Bot 則自動降級為結構化 JSON 文字摘要。
+- **預設「替我核准」、可控權限上限與不代核准**：外部 Bot 預設採用 **替我核准（`auto`）**——沙盒內允許修改檔案並由首席成員預審日常指令，只在遇到高風險／發布／提權動作時才通知你，避免不斷收到確認請求。你也可以將上限調低為 `edit` 或 `read-only`（並可設定超出權限時自動拒絕），或經明確風險確認後開放 `full`（完全存取）。無論權限上限為何，外部 Bot 永遠無法自行拉高上限、代為核准工具請求、送出寄件匣、讀寫密鑰、執行固定／互動指令，或寫入／停止你手動建立的對話。
+- **資源與配額保護**：外部 Bot 執行一律通過全域並發閘門（`external-bot`）、獨立同時執行上限（`1–5`）與選填軟預算上限；同一次等待核准會合併重複的 `task.needs_user` 推播、自動組隊銜接不誤發 `task.done`，且當本機瀏覽器正開在前景時，非緊急 Webhook 預設靜音避免重複通知。
+- **機密遮蔽與 SSRF 防護**：所有回傳給外部 Bot 的文字與 Webhook 內容都會先經過 `redactSecrets()`；Outbound Webhook 僅允許 HTTPS、強制 DNS 鎖定防 SSRF（拒絕 loopback／私有／metadata IP 且不跟隨重導向）並附帶 HMAC-SHA256 簽章（`X-Relay-Signature`）。
+
+[桌面深色設定畫面](media/external-bots-desktop-dark-zh-TW.png) · [OAuth 2.1 深色同意頁](media/external-bots-consent-desktop-dark-zh-TW.png) · [平板（768px）](media/external-bots-tablet-768-en.png) · [手機（390px）](media/external-bots-phone-390-en.png) · [窄螢幕（320px）](media/external-bots-phone-320-en.png) · [側邊欄 External Bots 群組](media/external-bots-sidebar-en.png) · [Bot 端專案看板 MCP App（桌面深色）](media/external-bots-mcpapp-project-desktop-1280-dark.png) · [Bot 端待處理摘要 MCP App（桌面）](media/external-bots-mcpapp-attention-desktop-1280.png) · [Bot 端任務狀態 MCP App（桌面）](media/external-bots-mcpapp-task-desktop-1280.png)

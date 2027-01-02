@@ -24,7 +24,7 @@ npm start
 
 側邊欄底部的圓點代表各 agent 的狀態：綠色＝可以使用、橘色＝尚未登入（開源 agent 則是還沒有模型來源）、紅色＝找不到 CLI。開源 agent 要等它的 CLI 安裝好才會出現圓點。這些圓點排成一行，後面是可用的數目（*4/11 可用*）；把滑鼠移到圓點上可以看到它的名稱與狀態，點它會打開那個 agent 的設定。圓點後面的虛線 **＋**（**加入成員**）會打開設定裡的成員清單，列出還不能用的成員和各自還缺什麼。旁邊的箭頭可以顯示名稱，再按一次就收起來；這個瀏覽器會記住你的選擇。
 
-要用手機、平板或另一台電腦使用 Harness Relay，用 `tailscale serve` 把它分享到你的 tailnet，也可以加到手機主畫面：詳見[用手機連線（Tailscale）](remote-access.zh-TW.md)。在電腦上，Chrome 與 Edge 也能把它安裝成 App（網址列的安裝按鈕），macOS 的 Safari 則能把它加到 Dock（**檔案 → 加入 Dock**）。
+要用手機、平板或另一台電腦使用 Harness Relay，用 `tailscale serve` 把它分享到你的 tailnet，也可以加到手機主畫面：詳見[用手機連線（Tailscale）](remote-access.zh-TW.md)。在電腦上，Chrome 與 Edge 也能把它安裝成 App（網址列的安裝按鈕），macOS 的 Safari 則能把它加到 Dock（**檔案 → 加入 Dock**）。如果想從常駐個人 bot（Claude Duet、Grok Bot、OpenAI Dot、Meta Muse）透過選用的 Remote MCP 與 OAuth 2.1 端點串接，請在「**設定 → 進階 → 外部 Bot**」開啟：詳見[外部 Bot](remote-access.zh-TW.md#外部-botclaude-duetgrok-botopenai-dotmeta-muse)。
 
 ### 安裝 agent 的 CLI
 

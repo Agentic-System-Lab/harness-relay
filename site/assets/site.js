@@ -757,6 +757,182 @@ if (kitsStage) {
   }
 }
 
+// ---------- External bots: personal assistant selector & five-scenario showcase (#external-bots) ----------
+// Mirrors the #kits stage pattern: vertical tab rail on desktop, dropdown picker at 920px and below
+// so the page never scrolls sideways, and clean stacked panels without JavaScript.
+
+const botsSection = document.getElementById('external-bots');
+if (botsSection) {
+  const clientSelect = botsSection.querySelector('[data-bot-client-select]');
+  const botNames = [...botsSection.querySelectorAll('[data-bot-name]')];
+  const hintOut = botsSection.querySelector('[data-bot-hint-out]');
+
+  if (clientSelect instanceof HTMLSelectElement) {
+    clientSelect.addEventListener('change', () => {
+      const selected = clientSelect.selectedOptions[0];
+      if (!selected) return;
+      const label = selected.dataset.botLabel || selected.textContent.trim();
+      for (const slot of botNames) slot.textContent = label;
+      if (hintOut && selected.dataset.botHint) hintOut.textContent = selected.dataset.botHint;
+    });
+  }
+
+  const botsStage = botsSection.querySelector('[data-bots]');
+  if (botsStage) {
+    const rail = botsStage.querySelector('.bots-rail');
+    const tabs = [...botsStage.querySelectorAll('[data-bot-tab]')];
+    const panels = [...botsStage.querySelectorAll('[data-bot-panel]')];
+    if (tabs.length && tabs.length === panels.length) {
+      const picker = document.createElement('div');
+      picker.className = 'bot-picker';
+      const label = document.createElement('span');
+      label.className = 'kit-picker-label';
+      label.id = 'bot-picker-label';
+      label.textContent = botsStage.dataset.pickerLabel || rail?.getAttribute('aria-label') || '';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'kit-picker-btn';
+      button.setAttribute('aria-haspopup', 'listbox');
+      button.setAttribute('aria-expanded', 'false');
+      button.setAttribute('aria-controls', 'bot-picker-list');
+      const current = document.createElement('span');
+      current.className = 'kit-picker-current';
+      current.id = 'bot-picker-value';
+      const currentName = document.createElement('span');
+      currentName.className = 'kit-picker-name';
+      const currentTag = document.createElement('span');
+      currentTag.className = 'bot-tab-tag';
+      current.append(currentName, currentTag);
+      button.append(current);
+      button.setAttribute('aria-labelledby', 'bot-picker-label bot-picker-value');
+      const list = document.createElement('ul');
+      list.id = 'bot-picker-list';
+      list.className = 'kit-picker-list';
+      list.setAttribute('role', 'listbox');
+      list.setAttribute('aria-labelledby', 'bot-picker-label');
+      list.hidden = true;
+      const options = tabs.map((tab) => {
+        const option = document.createElement('li');
+        option.setAttribute('role', 'option');
+        option.id = `bot-option-${tab.dataset.botTab}`;
+        const name = document.createElement('span');
+        name.className = 'kit-picker-name';
+        name.textContent = tab.querySelector('.bot-tab-name')?.textContent ?? '';
+        const tag = document.createElement('span');
+        tag.className = 'bot-tab-tag';
+        tag.textContent = tab.querySelector('.bot-tab-tag')?.textContent ?? '';
+        option.append(name, tag);
+        return option;
+      });
+      list.append(...options);
+      picker.append(label, button, list);
+      rail?.before(picker);
+
+      const narrow = window.matchMedia('(max-width: 920px)');
+      const placeList = () => {
+        if (list.hidden) {
+          list.style.maxHeight = '';
+          return;
+        }
+        const room = Math.floor(window.innerHeight - button.getBoundingClientRect().bottom - 12);
+        list.style.maxHeight = `${Math.max(120, Math.min(room, 420))}px`;
+      };
+      const setOpen = (open) => {
+        picker.classList.toggle('is-open', open);
+        button.setAttribute('aria-expanded', String(open));
+        list.hidden = !open;
+        placeList();
+      };
+      const syncPicker = (index) => {
+        currentName.textContent = options[index].querySelector('.kit-picker-name').textContent;
+        currentTag.textContent = options[index].querySelector('.bot-tab-tag').textContent;
+        options.forEach((option, i) => option.setAttribute('aria-selected', String(i === index)));
+        button.setAttribute('aria-activedescendant', options[index].id);
+      };
+      const selectScenario = (index, focus) => {
+        tabs.forEach((tab, i) => {
+          const on = i === index;
+          tab.setAttribute('aria-selected', String(on));
+          tab.tabIndex = on ? 0 : -1;
+          panels[i].classList.toggle('is-active', on);
+        });
+        syncPicker(index);
+        if (focus) tabs[index].focus();
+      };
+
+      tabs.forEach((tab, i) => {
+        tab.addEventListener('click', () => selectScenario(i, false));
+        tab.addEventListener('keydown', (e) => {
+          const keys = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: 'first', End: 'last' };
+          if (!(e.key in keys)) return;
+          e.preventDefault();
+          const k = keys[e.key];
+          const to = k === 'first' ? 0 : k === 'last' ? tabs.length - 1 : (i + k + tabs.length) % tabs.length;
+          selectScenario(to, true);
+        });
+      });
+      options.forEach((option, i) => {
+        option.addEventListener('click', () => {
+          selectScenario(i, false);
+          setOpen(false);
+          button.focus();
+        });
+      });
+      button.addEventListener('click', () => setOpen(list.hidden));
+      button.addEventListener('keydown', (event) => {
+        const selected = Math.max(
+          0,
+          options.findIndex((option) => option.getAttribute('aria-selected') === 'true'),
+        );
+        if (event.key === 'Escape') {
+          setOpen(false);
+          return;
+        }
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          setOpen(list.hidden);
+          return;
+        }
+        const step =
+          event.key === 'ArrowDown'
+            ? 1
+            : event.key === 'ArrowUp'
+              ? -1
+              : event.key === 'Home'
+                ? 'first'
+                : event.key === 'End'
+                  ? 'last'
+                  : null;
+        if (step === null) return;
+        event.preventDefault();
+        if (list.hidden) {
+          setOpen(true);
+          return;
+        }
+        const to = step === 'first' ? 0 : step === 'last' ? options.length - 1 : (selected + step + options.length) % options.length;
+        selectScenario(to, false);
+      });
+      document.addEventListener('click', (event) => {
+        if (!picker.contains(event.target)) setOpen(false);
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') setOpen(false);
+      });
+      narrow.addEventListener('change', () => {
+        if (!narrow.matches) setOpen(false);
+        else placeList();
+      });
+      window.addEventListener('resize', placeList);
+      syncPicker(
+        Math.max(
+          0,
+          tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true'),
+        ),
+      );
+    }
+  }
+}
+
 // ---------- The docs: their pages behind a button on a narrow screen, and the section on screen ----------
 // At 1180px and narrower the docs' pages fold behind a button (site.css shows them only with .is-open); the
 // page's sections in "On this page" mark the one being read: the last whose heading has passed the line

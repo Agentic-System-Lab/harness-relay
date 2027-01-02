@@ -1,0 +1,780 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>串接外部 Bot · Harness Relay 文件</title>
+    <meta
+      name="description"
+      content="Harness Relay 文件：一步步設定公開 HTTPS 網域與主動回推 Webhook，安全串接 Claude Duet、Grok Bot、OpenAI Dot 與 Meta Muse。"
+    />
+    <link rel="canonical" href="https://harnessrelay.app/zh-TW/docs/external-bots/" />
+    <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/external-bots/" />
+    <link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/external-bots/" />
+    <link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/external-bots/" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Harness Relay" />
+    <meta property="og:title" content="串接外部 Bot · Harness Relay 文件" />
+    <meta
+      property="og:description"
+      content="附一步步截圖教學：設定公開 HTTPS 網域與主動回推 HTTPS Webhook，安全串接 Claude Duet、Grok Bot、OpenAI Dot 與 Meta Muse。"
+    />
+    <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/external-bots/" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=a9b8ad2eaa" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="zh_TW" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="../../../favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="../../../assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="../../../assets/site.css" />
+    <script>
+      document.documentElement.classList.add('js');
+      // The theme the visitor picked with the theme button (assets/theme.js), set before anything is drawn
+      // so that it does not flash. Until they pick one, the page follows the system's light or dark mode.
+      try {
+        var theme = localStorage.getItem('harness-relay.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+      // The visitor picked English last time: show the English page.
+      try {
+        if (localStorage.getItem('harness-relay.lang') === 'en') location.replace('../../../docs/external-bots/' + location.hash);
+      } catch (e) {}
+    </script>
+    <script src="../../../assets/site.js" defer></script>
+    <script type="module" src="../../../assets/theme.js"></script>
+    <script type="module" src="../../../assets/docs.js"></script>
+    <!-- What search and answer engines read about the page (test/site-docs.test.ts keeps it in step with the page). -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "@id": "https://harnessrelay.app/zh-TW/docs/external-bots/#webpage",
+        "url": "https://harnessrelay.app/zh-TW/docs/external-bots/",
+        "name": "串接外部 Bot · Harness Relay 文件",
+        "description": "Harness Relay 文件：一步步設定公開 HTTPS 網域與主動回推 Webhook，安全串接 Claude Duet、Grok Bot、OpenAI Dot 與 Meta Muse。",
+        "inLanguage": "zh-TW",
+        "isPartOf": {
+          "@id": "https://harnessrelay.app/#website"
+        },
+        "about": {
+          "@id": "https://harnessrelay.app/#app"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-github" viewBox="0 0 16 16">
+          <path
+            fill="currentColor"
+            d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
+          />
+        </symbol>
+        <symbol id="i-star" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M12 3.86 14.22 9.8l6.34.28-4.97 3.95 1.7 6.11L12 16.64l-5.29 3.5 1.7-6.11-4.97-3.95 6.34-.28Z" />
+        </symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2.75v1.5M12 19.75v1.5M2.75 12h1.5M19.75 12h1.5M5.46 5.46l1.06 1.06M17.48 17.48l1.06 1.06M5.46 18.54l1.06-1.06M17.48 6.52l1.06-1.06" />
+        </symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 13.6A8 8 0 1 1 10.4 4a6.25 6.25 0 0 0 9.6 9.6Z" />
+        </symbol>
+        <symbol id="i-mark" viewBox="0 0 32 32">
+          <circle cx="9" cy="16" r="6" fill="#d97757" />
+          <circle cx="23" cy="10" r="5" fill="#10a37f" />
+          <circle cx="23" cy="23" r="5" fill="#7c5cff" />
+        </symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+        </symbol>
+        <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="8.75" />
+          <path d="M12 11v5.5M12 7.6v.1" />
+        </symbol>
+        <symbol id="i-spark" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M12 2.5c.8 5.9 3.6 8.7 9.5 9.5-5.9.8-8.7 3.6-9.5 9.5-.8-5.9-3.6-8.7-9.5-9.5 5.9-.8 8.7-3.6 9.5-9.5Z" />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.5 5 6.2v5.3c0 4.3 2.9 7.7 7 9 4.1-1.3 7-4.7 7-9V6.2Z" />
+          <path d="m9 12 2.2 2.2L15.2 10" />
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" />
+        </symbol>
+        <symbol id="i-os-mac" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
+        </symbol>
+        <symbol id="i-os-win" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+          <path d="M12 4.5v15M3.5 12h17" />
+        </symbol>
+        <symbol id="i-os-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3c-2.3 0-3.6 1.9-3.6 4.4 0 1.5.4 2.4-.7 3.8C6.4 12.9 5.4 14.8 5.4 17c0 2.6 2.9 4 6.6 4s6.6-1.4 6.6-4c0-2.2-1-4.1-2.3-5.8-1.1-1.4-.7-2.3-.7-3.8C15.6 4.9 14.3 3 12 3Z" />
+          <path d="M9.6 14.6c0-1.6 1-2.7 2.4-2.7s2.4 1.1 2.4 2.7v1.6c0 1.5-1 2.6-2.4 2.6s-2.4-1.1-2.4-2.6Z" />
+          <path d="M10.6 9.2 12 10.3l1.4-1.1" />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="6.25" />
+          <path d="m16 16 4.25 4.25" />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="8.5" y="8.5" width="11" height="12" rx="2" />
+          <path d="M15.5 8.5V6.2A1.7 1.7 0 0 0 13.8 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v9.3a1.7 1.7 0 0 0 1.7 1.7H8.5" />
+        </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <a class="skip" href="#main">跳到主要內容</a>
+
+    <header class="site-header">
+      <div class="wrap header-row">
+        <a class="brand" href="../../" aria-label="Harness Relay 首頁">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <div class="header-tools">
+          <details class="explore">
+            <summary>探索</summary>
+            <nav aria-label="探索">
+              <a href="../../use-cases/">使用情境</a>
+              <a href="../../#agents">成員</a>
+              <a href="../../#teams">團隊</a>
+              <a href="../../#more">功能</a>
+              <a href="../../#external-bots">個人助理</a>
+              <a href="../../#safety">安全</a>
+              <a href="../../#faq">常見問題</a>
+              <a href="../../#start">快速開始</a>
+              <a href="../" aria-current="true">教學文件</a>
+              <a href="../../eval/">評測</a>
+              <a href="https://harnessrelay.substack.com/">部落格</a>
+            </nav>
+          </details>
+          <nav class="lang" aria-label="語言">
+            <a href="../../../docs/external-bots/" hreflang="en" lang="en" data-lang="en">EN</a>
+            <a href="./" hreflang="zh-TW" lang="zh-Hant-TW" aria-current="page" data-lang="zh-TW">中文</a>
+          </nav>
+          <a class="btn btn-ghost" href="https://github.com/Agentic-System-Lab/harness-relay">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            <span class="gh-label">GitHub</span>
+            <span class="stars" data-stars hidden><svg aria-hidden="true"><use href="#i-star" /></svg><span class="stars-n"></span><span class="visually-hidden"> 顆星</span></span>
+          </a>
+          <button class="btn btn-ghost theme-toggle" type="button" data-theme-toggle data-to-dark="切換成深色主題" data-to-light="切換成淺色主題" aria-label="切換成深色主題">
+            <svg class="i-moon" aria-hidden="true"><use href="#i-moon" /></svg>
+            <svg class="i-sun" aria-hidden="true"><use href="#i-sun" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="wrap doc-layout">
+      <nav class="doc-nav" aria-label="文件" data-doc-nav>
+        <form class="doc-search" role="search" data-doc-search data-empty="沒有符合的頁面。換個詞，或從左邊「開始使用」找。" data-pending="搜尋中…" data-failed="目前無法搜尋。左邊的目錄仍可開。" data-results="找到 {n} 頁">
+          <div class="doc-search-field">
+            <svg aria-hidden="true"><use href="#i-search" /></svg>
+            <label class="visually-hidden" for="doc-q">搜尋文件</label>
+            <input id="doc-q" type="search" placeholder="搜尋文件" autocomplete="off" spellcheck="false" enterkeyhint="search" data-doc-search-input aria-autocomplete="list" aria-controls="doc-search-results" aria-expanded="false" />
+          </div>
+          <p class="visually-hidden" role="status" data-doc-search-status></p>
+          <div class="doc-search-panel" id="doc-search-results" hidden data-doc-search-panel></div>
+        </form>
+        <button class="doc-nav-toggle" type="button" aria-expanded="false" aria-controls="doc-pages" data-doc-nav-toggle>
+          <span>文件</span>
+          <b>串接外部 Bot</b>
+          <svg aria-hidden="true"><use href="#i-chevron" /></svg>
+        </button>
+        <div class="doc-nav-list" id="doc-pages">
+          <p class="doc-nav-title">開始使用</p>
+          <ul>
+            <li><a href="../">總覽</a></li>
+            <li><a href="../install/">安裝</a></li>
+            <li><a href="../agents/">加入成員</a></li>
+            <li><a href="../first-chat/">第一次對話</a></li>
+          </ul>
+          <p class="doc-nav-title">AI 協作心法</p>
+          <ul>
+            <li><a href="../ai-collaboration/">思維轉型與四階段</a></li>
+          </ul>
+          <p class="doc-nav-title">和團隊一起工作</p>
+          <ul>
+            <li><a href="../teams/">團隊與對話模式</a></li>
+            <li><a href="../permissions/">權限與核准</a></li>
+            <li><a href="../conversations/">對話</a></li>
+            <li><a href="../meetings/">會議筆記</a></li>
+            <li><a href="../projects/">專案</a></li>
+            <li><a href="../automations/">自動任務</a></li>
+            <li><a href="../tools/">工具</a></li>
+          </ul>
+          <p class="doc-nav-title">設定</p>
+          <ul>
+            <li><a href="../settings/">設定總覽</a></li>
+          </ul>
+          <p class="doc-nav-title">更多</p>
+          <ul>
+            <li><a href="../phone/">在手機上使用</a></li>
+            <li><a href="../external-bots/" aria-current="page">串接外部 Bot</a></li>
+            <li><a href="../avatars/">角色與服裝</a></li>
+            <li><a href="../troubleshooting/">疑難排解</a></li>
+          </ul>
+          <a class="doc-nav-out" href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/README.zh-TW.md#文件">
+            <svg aria-hidden="true"><use href="#i-github" /></svg>
+            GitHub 上的技術文件
+          </a>
+        </div>
+      </nav>
+
+      <header class="doc-head">
+        <nav class="doc-crumbs" aria-label="導覽路徑">
+          <ol>
+            <li><a href="../">文件</a></li>
+            <li>更多</li>
+            <li aria-current="page">串接外部 Bot</li>
+          </ol>
+        </nav>
+        <div class="doc-title-row">
+          <h1>串接外部 Bot</h1>
+          <div class="doc-actions">
+            <button class="doc-copy" type="button" data-doc-copy data-copied="已複製" data-failed="無法複製">
+              <svg aria-hidden="true"><use href="#i-copy" /></svg>
+              <span>複製本頁</span>
+            </button>
+          </div>
+        </div>
+        <p class="lead">讀完你就能把自己的雲端個人助理連上 Harness Relay，並在任務完成或需要你確認時收到通知。</p>
+      </header>
+
+      <nav class="doc-toc" aria-label="本頁內容">
+        <p class="doc-toc-title">本頁內容</p>
+        <ol>
+          <li><a href="#enable">開啟外部 Bot 串接</a></li>
+          <li>
+            <details>
+              <summary>設定公開 HTTPS 網域</summary>
+              <ol>
+                <li><a href="#external-bots-https" aria-label="設定公開 HTTPS 網域概覽">概覽</a></li>
+                <li><a href="#https-shared">方式 A：內建共用公開 HTTPS 隔離通道</a></li>
+                <li><a href="#https-tailscale">方式 B：手動設定 Tailscale Funnel</a></li>
+                <li><a href="#https-cloudflare">方式 C：自架 Cloudflare Tunnel</a></li>
+                <li><a href="#https-save">填入自訂公開 HTTPS 網域</a></li>
+              </ol>
+            </details>
+          </li>
+          <li>
+            <details>
+              <summary>依平台完成串接與授權</summary>
+              <ol>
+                <li><a href="#connect-bot" aria-label="依平台完成串接與授權概覽">概覽</a></li>
+                <li><a href="#platform-claude-duet">Claude Duet</a></li>
+                <li><a href="#platform-grok-bot">Grok Bot</a></li>
+                <li><a href="#platform-openai-dot">OpenAI Dot</a></li>
+                <li><a href="#platform-meta-muse">Meta Muse</a></li>
+                <li><a href="#connect-approve">在 Harness Relay 確認授權</a></li>
+              </ol>
+            </details>
+          </li>
+          <li>
+            <details>
+              <summary>設定主動回推 HTTPS Webhook</summary>
+              <ol>
+                <li><a href="#external-bots-webhook" aria-label="設定主動回推 HTTPS Webhook概覽">概覽</a></li>
+                <li><a href="#webhook-get-url">取得 HTTPS Webhook 網址</a></li>
+                <li><a href="#webhook-enter">在 Harness Relay 填入網址</a></li>
+                <li><a href="#webhook-secret">複製簽章密鑰</a></li>
+                <li><a href="#webhook-test">按下測試推播驗證</a></li>
+              </ol>
+            </details>
+          </li>
+          <li><a href="#scenarios">常見使用場景與工具</a></li>
+          <li><a href="#trouble">遇到問題</a></li>
+          <li>
+            <details>
+              <summary>進階</summary>
+              <ol>
+                <li><a href="#webhook-signature">Webhook 資料格式與簽章驗證</a></li>
+                <li><a href="#security-boundaries">安全邊界與隔離保護</a></li>
+              </ol>
+            </details>
+          </li>
+        </ol>
+      </nav>
+
+      <div class="doc-body">
+        <section id="enable" aria-labelledby="enable-title">
+          <h2 id="enable-title">開啟外部 Bot 串接</h2>
+          <p>
+            如果你平常會使用 <b>Claude Duet</b>、<b>Grok Bot</b>、<b>OpenAI Dot</b> 或 <b>Meta Muse</b> 這類常駐個人助理，
+            可以透過標準 Remote MCP 與 OAuth 2.1 把它們串接到本機的 Harness Relay 工作區。這個功能<b>預設關閉</b>，
+            開啟前所有 <code>/mcp/external</code> 與 <code>/.well-known/oauth-*</code> 路徑一律回傳 <code>404</code>。
+          </p>
+          <ol class="doc-steps">
+            <li>
+              <p>
+                打開<b>設定 → 進階</b>，在同一張<b>外部事件與外部 Bot</b> 卡片中勾選<b>啟用外部 Bot 串接</b>。
+              </p>
+              <figure class="doc-figure">
+                <a href="../../../assets/media/docs/ext-bots-https-1-enable-zh-TW.webp">
+                  <img src="../../../assets/media/docs/ext-bots-https-1-enable-zh-TW.webp" width="702" height="466" alt="設定 → 進階 → 外部 Bot 畫面，橘框標示勾選「啟用外部 Bot 串接」，下方顯示連線位址與共用公開 HTTPS 通道提示。" loading="lazy" />
+                </a>
+                <figcaption>在「設定 → 進階 → 外部 Bot」勾選啟用外部 Bot 串接。</figcaption>
+              </figure>
+            </li>
+            <li>
+              <p>
+                在<b>安全與資源隔離</b>區塊預設即為<b>替我核准</b>（沙盒內允許修改檔案並由首席成員預審日常指令，避免一直跳出確認）；可視需要改為<b>允許修改檔案</b>或<b>唯讀</b>（並可選擇超出權限時自動拒絕），或經風險確認後開放<b>完全存取</b>，最後按<b>儲存設定</b>（按鈕旁會即時顯示綠色已儲存確認）。
+              </p>
+            </li>
+          </ol>
+        </section>
+
+        <section id="external-bots-https" aria-labelledby="external-bots-https-title">
+          <h2 id="external-bots-https-title">設定公開 HTTPS 網域</h2>
+          <p>
+            剛開啟時，畫面上顯示的 Remote MCP 位址是 <code>http://127.0.0.1</code>，只有這台電腦自己連得到。Claude Duet、Grok
+            Bot、OpenAI Dot、Meta Muse 等雲端 Bot 都在網際網路上執行，需要一個公開的 <b>HTTPS</b> 網域才連得進來。
+          </p>
+          <p>
+            你<b>不需要</b>把整個 Harness Relay 公開到網路上。Harness Relay 在同一張設定卡片的上方內建了<b>共用公開 HTTPS
+            隔離通道</b>：它同時服務<b>外部事件與通訊通道</b>（<code>POST /api/channels/:id/ingest</code>）與<b>外部
+            Bot</b>（<code>/mcp/external*</code> 與 <code>/.well-known/oauth-*</code>），兩邊路徑完全互斥不打架，而主介面
+            （<code>/</code>）與其餘 <code>/api/*</code> 一律回傳 <code>404</code> 維持私有。
+          </p>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-https-2-tunnel-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-https-2-tunnel-zh-TW.webp" width="760" height="423" alt="共用隔離 HTTPS 通道架構圖：Cloudflare Tunnel 或 Tailscale Funnel（8443 埠）僅放行 /mcp/external*、/.well-known/oauth-* 與 POST /api/channels/:id/ingest，Web UI（/）與 /api/* 一律回傳 404。" loading="lazy" />
+            </a>
+            <figcaption>一條共用隔離 HTTPS 通道同時服務外部 Bot 與外部事件，本機介面（/）與 /api/* 永不對外暴露。</figcaption>
+          </figure>
+          <div class="doc-note is-warn">
+            <svg aria-hidden="true"><use href="#i-shield" /></svg>
+            <div>
+              <p>
+                請勿把 <code>/</code> 或 <code>/api/*</code> 透過公開通道對外開放。另請注意：<b>Claude（<code>claude.ai</code>／Claude
+                Duet）僅允許連線標準 <code>443</code> 埠</b>，會拒絕 <code>:8443</code>。要串接 Claude 時，請使用
+                <b>Cloudflare Tunnel</b>（內建 Quick Tunnel 可立刻測試，或用 Cloudflare 具名通道取得固定 443 埠網址）；Tailscale Funnel
+                走 <code>8443</code> 埠是為了避開<a href="../phone/">手機用的 Tailscale Serve（443 埠）</a>，僅適合接受非 443 埠的平台。
+              </p>
+            </div>
+          </div>
+
+          <h3 id="https-shared">方式 A：內建共用公開 HTTPS 隔離通道</h3>
+          <p>
+            最快的作法——不用寫設定檔、不用自己管連接埠，也不會跟外部事件通道衝突。就在同一張<b>設定 → 進階</b>卡片中、
+            <b>外部 Bot</b> 上方的<b>共用公開 HTTPS 隔離通道</b>區塊，選擇<b>自動偵測</b>或 <b>Cloudflare Quick
+            Tunnel</b>（走標準 <code>443</code> 埠，可直接連上 Claude Duet 與各大平台，重啟伺服器後網址會更新），或選
+            <b>Tailscale Funnel</b>（固定 <code>.ts.net:8443</code>，適用接受非 443 埠的平台），按下<b>一鍵啟用外網接收</b>即可。
+          </p>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-https-0-shared-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-https-0-shared-zh-TW.webp" width="678" height="213" alt="設定 → 進階卡片內的共用公開 HTTPS 隔離通道區塊，橘框標示通道選擇下拉選單與「一鍵啟用外網接收」按鈕。" loading="lazy" />
+            </a>
+            <figcaption>一鍵啟用共用公開 HTTPS 隔離通道後，下方外部 Bot 的 Remote MCP 位址會自動同步更新。</figcaption>
+          </figure>
+          <p>
+            通道啟動後，下方外部 Bot 的 <b>Remote MCP 位址</b>與 <b>OAuth 2.1 中繼資料</b>會自動切換成該 HTTPS 網址；
+            <b>自訂公開 HTTPS 網域</b>保持留空即可，直接進入下一步<a href="#connect-bot">依平台完成串接與授權</a>。
+          </p>
+
+          <h3 id="https-tailscale">方式 B：手動設定 Tailscale Funnel</h3>
+          <p>
+            若偏好在終端機自行管理 Tailscale Funnel（不透過內建共用開關），請先安裝並登入
+            <a href="https://tailscale.com">Tailscale</a>，確認管理後台已開啟 <b>MagicDNS</b>、<b>HTTPS Certificates</b> 與
+            <b>Funnel</b>，再貼上以下指令（若 Harness Relay 使用其他連接埠，把 <code>8787</code> 換掉即可）：
+          </p>
+          <div class="cmd">
+            <pre id="cmd-tailscale-funnel"><span class="prompt">$ </span>tailscale funnel --bg --https=8443 --set-path=/mcp/external http://127.0.0.1:8787/mcp/external
+<span class="prompt">$ </span>tailscale funnel --bg --https=8443 --set-path=/.well-known/oauth-protected-resource http://127.0.0.1:8787/.well-known/oauth-protected-resource
+<span class="prompt">$ </span>tailscale funnel --bg --https=8443 --set-path=/.well-known/oauth-authorization-server http://127.0.0.1:8787/.well-known/oauth-authorization-server
+<span class="prompt">$ </span>tailscale funnel status</pre>
+            <button class="copy" type="button" data-copy="cmd-tailscale-funnel" aria-label="複製指令" data-done="已複製">
+              <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+              <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+            </button>
+          </div>
+          <p>
+            <code>tailscale funnel status</code> 會印出你的公開 HTTPS 網域（例如
+            <code>https://my-computer.tail1234.ts.net:8443</code>），並且確認 8443 埠只列出上述三個路徑。
+          </p>
+
+          <h3 id="https-cloudflare">方式 C：自架 Cloudflare Tunnel</h3>
+          <p>
+            想要<b>永久固定的 443 埠 HTTPS 網址</b>時最推薦（同時相容 Claude Duet 與所有平台，也不會碰到手機的 Tailscale Serve
+            443 埠）。若你有託管在 <a href="https://www.cloudflare.com">Cloudflare</a> 的自有網域（例如
+            <code>relay.example.com</code>），可安裝 <code>cloudflared</code> 建立具名通道並綁定網域：
+          </p>
+          <div class="cmd">
+            <pre id="cmd-cf-create"><span class="prompt">$ </span>cloudflared tunnel login
+<span class="prompt">$ </span>cloudflared tunnel create harness-relay-bots
+<span class="prompt">$ </span>cloudflared tunnel route dns harness-relay-bots relay.example.com</pre>
+            <button class="copy" type="button" data-copy="cmd-cf-create" aria-label="複製指令" data-done="已複製">
+              <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+              <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+            </button>
+          </div>
+          <p>
+            建立 <code>~/.cloudflared/config.yml</code>，只允許兩個 Bot 路徑並讓其他所有路徑回傳 <code>404</code>
+            （也可以直接在 Cloudflare Zero Trust 網頁後台的 <b>Networks → Tunnels → Public Hostname</b> 設定同樣兩條路徑規則）：
+          </p>
+          <div class="cmd">
+            <pre id="cmd-cf-config">tunnel: harness-relay-bots
+credentials-file: /path/to/your-tunnel-id.json
+
+ingress:
+  - hostname: relay.example.com
+    path: ^/mcp/external(/.*)?$
+    service: http://127.0.0.1:8787
+  - hostname: relay.example.com
+    path: ^/\.well-known/oauth-
+    service: http://127.0.0.1:8787
+  - service: http_status:404</pre>
+            <button class="copy" type="button" data-copy="cmd-cf-config" aria-label="複製指令" data-done="已複製">
+              <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+              <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+            </button>
+          </div>
+          <p>最後啟動通道：</p>
+          <div class="cmd">
+            <pre id="cmd-cf-run"><span class="prompt">$ </span>cloudflared tunnel run harness-relay-bots</pre>
+            <button class="copy" type="button" data-copy="cmd-cf-run" aria-label="複製指令" data-done="已複製">
+              <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+              <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+            </button>
+          </div>
+
+          <h3 id="https-save">填入自訂公開 HTTPS 網域</h3>
+          <p>只有改用方式 B 或方式 C（不使用上方內建共用通道）時才需要填寫：</p>
+          <ol class="doc-steps">
+            <li>
+              <p>
+                在<b>設定 → 進階 → 外部 Bot</b>，把你的公開 HTTPS 網域（例如 <code>https://relay.example.com</code> 或
+                <code>https://my-computer.tail1234.ts.net:8443</code>，只填協定、主機與選填連接埠，不要包含路徑）貼進
+                <b>自訂公開 HTTPS 網域（選填覆寫）</b>。
+              </p>
+            </li>
+            <li>
+              <p>
+                往下按<b>儲存設定</b>。Harness Relay 會自動放行該網域連線到外部 Bot 端點（不需重啟伺服器），
+                並即時更新上方的 <b>Remote MCP 位址</b>與 <b>OAuth 2.1 中繼資料</b>。
+              </p>
+              <figure class="doc-figure">
+                <a href="../../../assets/media/docs/ext-bots-https-3-origin-zh-TW.webp">
+                  <img src="../../../assets/media/docs/ext-bots-https-3-origin-zh-TW.webp" width="678" height="295" alt="在「自訂公開 HTTPS 網域（選填覆寫）」填入 https://relay.example.com 並儲存後，上方的 Remote MCP 位址同步更新，兩處皆以橘框標示。" loading="lazy" />
+                </a>
+                <figcaption>儲存後，上方的 Remote MCP 位址會自動更新為公開 HTTPS 網址，點右側「複製」即可使用。</figcaption>
+              </figure>
+            </li>
+          </ol>
+        </section>
+
+        <section id="connect-bot" aria-labelledby="connect-bot-title">
+          <h2 id="connect-bot-title">依平台完成串接與授權</h2>
+          <p>
+            先在<b>設定 → 進階 → 外部 Bot</b>點選 <b>Remote MCP 位址</b>右側的<b>複製</b>，再依你使用的平台對照下方圖解步驟完成串接（設定頁內的四張平台卡片也會直接連到對應段落）：
+          </p>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-https-4-connect-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-https-4-connect-zh-TW.webp" width="678" height="216" alt="外部 Bot 設定頁的「四大平台串接步驟」區塊，橘框標示 Claude Duet、Grok Bot、OpenAI Dot 與 Meta Muse 四張直連文件卡片。" loading="lazy" />
+            </a>
+            <figcaption>在設定頁點選任一平台卡片，即可直接跳到下方的對應圖文教學。</figcaption>
+          </figure>
+
+          <h3 id="platform-claude-duet">Claude Duet</h3>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-platform-claude-duet-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-platform-claude-duet-zh-TW.webp" width="760" height="364" alt="Claude Duet 三步驟圖解串接：在 claude.ai 打開 Connectors 新增自訂連接器、貼上公開 HTTPS Remote MCP 位址並採自動 OAuth，最後於 Harness Relay 同意頁允許連線。" loading="lazy" />
+            </a>
+            <figcaption>在 claude.ai 加好連接器後，Claude Duet 會自動共用並直接在對話內顯示互動卡片。</figcaption>
+          </figure>
+          <ol class="doc-steps">
+            <li><p>前往 <code>claude.ai</code>，開啟 <b>Customize → Connectors → + Add → Add custom connector</b>（Claude Duet 會自動共用同一組連接器）。</p></li>
+            <li><p>貼上你的 <b>Remote MCP 位址</b>（必須為標準 <b>443</b> 埠的 <code>https://…/mcp/external</code>，Claude 不接受 <code>:8443</code> 等自訂埠）。驗證保留預設 <b>OAuth</b>（Harness Relay 支援自動 DCR，不需手動填 Client ID），或改貼個人 Bearer 權杖，按 <b>Add</b>。</p></li>
+            <li><p>在跳出的 <a href="#connect-approve">Harness Relay 授權頁</a>按<b>允許連線</b>，接著就能直接問 Claude Duet 待處理事項與專案進度。</p></li>
+          </ol>
+
+          <h3 id="platform-grok-bot">Grok Bot</h3>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-platform-grok-bot-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-platform-grok-bot-zh-TW.webp" width="760" height="383" alt="Grok Bot 三步驟圖解串接：在 Connect apps 或對話中新增自訂遠端 MCP、完成 OAuth 2.1 授權，並可選填主動回推 HTTPS Webhook 觸發網址。" loading="lazy" />
+            </a>
+            <figcaption>Grok Bot 除了支援 Remote MCP 查詢與派工，還可選配入站 HTTPS Webhook 實現完成自動通知。</figcaption>
+          </figure>
+          <ol class="doc-steps">
+            <li><p>在 Grok Bot 開啟 <b>Connect apps / Plugins → Add custom remote MCP server</b>（或直接在對話中請 Grok Bot 建立自訂 Remote MCP 連接器）。</p></li>
+            <li><p>貼上你的 <b>Remote MCP 位址</b>（<code>https://…/mcp/external</code>），並在 <a href="#connect-approve">Harness Relay 授權頁</a>完成 OAuth 2.1 登入（或貼入個人權杖）。</p></li>
+            <li><p><i>選配主動推播</i>：複製 Grok Bot 的入站 HTTPS Webhook Trigger 網址，貼到 Harness Relay 該 Bot 列的<a href="#external-bots-webhook">設定 Webhook</a>，任務完成或需要確認時就會自動叫醒 Grok Bot。</p></li>
+          </ol>
+
+          <h3 id="platform-openai-dot">OpenAI Dot</h3>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-platform-openai-dot-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-platform-openai-dot-zh-TW.webp" width="760" height="364" alt="OpenAI Dot 三步驟圖解串接：在 ChatGPT 開啟開發者模式並新增自訂 MCP、填入 Remote MCP 位址與 OAuth，最後在 Harness Relay 同意頁允許連線並測試。" loading="lazy" />
+            </a>
+            <figcaption>在 ChatGPT 帳號加入自訂 MCP 後，OpenAI Dot 會自動繼承授權的工具。</figcaption>
+          </figure>
+          <ol class="doc-steps">
+            <li><p>打開 <code>chatgpt.com</code>，若看不到自訂連接器，先在帳號設定開啟 <b>Developer mode（開發者模式）</b>，再進入 <b>Connectors / Plugins → + Add custom MCP server</b>。</p></li>
+            <li><p>名稱填入 <b>Harness Relay</b>、貼上 <b>Remote MCP 位址</b>（<code>https://…/mcp/external</code>）、驗證選擇 <b>OAuth</b>，勾選確認提示後按下建立。</p></li>
+            <li><p>在 <a href="#connect-approve">Harness Relay 授權頁</a>點選<b>允許連線</b>（建議初次先選<b>唯讀</b>測試 <code>relay_get_attention</code>，順暢後再開放<b>讀寫</b>派發任務）。</p></li>
+          </ol>
+
+          <h3 id="platform-meta-muse">Meta Muse</h3>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-platform-meta-muse-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-platform-meta-muse-zh-TW.webp" width="760" height="364" alt="Meta Muse 三步驟圖解串接：打開 Settings Connectors 或直接請 Muse 建立自訂連接器、貼上 Remote MCP 位址並用 OAuth 2.1 或安全憑證庫個人權杖驗證，最後安全委派工作。" loading="lazy" />
+            </a>
+            <figcaption>Meta Muse 支援 OAuth 2.1 自訂連接器，也可在安全憑證庫中保存一次性個人 Bearer 權杖。</figcaption>
+          </figure>
+          <ol class="doc-steps">
+            <li><p>打開 Meta Muse（網頁、App 或 WhatsApp）前往 <b>Settings → Connectors → Custom connector</b>，或直接在對話中請 Muse 建立自訂遠端 MCP 連接器。</p></li>
+            <li><p>貼上你的 <b>Remote MCP 位址</b>（<code>https://…/mcp/external</code>）並完成 <a href="#connect-approve">OAuth 2.1 授權</a>；若你的 Muse 環境採靜態權杖，可在 Harness Relay 下方建立一次性個人 Bearer 權杖（<code>hrb_…</code>）並存進 Muse 的 <b>Secure Credentials Store</b>。</p></li>
+            <li><p>完成後即可請 Muse 檢視專案狀態或草擬任務規劃，人工核准、寄件匣與專案資料夾分享仍留在 Harness Relay 內。</p></li>
+          </ol>
+
+          <h3 id="connect-approve">在 Harness Relay 確認授權</h3>
+          <p>
+            外部 Bot 發起 OAuth 2.1 登入時，請在已登入的 Harness Relay 瀏覽器檢視授權頁（走共用通道或分流通道、Web UI
+            維持私有時，授權端點會顯示一鍵連結，點開即可回到本機或 Tailnet 的授權畫面）。確認權限範圍與安全邊界後，按
+            <b>允許連線</b>。
+          </p>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-https-5-consent-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-https-5-consent-zh-TW.webp" width="572" height="516" alt="Grok Bot 的 OAuth 2.1 授權畫面，顯示權限範圍選擇、四條永久安全邊界，並以橘框標示「允許連線」按鈕。" loading="lazy" />
+            </a>
+            <figcaption>確認權限與安全邊界後，按下「允許連線」完成串接。</figcaption>
+          </figure>
+        </section>
+
+        <section id="external-bots-webhook" aria-labelledby="external-bots-webhook-title">
+          <h2 id="external-bots-webhook-title">設定主動回推 HTTPS Webhook</h2>
+          <p>
+            單純使用 Remote MCP 時，外部 Bot 只會在你開口詢問時主動查詢。設定<b>主動回推 HTTPS Webhook</b>
+            後，當外部 Bot 啟動的任務完成（<code>task.done</code>）、需要你核准或回覆（<code>task.needs_user</code>）、
+            達到預算上限（<code>task.budget_exceeded</code>）或發生錯誤（<code>task.error</code>）時，Harness Relay
+            會自動送出一筆附帶 HMAC-SHA256 簽章的 HTTPS <code>POST</code> 通知，即時喚醒外部 Bot。
+          </p>
+          <p>
+            預設已勾選<b>本機瀏覽器開在前景時，靜音非緊急 Webhook 推播</b>，當你人就在 Harness Relay 畫面前時不會重複打擾。
+          </p>
+
+          <h3 id="webhook-get-url">取得 HTTPS Webhook 網址</h3>
+          <ul>
+            <li>
+              <b>Grok Bot</b>：在 Grok Bot 的 Webhook Triggers 設定中建立一組入站 HTTPS 觸發器，複製產生的
+              <code>https://…</code> 網址。
+            </li>
+            <li>
+              <b>自訂接收端或自動化工具</b>（n8n、Make、Zapier、Cloudflare Worker 或自架後端）：建立可接收
+              <code>application/json</code> 並回傳 HTTP <code>2xx</code> 的公開 <code>https://</code> POST 端點。
+              系統會拒絕純 <code>http://</code>、<code>localhost</code>、私網 IP、網址內嵌帳密與重導向（SSRF 防護）。
+            </li>
+          </ul>
+
+          <h3 id="webhook-enter">在 Harness Relay 填入網址</h3>
+          <p>有兩種方式可以設定 Webhook 網址：</p>
+          <ol class="doc-steps">
+            <li>
+              <p>
+                <b>建立個人權杖時一併填入</b>：在<b>建立個人權杖（或預先設定 Webhook）</b>填入 Bot 名稱、平台與權限範圍，
+                把網址貼到<b>主動回推 HTTPS Webhook（選填）</b>，然後按<b>建立權杖</b>。
+              </p>
+              <figure class="doc-figure">
+                <a href="../../../assets/media/docs/ext-bots-webhook-1-create-zh-TW.webp">
+                  <img src="../../../assets/media/docs/ext-bots-webhook-1-create-zh-TW.webp" width="720" height="309" alt="「建立個人權杖（或預先設定 Webhook）」表單，橘框標示「主動回推 HTTPS Webhook（選填）」欄位與「建立權杖」按鈕。" loading="lazy" />
+                </a>
+                <figcaption>方式一：建立個人權杖時同步填入 HTTPS Webhook 網址。</figcaption>
+              </figure>
+            </li>
+            <li>
+              <p>
+                <b>為已透過 OAuth 2.1 連線的 Bot 補上或修改</b>：在下方<b>已連線的外部 Bot</b>清單中，點該 Bot 右側的
+                <b>設定 Webhook</b>，貼上 <code>https://…</code> 網址後按<b>儲存 Webhook</b>。（想停用時清空欄位再按儲存即可。）
+              </p>
+              <figure class="doc-figure">
+                <a href="../../../assets/media/docs/ext-bots-webhook-2-edit-zh-TW.webp">
+                  <img src="../../../assets/media/docs/ext-bots-webhook-2-edit-zh-TW.webp" width="720" height="245" alt="已連線的外部 Bot 清單展開「設定 Webhook」編輯框，橘框標示 HTTPS 網址輸入欄與「儲存 Webhook」按鈕。" loading="lazy" />
+                </a>
+                <figcaption>方式二：在已連線的 Bot 列按「設定 Webhook」即可隨時新增或更新網址。</figcaption>
+              </figure>
+            </li>
+          </ol>
+
+          <h3 id="webhook-secret">複製簽章密鑰</h3>
+          <p>
+            只要新增或修改 Webhook 網址，Harness Relay 就會產生一組新的 <b>Webhook 簽章密鑰（HMAC-SHA256）</b>（以
+            <code>whsec_</code> 開頭）並<b>只顯示這一次</b>。請立刻點右側<b>複製</b>，存進你的 Bot 或接收端以便驗證請求來源。
+          </p>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-webhook-3-secret-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-webhook-3-secret-zh-TW.webp" width="720" height="215" alt="一次性憑證顯示框，橘框標示「Webhook 簽章密鑰（HMAC-SHA256）」與右側「複製」按鈕。" loading="lazy" />
+            </a>
+            <figcaption>簽章密鑰只顯示一次，請立刻複製並妥善保存。</figcaption>
+          </figure>
+
+          <h3 id="webhook-test">按下測試推播驗證</h3>
+          <p>
+            在<b>已連線的外部 Bot</b>列上按下<b>測試推播</b>。Harness Relay 會立刻發送一筆已簽章的
+            <code>webhook.test</code> 測試事件（不受前景靜音影響）；接收端回傳 HTTP <code>2xx</code> 時，下方會顯示
+            <b>已送出測試 Webhook。</b>。
+          </p>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-webhook-4-test-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-webhook-4-test-zh-TW.webp" width="720" height="187" alt="已連線的外部 Bot 列顯示已設定的 Webhook 網址，橘框標示「測試推播」按鈕與下方的「已送出測試 Webhook。」確認訊息。" loading="lazy" />
+            </a>
+            <figcaption>按下「測試推播」立即驗證接收端是否正常收到事件。</figcaption>
+          </figure>
+        </section>
+
+        <section id="scenarios" aria-labelledby="scenarios-title">
+          <h2 id="scenarios-title">常見使用場景與工具</h2>
+          <p>
+            完成串接後，外部助理可以不消耗 coding agent 額度秒讀你的工作區與專案進度，也能在權限上限與隔離環境內派發任務或草擬專案計畫：
+          </p>
+          <table class="doc-table">
+            <thead>
+              <tr>
+                <th scope="col">使用場景</th>
+                <th scope="col">使用的 MCP 工具</th>
+                <th scope="col">實際行為</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="keep"><b>通勤掃一眼工作區</b></span></td>
+                <td><code>relay_get_attention</code>、<code>relay_list_projects</code></td>
+                <td>回傳脫敏後的待核准、提問、待送出匣草稿清單與各專案 done/total 進度與深連結，完全不消耗 coding agent 額度。</td>
+              </tr>
+              <tr>
+                <td><span class="keep"><b>查看板並問專案首席</b></span></td>
+                <td><code>relay_get_project</code>、<code>relay_ask_project</code>、<code>relay_get_project_ask</code></td>
+                <td>免費秒讀完整看板（執行緒、依賴、卡住原因、卡片、Ledger）；需要跨執行緒推理時才請專案首席背景作答，不喚醒執行任務。</td>
+              </tr>
+              <tr>
+                <td><span class="keep"><b>臨時獨立小事開單一任務</b></span></td>
+                <td><code>relay_start_task</code>、<code>relay_send_message</code>、<code>relay_stop_task</code></td>
+                <td>不帶 <code>groupId</code> 啟動任務並收進 <b>External Bots</b> 群組；可追問或中止同一助理開的任務，跑完以簽章 <code>task.done</code> webhook 主動回報摘要與連結。</td>
+              </tr>
+              <tr>
+                <td><span class="keep"><b>現有專案加卡與派任務</b></span></td>
+                <td><code>relay_add_project_card</code>、<code>relay_start_task</code>（<code>groupId</code>、<code>purpose</code>）</td>
+                <td>新增 Bot 署名卡片不覆蓋手寫項目；綁定資料夾的專案自動建立獨立 git worktree，權限取外部 Bot 上限與專案權限的較低者。</td>
+              </tr>
+              <tr>
+                <td><span class="keep"><b>從零起新專案擬規劃</b></span></td>
+                <td><code>relay_create_project</code>（<code>planMode: 'review'</code>）、<code>relay_plan_project</code>、<code>relay_post_project_message</code></td>
+                <td>建立帶來源標籤與軟預算上限的專案，請首席在背景擬出 review 模式提案放上看板，等你回電腦拍板才展開執行。</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            <b>Bot 端專屬互動卡片（MCP Apps）</b>：支援 MCP Apps 的 bot 會直接在對話中顯示 Harness Relay 自訂的專案看板、
+            待處理摘要與任務狀態卡片（同步淺／深色並可一鍵回到 Harness Relay 審核），其他 bot 則自動以結構化 JSON 摘要呈現。
+          </p>
+        </section>
+
+        <section id="trouble" aria-labelledby="trouble-title">
+          <h2 id="trouble-title">遇到問題</h2>
+          <p>
+            如果外部 Bot 收到 <code>404</code>，請確認已開啟<b>啟用外部 Bot 串接</b>且通道有正確轉發
+            <code>/mcp/external</code> 與 <code>/.well-known/oauth-*</code>；若<b>測試推播</b>失敗，請確認 Webhook 為公開
+            <code>https://</code> 網址（系統會阻擋私網 IP 與重導向）並回傳 HTTP <code>2xx</code>；任何時候都可在
+            <b>設定 → 進階 → 外部 Bot</b>按<b>撤銷</b>立刻中止某個 Bot 的權杖與推播。
+          </p>
+        </section>
+
+        <p class="doc-next"><a href="../avatars/">下一步 → 瀏覽成員角色與服裝</a></p>
+
+        <details class="doc-advanced">
+          <summary>進階</summary>
+          <section id="webhook-signature" aria-labelledby="webhook-signature-title">
+            <h2 id="webhook-signature-title">Webhook 資料格式與簽章驗證</h2>
+            <p>
+              每筆主動回推請求皆為 <code>Content-Type: application/json</code> 的 HTTPS <code>POST</code>，逾時 10 秒、
+              不跟隨重導向，所有文字欄位皆已先經過密鑰遮蔽處理：
+            </p>
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">標頭</th>
+                  <th scope="col">說明</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>X-Relay-Event</code></th>
+                  <td><code>task.done</code>、<code>task.needs_user</code>、<code>task.budget_exceeded</code>、<code>task.error</code> 或 <code>webhook.test</code></td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>X-Relay-Timestamp</code></th>
+                  <td>簽章當下的 Unix 秒級時間戳記</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>X-Relay-Signature</code></th>
+                  <td><code>sha256={hex}</code> —— 以你的 <code>whsec_…</code> 密鑰對 <code>{X-Relay-Timestamp}.{原始 JSON 本文}</code> 計算的 HMAC-SHA256</td>
+                </tr>
+              </tbody>
+            </table>
+            <p>JSON 本文範例：</p>
+            <div class="cmd">
+              <pre id="cmd-webhook-payload">{
+  "event": "task.needs_user",
+  "timestamp": 1798377600,
+  "conversationId": "c_123456",
+  "title": "整理本週數據摘要",
+  "status": "needs_user",
+  "summary": "Claude Code 正等待你核准執行一項指令。",
+  "url": "https://relay.example.com/#/c/c_123456"
+}</pre>
+              <button class="copy" type="button" data-copy="cmd-webhook-payload" aria-label="複製指令" data-done="已複製">
+                <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+                <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+              </button>
+            </div>
+            <p>
+              接收端驗證方式：用密鑰對 <code>`${timestamp}.${rawBody}`</code> 計算 HMAC-SHA256 並加上
+              <code>sha256=</code> 前綴，以常數時間比對 <code>X-Relay-Signature</code>，並拒絕超過數分鐘的舊時間戳記。
+            </p>
+          </section>
+
+          <section id="security-boundaries" aria-labelledby="security-boundaries-title">
+            <h2 id="security-boundaries-title">安全邊界與隔離保護</h2>
+            <ul>
+              <li><b>可控權限上限（預設「替我核准」）</b>：外部 Bot 預設以<b>替我核准</b>執行（沙盒內允許修改檔案並由首席成員預審日常指令），可下調為<b>允許修改檔案</b>或<b>唯讀</b>（並選配自動拒絕），或經風險確認後開放<b>完全存取</b>；Bot 永遠無法自行拉高上限。</li>
+              <li><b>關鍵操作由你拍板</b>：外部 Bot 無法代為核准指令、送出寄件匣草稿、讀寫密鑰、執行固定／互動指令，也不能修改你手動開啟的對話。</li>
+              <li><b>工作區不混雜</b>：由 Bot 發起的任務自動歸類到獨立的 <b>External Bots</b> 側邊欄群組並標示來源標籤，套用專屬並行上限（1–5）與選填軟預算。</li>
+              <li><b>隨時撤銷</b>：在<b>設定 → 進階 → 外部 Bot</b>點選<b>撤銷</b>，該 Bot 的所有權杖與 Webhook 立即失效。</li>
+            </ul>
+            <p>
+              完整的協定細節、權限範圍與安全不變量，請見
+              <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.zh-TW.md#外部-botclaude-duetgrok-botopenai-dotmeta-muse">GitHub 上的外部 Bot 指南</a>。
+            </p>
+          </section>
+        </details>
+
+        <nav class="doc-pager" aria-label="頁面">
+          <a href="../phone/" rel="prev"><span>上一頁</span><b>在手機上使用</b></a>
+          <a href="../avatars/" rel="next"><span>下一頁</span><b>角色與服裝</b></a>
+        </nav>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-row">
+        <a class="brand" href="../../" aria-label="Harness Relay 首頁">
+          <svg aria-hidden="true"><use href="#i-mark" /></svg>
+          <span>Harness Relay</span>
+        </a>
+        <nav class="footer-links" aria-label="頁尾">
+          <a href="../">文件</a>
+          <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/LICENSE">Sustainable Use License</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

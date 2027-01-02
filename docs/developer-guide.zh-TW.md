@@ -20,7 +20,7 @@
 ```text
 LAWS.bend                  涵蓋 Harness Relay 各子系統的 Bend 2 形式化不變量定律
 PROOF.bend                 對應 LAWS.bend 每一條定律的機械證明（不含 @unsafe 與 ?TODO）
-bend/                      模組化的 Bend 2 模型（permissions、projects、project_share、orchestrator、checks、security、automations、features、generative_ui、focus、durable、budget_auth、ollama、role_guides、install_lifecycle、wsl_setup、custom_acp、avatars、member_pause、cost_optimization、voice_output、desktop_icons、ui_layout、task_map、virtual_office）
+bend/                      模組化的 Bend 2 模型（permissions、projects、project_share、orchestrator、checks、security、automations、features、generative_ui、focus、durable、budget_auth、ollama、open_dry_run、chat_clarify、role_guides、install_lifecycle、wsl_setup、custom_acp、avatars、member_pause、cost_optimization、voice_output、desktop_icons、ui_layout、task_map、external_bots、workspace_ops、coaching、settings_autosave、experience、lead_eval、virtual_office）
 scripts/bend-check.ts      執行 `bend PROOF.bend`（ALL PROOFS CHECK）並將每個 `bend/*.bend` 模組編譯為 `.mjs`
 src/
   shared/types.ts          伺服器與前端共用的型別（以及 PROVIDERS、effortsFor…）
@@ -90,6 +90,7 @@ src/
   shared/sideFollowUp.ts   私下側邊追問（整則回覆或選取文字）：唯讀／拒絕核准限制、啟動條件、主對話隔離、分享頁範圍篩選與討論串比對（伺服器與 UI）
   shared/meeting.ts        會議筆記的純函式：時間（MM:SS）、說話者標籤、逐字稿的行與區段、讀取匯入的逐字稿與上傳檔案驗證／解碼、提醒文字、摘要的標題、範本與選填其他整理需求（伺服器與 UI）
   shared/speechScript.ts   語音輸出的口語腳本與安全關卡純函式：重點閱讀三層分級（`act`/`know`/`detail`）、Markdown 轉口語（程式碼、表格、數學公式、網址、檔案路徑）、機密過濾、語句分段、成員聲線分派與本輪重點／語音簡報整理（於 bend/voice_output.bend 證明）
+  shared/externalBots.ts   外部 Bot（Remote MCP + OAuth 2.1 + 主動回推 Webhook）純函式安全規則、權限上限裁切、工具白名單、並發准入、PKCE/DCR 與 SSRF 驗證（於 bend/external_bots.bend 證明）
   shared/sidebarOrder.ts   側邊欄釘選與拖曳排序純規則：釘選動作（`sidebarPinEffect`）、排序範圍驗證（`sidebarReorderAcceptsItem`）、跨組移動重設排序（`sidebarMoveResetsSortOrder`）、觸控／鍵盤上下移動邊界（`sidebarCanStepMove`）、拖放行為分派（`sidebarDropAction`）、原地槽位重排（`applyReorder`、`reorderByDrop`、`stepReorder`）與釘選／對話家族比較器（於 bend/features.bend 證明）
   shared/wslBridge.ts      Windows 桌面 app 的 WSL2 → Windows loopback 橋接二進位多工分框（`WslBridgeFrameDecoder`、`encodeWslBridgeFrame`）、常數時間權杖比對（`wslBridgeAuthValid`）與形式驗證安全閘門（`wslBridgePortAllowed`、`wslBridgeFallbackAllowed`，於 bend/wsl_setup.bend 證明）
   server/
@@ -101,6 +102,10 @@ src/
     wslHostBridge.ts       WSL2 端經驗證的本機 loopback 橋接（`WslHostBridge`、`wslBridgeCreateConnection`）：優先嘗試 WSL2 本機連線，遇 `ECONNREFUSED` 時自動經由 Windows 桌面端橋接（`desktop/src/wslBridge.ts`）轉送至 Windows 的 `127.0.0.1`（本機模型伺服器、`LlmCostProxy`、`pinnedSend`、Ollama、嵌入模型、語音與本機 HTTP MCP 伺服器）
     app.ts                 createApp()：路由、安全性中介層（Host/Origin、JSON 寫入、登入）、SSE（可用 app.request() 測試）
     auth.ts                已登入的瀏覽器：一次性代碼、session（cookie 與金鑰，只存雜湊）、錯誤代碼的次數限制
+    externalBotsStore.ts   外部 Bot 持久層（`external_bot_*`，schema 116）：雜湊儲存的 Bearer 權杖、OAuth 2.1 DCR 客戶端、一次性 PKCE S256 授權碼與同意請求，以及存於 SecretStore 的 Webhook HMAC 簽章密鑰
+    externalBotWebhooks.ts 外部 Bot 主動回推 HTTPS Webhook 派送器：強制 SSRF DNS 鎖定（`oauth/net.ts`）、機密遮蔽、HMAC-SHA256 簽章與瀏覽器在前景時靜音非緊急推播
+    externalMcp.ts         預設關閉的外部 Bot Streamable HTTP MCP（`/mcp/external`）與 OAuth 2.1 探索／註冊／授權／換證端點，供 Claude Duet、Grok Bot、OpenAI Dot 與 Meta Muse 串接
+    externalBotApps.ts     提供給外部 Bot 的自包含 SEP-1865 MCP Apps（`ui://harness-relay/*.html`）互動式 HTML 卡片，透過 `resources/list` 與 `resources/read` 傳送
     push.ts                推播通知：瀏覽器的訂閱、VAPID 金鑰（RFC 8292）、訊息加密（RFC 8291）、送到推播服務
     alerts.ts              在 agent 回覆完或需要使用者時通知已訂閱的瀏覽器，瀏覽器的頁面在前景時先保留
     inbox.ts               通知收件匣（側邊欄的鈴鐺）：團隊給的每一則通知都記在資料庫（notifications），依推播的同一條規則判斷
@@ -418,7 +423,7 @@ src/
                            CustomAcpSettings（設定 → 成員 → 自訂 ACP harness：自動化檢查、阻擋與警告顯示、一鍵寄信回報、已連接清單）、
                            SessionsSettings（設定 → 進階 → 成員的工作紀錄）、
                            SharesSettings（設定 → 進階 → 分享的對話）、ShareDialog（複製或分享對話）、ProjectShareDialog（將專案複製為 Markdown 或分享成多頁 secret gist）、
-                           SignIn（登入頁）、BrowsersSettings（已登入的瀏覽器）、HomeScreenGuide 與 PhonePairing（設定 → 通知 → 在其他裝置打開）、
+                           SignIn（登入頁）、BrowsersSettings（已登入的瀏覽器）、ExternalBotsSettings（設定 → 進階 → 外部 Bot：Remote MCP、OAuth 2.1、個人權杖與 Webhook）、ExternalBotConsent（已登入瀏覽器的 OAuth 2.1 授權同意頁）、HomeScreenGuide 與 PhonePairing（設定 → 通知 → 在其他裝置打開）、
                            NotificationsSettings（設定 → 通知）、
                            InboxButton（側邊欄收合按鈕旁的鈴鐺）、InboxDialog（它打開的通知收件匣，主動提議探索的提議在通知上方）、
                            GhHelp（GitHub CLI 沒安裝時直連設定 → 工具 → 常用 App → GitHub 安裝與登入，已安裝但沒登入時直接在對話框登入它）、LoginLinks（登入的連結與代碼，在那裡與設定頁共用）、
@@ -1187,6 +1192,15 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/conversations/:id/meeting/import` | `{ text, title? }` → `{ meeting }`：匯入貼上或上傳的純文字、VTT 或 SRT 逐字稿（上限 512 KB，拒絕含 NUL 位元組的內容） |
 | `POST /api/conversations/:id/meeting/summarize` | `{ runner?, template?, instructions?, elapsedMs? }` → `{ meeting }`：結束進行中錄音、重設提示游標並觸發摘要回合（`runner: 'lead'` 僅執行首席成員，對話還沒有團隊時給它一人的團隊：首席 agent 的 CLI、帳號、模型與推理強度，以它的 CLI 命名，不先設計團隊：`Orchestrator.leadAlone()`，執行開始時才成為團隊，`soleMember`；設計等待確認、對話忙碌或首席 agent 現在無法執行時不給，摘要照全團隊的方式送出；`'team'` 由全團隊協作；`template`：`auto`（預設，自動偵測：格式交給成員決定）、`onepage`、`decisions` 或 `client`，沒給或其他值都當成 `auto`：`meetingSummaryTemplate()`；選填的 `instructions` 字串由 `meetingSummaryInstructions()` 正規化並限制在 `MEETING_LIMITS.maxSummaryInstructionsChars` 字元內） |
 | `DELETE /api/conversations/:id/meeting` | → `{ meeting }`：清除逐字稿段落與速記並重設回 `'prep'` |
+| `GET /api/external-bots` | → `ExternalBotsView`：外部 Bot 設定、推導出的端點（`localMcpUrl`、`mcpUrl`、`oauthMetadataUrl`）、已連線客戶端與進行中的 bot 執行數 |
+| `PUT /api/external-bots` | 部分 `ExternalBotsSettings`（選填 `confirmFullAccess: true`）→ `ExternalBotsView`：更新選用 Remote MCP 開關、`publicOrigin`、`maxPermission`（`'read-only' \| 'edit' \| 'auto' \| 'full'`，預設 `'auto'` 替我核准；調升至 `'full'` 需 `confirmFullAccess: true`）、`approvals`（`read-only`/`edit` 的 `'ask' \| 'deny'`）、`maxConcurrentRuns`、`defaultBudgetUsd`、`groupName` 與瀏覽器在前景時靜默 webhook 的設定 |
+| `POST /api/external-bots/tokens` | `{ name, preset?, scope, webhookUrl? }` → `ExternalBotCreatedToken`：核發個人 Bearer 權杖（`hrb_…`，SQLite 僅存 SHA-256 雜湊）與選用的 webhook HMAC 密鑰（存於 `SecretStore`），僅顯示一次 |
+| `PATCH /api/external-bots/clients/:id` | `{ name?, scope?, webhookUrl?, rotateWebhookSecret? }` → `{ client, webhookSecret? }`：更新外部 Bot 客戶端或輪替 webhook 密鑰 |
+| `POST /api/external-bots/clients/:id/webhook/test` | → `{ ok: true, status }`（失敗時回 400）：對該客戶端設定的 HTTPS webhook 送出簽章測試（忽略前景靜默設定） |
+| `DELETE /api/external-bots/clients/:id` | → `{ ok: true }`：立即撤銷已連線的外部 Bot 客戶端與其所有權杖 |
+| `GET /api/external-bots/oauth/pending/:requestId` | → `ExternalBotConsentView`：供已登入瀏覽器授權確認頁檢視待決的 OAuth 2.1 授權請求 |
+| `POST /api/external-bots/oauth/pending/:requestId/decision` | `{ approve: boolean, scope? }` → `{ redirectUrl }`：核准（核發單次使用 PKCE S256 授權碼）或拒絕 OAuth 2.1 授權請求 |
+| `GET /.well-known/oauth-protected-resource`、`GET /.well-known/oauth-authorization-server`、`POST /mcp/external/oauth/register`、`GET /mcp/external/oauth/authorize`、`POST /mcp/external/oauth/token`、`POST /mcp/external` | 選用的 OAuth 2.1（RFC 9728／8414／7591 與 PKCE S256）與 Streamable HTTP Remote MCP 端點（未啟用時在 Host 檢查前即一律回傳 404；Host 受 loopback、`RELAY_ALLOWED_HOSTS` 與 `publicOrigin` 白名單檢查） |
 
 建立對話與傳送訊息可附上 `requestId`（隨機 32 位小寫十六進位字元）。同一路徑用相同 ID 與內容重試，回傳原對話或原本的 `queued` 結果。不同內容使用同一 ID 會收到 409。
 
@@ -1804,6 +1818,8 @@ npx vitest test/store.test.ts
 - `test/concurrency-audit-regressions.test.ts`：涵蓋並行與狀態機稽核修復項目的回歸測試：耐用計時器 claim generation 單調遞增與僅於實際提交時記錄 `timer_fired`（M2 MC-1／MC-2／CR-D-4）、`wakesInARow` 不受排程／webhook／建議訊息重置（M3 MC-5）、對話移出或刪除時清除 `HELD_SENDING` 訊息並解決未決 `expect_reply`（M3 MC-4／CR-D-6）、`HELD_REVIEW -> HELD_SENDING` 轉換執行環檢查（M3 MC-2）、SQLite `transaction()` 回滾保留原始例外（M1 CR-D-1）、`createRun()` 同交易原子寫入起始 `resume` 檢查點（M1 MC-2），以及 `startConfirmed()` 遵守 Stop hold（M1 CR-D-4）。
 - `test/perf-ram-regression.test.ts`：執行期效能與記憶體回歸測試套件，涵蓋 SQLite WAL／索引 pragma 與 prepared statement 快取、`Store` 有界 LRU 快取、零載入（zero-hydration）查詢、串流增量寫入、串流搜尋、用量查詢不強制刷寫無關對話、`DiarizationService` 串流 WAV 組裝、`BlockPatchStore` 與 `LlmCostProxy` 超過 5 MiB SSE 記憶體上限、`WorkspaceIndexRegistry` 閒置 TTL、`NativeSetupService` LRU 上限、`FrameDecoder` 線性分框、HTTP 附件串流，以及前端委派監聽器與有界快取。
 - `test/regression-suite.test.ts`：驗證集中回歸測試清單與執行器（`scripts/regression-tests.ts`），自動偵測 `test/` 下任何新增但尚未登錄的安全、安全閘門、效能、線性時間或回歸測試檔，並確認 `.github/workflows/ci.yml` 的 `regression` job 不受門檻略過且納入 `CI passed`。
+- `test/external-bots.test.ts`：選用外部 Bot（Remote MCP + OAuth 2.1）的離線單元與 HTTP 整合測試，涵蓋預設關閉 404 fail-closed、DNS-rebinding Host 白名單、OAuth 2.1 探索／DCR／PKCE S256／授權碼單次重放拒絕、個人 Bearer 權杖 SHA-256 雜湊與即時撤銷、範圍白名單與禁止動作拒絕、預設替我核准（`auto`）與明確確認開放 `full` 的權限上限檢查、`approvals: 'deny'` 策略、bot 對話所有權隔離、多根目錄專案繼承與更新鎖拒絕、Tailscale Funnel 分流交接與私密 UI 連結、密鑰遮罩，以及 SSRF 檢查、瀏覽器前景靜默與重複核准通知合併的 HMAC-SHA256 外送 webhook。
+- `test/orchestrator-external-bots.test.ts`：外部 Bot 的真實 `Orchestrator` 執行期整合測試，涵蓋 `externalBot: true` 回合上的替我核准預審、人類已核准 `conv.allowRules` 與自主預算歸屬、平行模式重複核准通知合併，以及即時 `maxPermission`／`approvals` 降級夾制在排隊追問、受保護資料夾、耐用重啟階段（`planning`／`checks`／`lead_review`）與 `usage_reset` 計時器上的持續生效。
 
 接下來適合補上的：
 

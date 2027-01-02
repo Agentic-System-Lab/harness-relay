@@ -322,8 +322,11 @@ export function isAutonomousBudgetRun(run: {
   autoFix?: number | boolean;
   projectWake?: boolean;
   watchedJobWake?: boolean;
+  externalBot?: boolean;
 }): boolean {
-  return Boolean(run.autonomous || run.unattended || run.refuseApprovals || run.autoFix || run.projectWake || run.watchedJobWake);
+  return Boolean(
+    run.autonomous || run.unattended || run.refuseApprovals || run.autoFix || run.projectWake || run.watchedJobWake || run.externalBot,
+  );
 }
 
 /**
@@ -336,9 +339,12 @@ export function isAutonomousBudgetRun(run: {
  * - FALSE for interactive continuations with no `unattended` or `refuseApprovals` provenance:
  *   - interactive teammate cross-thread project wakes (`projectWake`, already privilege-gated by
  *     `wakePermissionCeiling`),
- *   - user-watched background job wakes (`watchedJobWake`, jobs started during an attended turn), and
- *   - interactive team-check automatic fixes (`autoFix`, only scheduled from attended runs).
- *   All three remain budget-bounded by `isAutonomousBudgetRun()` and their own consecutive-wake/fix caps.
+ *   - user-watched background job wakes (`watchedJobWake`, jobs started during an attended turn),
+ *   - interactive team-check automatic fixes (`autoFix`, only scheduled from attended runs), and
+ *   - authenticated external-bot tasks (`externalBot`, clamped to the user's configured `maxPermission`
+ *     ceiling by `clampExternalBotPermission` / `externalBotSendPermissionAllowed` and live ceiling checks,
+ *     so Approve-for-me and human-granted sandboxed `conv.allowRules` work without manual-ask spam).
+ *   All four remain budget-bounded by `isAutonomousBudgetRun()` and their own caps.
  * Mirrors `is_unattended_run` in `bend/permissions.bend`.
  */
 export function isUnattendedRun(run: {
@@ -348,9 +354,10 @@ export function isUnattendedRun(run: {
   autoFix?: number | boolean;
   projectWake?: boolean;
   watchedJobWake?: boolean;
+  externalBot?: boolean;
 }): boolean {
   if (run.unattended || run.refuseApprovals) return true;
-  if (run.projectWake || run.watchedJobWake || run.autoFix) return false;
+  if (run.projectWake || run.watchedJobWake || run.autoFix || run.externalBot) return false;
   return Boolean(run.autonomous);
 }
 
@@ -5277,6 +5284,8 @@ export interface ChatMessage {
   checks?: ChecksResult;
   /** A user message sent while the team was replying: it waited in the queue for a later turn. */
   queued?: boolean;
+  /** True when this user message originated from a connected external bot (Remote MCP), preserving bot provenance across queuing/steering. */
+  externalBot?: boolean;
   /** The initiating message for this stage of a team's answer. */
   usageQuestionId?: string;
   /** System 1 decision model evaluations attached to this message's execution stage. */
@@ -5761,6 +5770,7 @@ export interface RunResume {
   autonomous?: boolean;
   projectWake?: boolean;
   watchedJobWake?: boolean;
+  externalBot?: boolean;
   forcedReadOnly?: boolean;
   scheduledQueueOnly?: boolean;
   fixChecks?: string;
@@ -5812,13 +5822,14 @@ export interface DurableCheckpoint {
   resume?: RunResume;
   tracking?: TrackedRun;
   signalId?: string;
-  /** The team the lead agent designed answers once the run ends (`startConfirmed()`), keeping its unattended/autonomous/read-only flags. */
+  /** The team the lead agent designed answers once the run ends (`startConfirmed()`), keeping its unattended/autonomous/read-only/bot flags. */
   answerNext?: {
     refuseApprovals: boolean;
     unattended?: string;
     autonomous?: boolean;
     projectWake?: boolean;
     watchedJobWake?: boolean;
+    externalBot?: boolean;
     forcedReadOnly?: boolean;
     userRequested?: boolean;
   };
@@ -5827,7 +5838,7 @@ export interface DurableCheckpoint {
   /** Unattended provenance recorded at run end so dependency-released project openings inherit it across restarts. */
   unattendedEnd?: { unattended: string; refuseApprovals?: boolean };
   /** The team checks' fix the run's end starts (`startAutoFix()`). */
-  autoFixNext?: { messageId: string; agentId: string; attempt: number };
+  autoFixNext?: { messageId: string; agentId: string; attempt: number; externalBot?: boolean };
   /**
    * The run is over, and hands what comes next (`answerNext`, `autoFixNext`, its queue) to the run its end starts: its
    * record stays `running` until that run's record exists, which ends it with this (`replacedRunStatus()`), or until
@@ -5852,6 +5863,7 @@ export interface DurableCheckpoint {
     refuseApprovals?: boolean;
     unattended?: string;
     autonomous?: boolean;
+    externalBot?: boolean;
     projectWake?: boolean;
     watchedJobWake?: boolean;
     forcedReadOnly?: boolean;
@@ -5873,6 +5885,7 @@ export interface DurableCheckpoint {
     refuseApprovals?: boolean;
     unattended?: string;
     autonomous?: boolean;
+    externalBot?: boolean;
     projectWake?: boolean;
     watchedJobWake?: boolean;
     forcedReadOnly?: boolean;
@@ -5889,6 +5902,7 @@ export interface DurableCheckpoint {
     refuseApprovals?: boolean;
     unattended?: string;
     autonomous?: boolean;
+    externalBot?: boolean;
     projectWake?: boolean;
     watchedJobWake?: boolean;
     forcedReadOnly?: boolean;
@@ -6153,6 +6167,8 @@ export interface Conversation {
    * Stored outside `messages` so they never enter the main conversation or become visible to other members.
    */
   sideFollowUps?: SideFollowUpThread[];
+  /** Present when this conversation was started by a connected external bot (Remote MCP). */
+  botSource?: ExternalBotSource;
 }
 
 export type SideFollowUpKind = 'message' | 'selection';
@@ -6335,6 +6351,8 @@ export interface ConversationSummary {
     /** The last check of something it waits for failed. */
     watchError?: boolean;
   };
+  /** Present when this conversation was started by a connected external bot (Remote MCP). */
+  botSource?: ExternalBotSource;
 }
 
 /**
@@ -6374,6 +6392,8 @@ export interface ConversationGroup {
   keptTechDepth?: TechDepth;
   /** The cumulative soft spending limit it had as a project, offered again when it is made one. */
   keptBudget?: BudgetLimit;
+  /** External bot client that created this project (`conversation_groups.bot_source`), if any. */
+  botSource?: ExternalBotSource;
 }
 
 /** What kind of item a reference in the sidebar's Pinned section points to. */
@@ -10818,6 +10838,103 @@ export interface OpenDryRunResult {
   error?: string;
   /** Epoch milliseconds when the dry run finished. */
   checkedAt: number;
+}
+
+// --- External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks) -----------------------------------------
+
+export const EXTERNAL_BOT_SCOPES = ['read', 'write'] as const;
+export type ExternalBotScope = (typeof EXTERNAL_BOT_SCOPES)[number];
+
+/**
+ * Configurable permission ceiling for external bots (`read-only` < `edit` < `auto` < `full`).
+ * Defaults to `'auto'` ("Approve for me": sandboxed edits + lead-member pre-review); `'full'` requires
+ * explicit user opt-in confirmation in Settings.
+ */
+export const EXTERNAL_BOT_MAX_PERMISSIONS = ['read-only', 'edit', 'auto', 'full'] as const;
+export type ExternalBotMaxPermission = (typeof EXTERNAL_BOT_MAX_PERMISSIONS)[number];
+
+/** What happens to actions beyond permission for bot tasks when running in `read-only` or `edit` (not `auto`). */
+export const EXTERNAL_BOT_APPROVAL_POLICIES = ['ask', 'deny'] as const;
+export type ExternalBotApprovalPolicy = (typeof EXTERNAL_BOT_APPROVAL_POLICIES)[number];
+
+export const EXTERNAL_BOT_PRESETS = ['claude-duet', 'grok-bot', 'openai-dot', 'meta-muse', 'custom'] as const;
+export type ExternalBotPreset = (typeof EXTERNAL_BOT_PRESETS)[number];
+
+/** Provenance stored on conversations started by a connected external bot. */
+export interface ExternalBotSource {
+  clientId: string;
+  name: string;
+  preset?: ExternalBotPreset;
+}
+
+/** Persistent settings for External Bots (`app_settings` key `external_bots_settings`). Default disabled. */
+export interface ExternalBotsSettings {
+  enabled: boolean;
+  /** Optional public HTTPS base URL where `/mcp/external` and OAuth discovery are reachable (e.g. Tailscale Funnel or Cloudflare Tunnel). */
+  publicOrigin?: string;
+  /** Permission ceiling for bot-started tasks (defaults to `'auto'` = Approve for me; `'full'` requires explicit confirmation). */
+  maxPermission: ExternalBotMaxPermission;
+  /** Approval behavior for actions beyond permission in `read-only`/`edit` tasks (`'ask'` = wait in UI, `'deny'` = refuse automatically). */
+  approvals: ExternalBotApprovalPolicy;
+  /** Maximum simultaneous active runs started by external bots (also subject to global `RunAdmissionGate`). */
+  maxConcurrentRuns: number;
+  /** Default per-conversation soft USD budget limit applied to bot-started conversations (`undefined` = none). */
+  defaultBudgetUsd?: number;
+  /** Sidebar group name where external-bot conversations are placed so they never crowd user chats. */
+  groupName: string;
+  /** Suppress non-urgent outbound webhook deliveries while a Harness Relay browser tab is in front. */
+  quietWhenBrowserActive: boolean;
+}
+
+/** Safe client view returned to Settings UI (never contains tokens or webhook signing secrets). */
+export interface ExternalBotClientView {
+  id: string;
+  name: string;
+  preset: ExternalBotPreset;
+  scope: ExternalBotScope;
+  redirectUris: string[];
+  webhookUrl?: string;
+  hasWebhookSecret: boolean;
+  tokenCount: number;
+  createdAt: number;
+  lastUsedAt?: number;
+  revokedAt?: number;
+}
+
+/** Full Settings view returned by `GET /api/external-bots`. */
+export interface ExternalBotsView {
+  settings: ExternalBotsSettings;
+  /** Local loopback MCP URL for testing or reverse-proxy wiring. */
+  localMcpUrl: string;
+  /** Public MCP URL derived from `settings.publicOrigin`, active shared HTTPS tunnel, or Tailscale address. */
+  mcpUrl: string;
+  /** OAuth 2.1 Protected Resource Metadata URL (`/.well-known/oauth-protected-resource`). */
+  oauthMetadataUrl: string;
+  /** Active shared public HTTPS tunnel URL when `ChannelTunnelService` is running (shared with Inbound Channels). */
+  sharedTunnelUrl?: string;
+  /** Active shared public HTTPS tunnel provider (`cloudflared` or `tailscale`). */
+  sharedTunnelProvider?: ChannelTunnelProvider;
+  clients: ExternalBotClientView[];
+  activeBotRuns: number;
+}
+
+/** Response from `POST /api/external-bots/tokens` (bearer token and optional webhook secret shown once). */
+export interface ExternalBotCreatedToken {
+  client: ExternalBotClientView;
+  token: string;
+  webhookSecret?: string;
+}
+
+/** Details rendered on the signed-in browser's OAuth 2.1 consent view (`#/external-bot-consent/<requestId>`). */
+export interface ExternalBotConsentView {
+  requestId: string;
+  clientId: string;
+  clientName: string;
+  preset: ExternalBotPreset;
+  scope: ExternalBotScope;
+  redirectOrigin: string;
+  maxPermission: ExternalBotMaxPermission;
+  expiresAt: number;
 }
 
 /** Universal Action Guard safety tier: only tightens `read` < `act` < `send`, never weakens. */

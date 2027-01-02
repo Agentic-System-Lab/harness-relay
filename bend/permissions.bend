@@ -413,18 +413,26 @@ def unattended_turn_permission(member_perm: Permission, unattended: Bool, edit_a
 
 # Autonomous budget predicate (`isAutonomousBudgetRun()` in src/shared/types.ts / `Orchestrator.isAutonomousRun()`):
 # ANY autonomous run (schedules, `refuseApprovals` / `autoExplore`, `autoFix`, background job wakes,
-# or teammate `!byUser` cross-thread project wakes) is bounded by the rolling-24h autonomous budget safety net.
+# teammate `!byUser` cross-thread project wakes, or authenticated external-bot runs) is bounded by
+# the rolling-24h autonomous budget safety net.
 def is_autonomous_budget_run(
   autonomous: Bool,
   unattended: Bool,
   refuse_approvals: Bool,
   auto_fix: Bool,
   project_wake: Bool,
-  watched_job_wake: Bool
+  watched_job_wake: Bool,
+  external_bot: Bool
 ) -> Bool:
   Bool.or(
     autonomous,
-    Bool.or(unattended, Bool.or(refuse_approvals, Bool.or(auto_fix, Bool.or(project_wake, watched_job_wake))))
+    Bool.or(
+      unattended,
+      Bool.or(
+        refuse_approvals,
+        Bool.or(auto_fix, Bool.or(project_wake, Bool.or(watched_job_wake, external_bot)))
+      )
+    )
   )
 
 # Unattended permission/approval hardening predicate (`isUnattendedRun()` in src/shared/types.ts /
@@ -434,22 +442,29 @@ def is_autonomous_budget_run(
 # unsandboxed Full, never Approve-for-me, never always-allow bypass).
 # Interactive continuations with no `unattended` or `refuse_approvals` provenance — interactive teammate
 # cross-thread project wakes (`project_wake`, already privilege-gated by `wake_permission_allowed`),
-# user-watched background job wakes (`watched_job_wake`, jobs started during an attended turn), and
-# interactive team-check automatic fixes (`auto_fix`, only scheduled from attended runs) — keep the
-# configured permission and member state while remaining budget-bounded by `is_autonomous_budget_run`.
+# user-watched background job wakes (`watched_job_wake`, jobs started during an attended turn),
+# interactive team-check automatic fixes (`auto_fix`, only scheduled from attended runs), and
+# authenticated external-bot tasks (`external_bot`, clamped to the user's configured `maxPermission`
+# ceiling via `clamp_permission` / `send_permission_allowed` and live turn checks) —
+# keep Approve-for-me and human-granted sandboxed `allowRules` while remaining budget-bounded by
+# `is_autonomous_budget_run`.
 def is_unattended_run(
   autonomous: Bool,
   unattended: Bool,
   refuse_approvals: Bool,
   auto_fix: Bool,
   project_wake: Bool,
-  watched_job_wake: Bool
+  watched_job_wake: Bool,
+  external_bot: Bool
 ) -> Bool:
   Bool.or(
     unattended,
     Bool.or(
       refuse_approvals,
-      Bool.and(autonomous, Bool.not(Bool.or(project_wake, Bool.or(watched_job_wake, auto_fix))))
+      Bool.and(
+        autonomous,
+        Bool.not(Bool.or(project_wake, Bool.or(watched_job_wake, Bool.or(auto_fix, external_bot))))
+      )
     )
   )
 

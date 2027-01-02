@@ -13,6 +13,7 @@ import {
   splitLedgerBlocks,
   truncateRedactedLedgerText,
 } from '../shared/projectLedger';
+import { clampExternalBotPermission, externalBotNeedsUserEmitAllowed, externalBotRunEndWebhookAllowed } from '../shared/externalBots';
 import {
   canCreateProjectLink,
   crossProjectLinkAllowsIntent,
@@ -303,6 +304,7 @@ import {
   type ApiBackend,
   pendingPlan,
   permissionAbove,
+  permissionLevel,
   planSavable,
   providerLabel,
   providerShortName,
@@ -1128,7 +1130,7 @@ interface Run {
   /** Relay itself asked for that fix (`CheckList.autoFix`): which automatic fix in a row this run is. */
   autoFix?: number;
   /** The team checks did not pass and fix themselves: the fix to start once this run ends (`startAutoFix`). */
-  autoFixNext?: { messageId: string; agentId: string; attempt: number };
+  autoFixNext?: { messageId: string; agentId: string; attempt: number; externalBot?: boolean };
   /** Steering: the members whose running turn can take a message now (`RunOptions.onSteer`), by agent id. */
   steers?: Map<string, TurnSteer>;
   /** The members of the parallel round under way: a message is steered into all of them, or none. */
@@ -1157,6 +1159,10 @@ interface Run {
   needAtStart?: AlertKind;
   /** Index in `conv.messages` where this run's agent replies begin (`conv.messages.slice(replyStart)`). */
   replyStart: number;
+  /** True when this run was initiated by a connected external bot (Remote MCP). */
+  externalBot?: boolean;
+  /** True once a `task.needs_user` approval webhook has been emitted for the current active wait (coalesces repeats). */
+  notifiedApprovalWait?: boolean;
   /** The signal that started it (`durable_signals`): settled, or tried again, once the run ends. */
   signalId?: string;
   /**
@@ -1323,6 +1329,8 @@ interface StartOptions {
   wakeRetryAttempt?: number;
   /** Explicitly carried `userRequested` provenance (e.g. via `answerNext`). */
   userRequested?: boolean;
+  /** True when started through the External Bot Remote MCP endpoint. */
+  externalBot?: boolean;
   /**
    * A member's turn taken again once its plan's usage limit reset (`makeUpTurn()`, `Run.madeUp`), with the message its
    * failed reply answered (`question`, none when it answered none): the run posts nothing of its own, so it answers that
@@ -1377,6 +1385,7 @@ function takenAlike(a: DurableTimerRecord, b: DurableTimerRecord, questionOf: (t
     t.payload.refuseApprovals === true,
     t.payload.unattended ?? null,
     t.payload.autonomous === true,
+    t.payload.externalBot === true,
     t.payload.projectWake === true,
     t.payload.watchedJobWake === true,
     t.payload.autoFix ?? null,
@@ -1478,7 +1487,7 @@ type ScheduledEvent = Pick<ChatMessage, 'event' | 'eventSource' | 'job'>;
  * fix, an agent-initiated project wake, or a lead-written exploration prompt). One of these reaching a
  * run says they are here.
  */
-export const byUser = (m: ChatMessage): boolean => !m.scheduled && !relayMade(m);
+export const byUser = (m: ChatMessage): boolean => !m.scheduled && !relayMade(m) && !m.externalBot;
 
 /**
  * Whether a message may go with a skill the user picked (`/name`, `Orchestrator.send()`), which is for one
@@ -2223,6 +2232,77 @@ export class Orchestrator {
   private runs = new Map<string, Run>();
   /** Global run concurrency admission gate with human-wait seat yielding (P2 B12). */
   readonly admission = new RunAdmissionGate();
+  private readonly externalBotListeners = new Set<
+    (ev: {
+      clientId: string;
+      conversationId: string;
+      title: string;
+      status: 'done' | 'needs_user' | 'error' | 'budget_exceeded';
+      summary: string;
+      urgent: boolean;
+    }) => void
+  >();
+  private readonly reservedExternalBotRuns = new Set<string>();
+
+  /** Subscribes to run completion / needs-user / budget transitions on external-bot conversations (for outbound webhooks). */
+  onExternalBotEvent(
+    fn: (ev: {
+      clientId: string;
+      conversationId: string;
+      title: string;
+      status: 'done' | 'needs_user' | 'error' | 'budget_exceeded';
+      summary: string;
+      urgent: boolean;
+    }) => void,
+  ): () => void {
+    this.externalBotListeners.add(fn);
+    return () => this.externalBotListeners.delete(fn);
+  }
+
+  private emitExternalBotEvent(
+    conv: Conversation,
+    status: 'done' | 'needs_user' | 'error' | 'budget_exceeded',
+    summary: string,
+    urgent: boolean,
+  ): void {
+    if (!conv.botSource || this.externalBotListeners.size === 0 || this.closing || this.deleting.has(conv.id)) return;
+    const payload = {
+      clientId: conv.botSource.clientId,
+      conversationId: conv.id,
+      title: conv.title,
+      status,
+      summary: summary.slice(0, 600),
+      urgent,
+    };
+    for (const fn of this.externalBotListeners) {
+      try {
+        fn(payload);
+      } catch {
+        /* listener handles its own async errors */
+      }
+    }
+  }
+
+  /** Number of currently active or synchronously reserved runs started by external bots. */
+  activeExternalBotRuns(): number {
+    const ids = new Set<string>(this.reservedExternalBotRuns);
+    for (const [id, r] of this.runs) if (r.externalBot) ids.add(id);
+    return ids.size;
+  }
+
+  /** Synchronously reserves an external-bot concurrency slot before async `send()` setup to prevent TOCTOU races. */
+  reserveExternalBotSlot(convId: string, maxConcurrent: number): boolean {
+    if (this.reservedExternalBotRuns.has(convId)) return true;
+    const r = this.runs.get(convId);
+    if (r?.externalBot) return true;
+    if (this.activeExternalBotRuns() >= maxConcurrent) return false;
+    this.reservedExternalBotRuns.add(convId);
+    return true;
+  }
+
+  releaseExternalBotSlot(convId: string): void {
+    this.reservedExternalBotRuns.delete(convId);
+  }
   /** Conversations in the post-run cleanup window (`afterRunEnd` + `trace`) after `runs.delete`, kept pinned in `Store.cache`. */
   private finishing = new Set<string>();
   /**
@@ -5679,6 +5759,7 @@ export class Orchestrator {
       skill: oneRequest,
       skills: requests,
       by,
+      externalBot,
     }: {
       /**
        * Who sends it, for the user's Stop (`stopGate()`): Harness Relay itself (`'relay'`: a project's planned first
@@ -5705,6 +5786,8 @@ export class Orchestrator {
        * the lead member designs the team for them and says which (`severalSkills()`), also with a team set by hand.
        */
       skills?: SkillRequest[];
+      /** True when sent through the External Bot Remote MCP endpoint. */
+      externalBot?: boolean;
     } = {},
   ): Promise<{ queued: boolean }> {
     const text = rawText.trim();
@@ -5715,7 +5798,7 @@ export class Orchestrator {
     // User-approved project plan/adjustment openings (`openPlannedChat()`) are interactive project work unless
     // released by an unattended upstream run; any other `by: 'relay'` call (e.g. `autoExplore`) fails closed as autonomous.
     const isProjectPlanOpening = Boolean(projectOpening && this.store.taskGroupOf(convId));
-    const autonomousSend = Boolean(unattended || refuseApprovals || (by === 'relay' && !isProjectPlanOpening));
+    const autonomousSend = Boolean(unattended || refuseApprovals || externalBot || (by === 'relay' && !isProjectPlanOpening));
     // Soft budget hierarchy check before any side effect (stopping a run, posting or queuing a message).
     const preBudgetHit = this.checkBudgetHit(found, {
       ...(unattended ? { scheduleSourceId: unattended } : {}),
@@ -5727,7 +5810,8 @@ export class Orchestrator {
     }
     // The user's act, as their request reached the server, for their Stop (`stopGate()`), refused before anything of it
     // is done when a Stop they pressed came after it (`refuseOutdated()`): it stops nothing, then, and asks nothing.
-    let act = by === 'relay' ? undefined : (by ?? this.userAct(convId));
+    // External-bot sends never synthesize a human act, so they cannot clear a human's Stop hold.
+    let act = by === 'relay' || externalBot ? undefined : (by ?? this.userAct(convId));
     this.refuseOutdated(convId, act);
     // Stop and ask this instead (the tray's Stop and send now): a Stop the user pressed, counted as the chat's Stop is,
     // whether or not anything still goes, once for all the attempts of its request (`countStop()`), so that it calls off
@@ -5831,10 +5915,10 @@ export class Orchestrator {
       if (content && this.queues(found)) {
         // Steering: into the running turns when they can take it (`steerOrQueue`); else, as before, the queue.
         if (found.settings.steer || this.steering.has(convId)) {
-          const sent = await this.steerOrQueue(found, text, uploads, request, act);
+          const sent = await this.steerOrQueue(found, text, uploads, request, act, externalBot);
           if (sent) return sent;
         } else {
-          this.enqueue(found, text, uploads, { request, act });
+          this.enqueue(found, text, uploads, { request, act, ...(externalBot ? { externalBot: true } : {}) });
           return { queued: true };
         }
       }
@@ -5895,6 +5979,7 @@ export class Orchestrator {
           ...(uiReply ? { uiReply } : {}),
           ...(cardAnswer ? { cardAnswer: true } : {}),
           ...(source ? { followUp: source } : {}),
+          ...(externalBot ? { externalBot: true } : {}),
         });
       } catch (err) {
         removeAttachments(conv.id, files);
@@ -5918,6 +6003,7 @@ export class Orchestrator {
     uploads: AttachmentUpload[] | undefined,
     request: TaskRequest | undefined,
     act: Act | undefined,
+    externalBot?: boolean,
   ): Promise<{ queued: boolean } | undefined> {
     // The run it was sent into: one the user stops while the message is being sent keeps it in the queue.
     const into = this.runs.get(conv.id);
@@ -5931,13 +6017,13 @@ export class Orchestrator {
       // A Stop of the user's that came while it waited: called off, never steered into a run started since.
       this.refuseOutdated(conv.id, act);
       // A message with files waits for a turn: a running turn takes text only.
-      if (!uploads?.length && (await this.steerInto(conv, text, request))) return { queued: false };
+      if (!uploads?.length && (await this.steerInto(conv, text, request, externalBot))) return { queued: false };
       // Stopped meanwhile (a steer can wait seconds for its CLI's answer): it waits in the queue, as a
       // message sent with steering off would, rather than starting a run of its own; but the chat's Stop that came while
       // it was on its way, the user's own, refuses it, for them to send again (`enqueue()`, `refuseOutdated()`).
       const stopped = Boolean(into?.abort.signal.aborted) && !this.deleting.has(conv.id) && !this.closing;
       if (!this.queues(conv) && !stopped) return undefined;
-      this.enqueue(conv, text, uploads, { request, act });
+      this.enqueue(conv, text, uploads, { request, act, ...(externalBot ? { externalBot: true } : {}) });
       return { queued: true };
     } finally {
       done();
@@ -5982,7 +6068,7 @@ export class Orchestrator {
    * turn did not take it gets it with its next turn's messages (it is in the chat, unseen), and when none
    * took it, it waits in the queue (false). Never both, never twice.
    */
-  private async steerInto(conv: Conversation, text: string, request?: TaskRequest): Promise<boolean> {
+  private async steerInto(conv: Conversation, text: string, request?: TaskRequest, externalBot?: boolean): Promise<boolean> {
     const run = this.runs.get(conv.id);
     if (!run) return false;
     const msg: ChatMessage = {
@@ -5992,6 +6078,7 @@ export class Orchestrator {
       parts: [{ type: 'text', text }],
       status: 'done',
       queued: true,
+      ...(externalBot ? { externalBot: true } : {}),
     };
     const targets = this.steerTargets(conv, run, msg);
     if (!targets.length) return false;
@@ -6007,16 +6094,17 @@ export class Orchestrator {
     this.store.saveMessage(conv.id, msg, true, request);
     this.hub.emit(conv.id, { type: 'message', message: msg });
     this.nameAfter(conv, msg);
-    // One of the user's own messages reached the run: they are here (as `deliverBefore` says), and what
-    // the lead agent approved before it is reviewed again in its light.
-    run.refuseApprovals = false;
-    run.unattended = undefined;
-    run.autonomous = undefined;
-    run.projectWake = undefined;
-    run.watchedJobWake = undefined;
     run.reviewed = undefined;
-    this.store.durable.patchCheckpoint(run.durableRunId, { unattendedEnd: null });
-    this.noteHumanInteraction(conv);
+    // Human steering clears unattended/autonomous provenance and records human presence; external-bot steering does not.
+    if (!externalBot) {
+      run.refuseApprovals = false;
+      run.unattended = undefined;
+      run.autonomous = undefined;
+      run.projectWake = undefined;
+      run.watchedJobWake = undefined;
+      this.store.durable.patchCheckpoint(run.durableRunId, { unattendedEnd: null });
+      this.noteHumanInteraction(conv);
+    }
     return true;
   }
 
@@ -8807,6 +8895,7 @@ export class Orchestrator {
       job,
       act,
       cardAnswer,
+      externalBot,
     }: {
       scheduled?: boolean;
       event?: ScheduledEvent;
@@ -8816,6 +8905,7 @@ export class Orchestrator {
       /** The user sent it (`Act`); none for anything else (an automation's message, a job's end, a retry). */
       act?: Act;
       cardAnswer?: true;
+      externalBot?: true;
     },
   ): void {
     this.refuseOutdated(conv.id, act);
@@ -8844,6 +8934,7 @@ export class Orchestrator {
       // A tracking schedule's message: the run that sends it is that time's run (`carriedTracking`).
       ...(scheduled && tracked ? { tracked } : {}),
       ...(cardAnswer ? { cardAnswer: true as const } : {}),
+      ...(externalBot ? { externalBot: true as const } : {}),
     });
     try {
       this.saveQueue(conv, request);
@@ -8929,12 +9020,14 @@ export class Orchestrator {
     // fail closed and refuse approvals for the batch (a human message in the batch means they are here).
     const noHuman = eligible.every((m) => !byUser(m));
     const unattended = noHuman && eligible.some((m) => (m.scheduled ? conv.schedule?.approvals !== 'ask' : Boolean(m.job?.unattended)));
+    const queuedExternalBot = noHuman && eligible.some((m) => Boolean(m.externalBot));
     this.startInBackground(conv, {
       act,
       queue: true,
       scheduledQueueOnly,
       keepTeam: true,
       refuseApprovals: unattended,
+      ...(queuedExternalBot ? { externalBot: true } : {}),
       ...(claims ? { claims } : {}),
     });
     return true;
@@ -8955,6 +9048,7 @@ export class Orchestrator {
       autonomous?: boolean;
       projectWake?: boolean;
       watchedJobWake?: boolean;
+      externalBot?: boolean;
       forcedReadOnly?: boolean;
       userRequested?: boolean;
     },
@@ -8978,6 +9072,7 @@ export class Orchestrator {
       ...(carry?.autonomous ? { autonomous: true } : {}),
       ...(carry?.projectWake ? { projectWake: true } : {}),
       ...(carry?.watchedJobWake ? { watchedJobWake: true } : {}),
+      ...(carry?.externalBot ? { externalBot: true } : {}),
       ...(carry?.forcedReadOnly ? { forcedReadOnly: true } : {}),
       ...(carry?.userRequested !== undefined ? { userRequested: carry.userRequested } : {}),
     });
@@ -9044,6 +9139,7 @@ export class Orchestrator {
       })
       .finally(() => {
         if (this.starting.get(conv.id) === going) this.starting.delete(conv.id);
+        if (opts.externalBot) this.releaseExternalBotSlot(conv.id);
       });
     this.starting.set(conv.id, going);
   }
@@ -10068,6 +10164,7 @@ export class Orchestrator {
         Boolean(opts.autonomous) ||
         Boolean(opts.projectWake) ||
         Boolean(opts.watchedJobWake) ||
+        Boolean(opts.externalBot) ||
         Boolean(opts.autoFix) ||
         Boolean(opts.jobWake) ||
         Boolean(opts.openingSource === 'exploration' || opts.openingSource === 'proactive') ||
@@ -10076,6 +10173,7 @@ export class Orchestrator {
           opts.restart?.record.autonomous ||
           opts.restart?.record.projectWake ||
           opts.restart?.record.watchedJobWake ||
+          opts.restart?.record.externalBot ||
           opts.restart?.record.refuseApprovals ||
           opts.restart?.record.unattended ||
           opts.restart?.record.autoFix,
@@ -10162,20 +10260,25 @@ export class Orchestrator {
     try {
       if (sole) this.setSoleMember(conv, sole);
       const forcedReadOnly = Boolean(opts.forcedReadOnly || opts.restart?.record.forcedReadOnly);
+      const runExternalBot = Boolean(
+        opts.externalBot || opts.restart?.record.externalBot || (queuedHasNoHuman && eligibleQueued.some((m) => Boolean(m.externalBot))),
+      );
       const fastUnattended = isUnattendedRun({
-        autonomous: autonomousStart,
+        autonomous: autonomousStart || runExternalBot,
         unattended: Boolean(directScheduleSource) || (!opts.act && queuedAutomation),
         refuseApprovals:
           Boolean(opts.refuseApprovals) || Boolean(opts.restart?.record.refuseApprovals) || (!opts.act && queuedUnattendedRefusal),
         autoFix: Boolean(opts.autoFix || opts.restart?.record.autoFix || opts.restartChecks?.checksAutoFix),
         projectWake: interactiveProjectWake,
         watchedJobWake: watchedJobStart,
+        externalBot: runExternalBot,
       });
+      const fastBasePerm = runExternalBot ? this.effectiveExternalBotPerm(conv).permission : conv.settings.permission;
       const fastEditAllowed =
-        conv.settings.permission !== 'full' ||
+        fastBasePerm !== 'full' ||
         !fastUnattended ||
         relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
-      const fastCeiling = effectiveTurnPermission(conv.settings.permission, fastUnattended, fastEditAllowed, forcedReadOnly);
+      const fastCeiling = effectiveTurnPermission(fastBasePerm, fastUnattended, fastEditAllowed, forcedReadOnly);
       const membersRunnableAtFastCeiling = async (members: readonly AgentConfig[]): Promise<boolean> => {
         if (members.some((a) => this.isPaused(a.provider))) return false;
         const needsCheck = members.some(
@@ -10347,6 +10450,7 @@ export class Orchestrator {
           ...(opts.openingSource ? { openingSource: opts.openingSource } : {}),
           ...(opts.uiReply ? { uiReply: opts.uiReply } : {}),
           ...(opts.cardAnswer ? { cardAnswer: true } : {}),
+          ...(opts.externalBot ? { externalBot: true } : {}),
         },
         opts.followUp,
         opts.skill,
@@ -10456,6 +10560,7 @@ export class Orchestrator {
               ...(restarted.autonomous ? { autonomous: true } : {}),
               ...(restarted.projectWake ? { projectWake: true } : {}),
               ...(restarted.watchedJobWake ? { watchedJobWake: true } : {}),
+              ...(restarted.externalBot ? { externalBot: true } : {}),
               ...(restarted.forcedReadOnly ? { forcedReadOnly: true } : {}),
               ...(restarted.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
               ...(restarted.fixChecks ? { fixChecks: restarted.fixChecks } : {}),
@@ -10490,6 +10595,7 @@ export class Orchestrator {
           handedBack: handedBack(conv.messages),
         }),
         replyStart: conv.messages.length,
+        ...(runExternalBot ? { externalBot: true } : {}),
         ...(signalId ? { signalId } : {}),
         ...(origin === 'usage_reset' ? { madeUp: true } : {}),
         done: Promise.resolve(),
@@ -10517,6 +10623,7 @@ export class Orchestrator {
             ...(builtRun.refuseApprovals ? { refuseApprovals: true } : {}),
             ...(builtRun.unattended ? { unattended: builtRun.unattended } : {}),
             ...(builtRun.autonomous ? { autonomous: true } : {}),
+            ...(builtRun.externalBot ? { externalBot: true } : {}),
             ...(builtRun.projectWake ? { projectWake: true } : {}),
             ...(builtRun.watchedJobWake ? { watchedJobWake: true } : {}),
             ...(builtRun.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -10590,7 +10697,7 @@ export class Orchestrator {
       if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
       // Persist human interaction BEFORE registering `run` in `this.runs` so a DB write failure never
       // leaves a ghost run registered in `this.runs` that `execute()` will never run.
-      if (posted.some(byUser)) this.noteHumanInteraction(conv);
+      if (posted.some(byUser) && !opts.externalBot) this.noteHumanInteraction(conv);
       this.runs.set(convId, run);
       // Stopped while it was being set up: it ends as a run stopped does, its record and signal with it.
       if (claim.stopped) run.abort.abort();
@@ -10625,8 +10732,9 @@ export class Orchestrator {
     this.emitStatus(conv.id);
 
     const activeRun = run!;
-    const entryPoint: RunEntryPoint =
-      activeRun.followUp !== undefined
+    const entryPoint: RunEntryPoint = activeRun.externalBot
+      ? 'external-bot'
+      : activeRun.followUp !== undefined
         ? 'follow-up'
         : activeRun.origin === 'schedule'
           ? 'schedule'
@@ -10722,6 +10830,7 @@ export class Orchestrator {
                             ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
                             ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
                             ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
+                            ...(run.externalBot ? { externalBot: true } : {}),
                             ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
                             ...(run.userRequested !== undefined ? { userRequested: run.userRequested } : {}),
                           },
@@ -10731,6 +10840,37 @@ export class Orchestrator {
                   },
                   this.unattendedProvenance(conv, run),
                 );
+            if (conv.botSource && this.externalBotListeners.size > 0 && !this.closing && !this.deleting.has(conv.id)) {
+              const waitingApproval = this.isWaiting(conv.id);
+              const hasPendingPlan = Boolean(pendingPlan(conv.messages));
+              const askingUser = Boolean(conv.pause);
+              const isHandedBack = handedBack(conv.messages);
+              const hasPendingOutbox = conv.messages.some((m) => m.parts.some((p) => p.type === 'outbox' && p.status === 'pending'));
+              const needsUser = waitingApproval || hasPendingPlan || askingUser || isHandedBack || hasPendingOutbox;
+              const hasContinuation = Boolean(next && (activeRun.answerNext || activeRun.autoFixNext));
+              if (
+                externalBotRunEndWebhookAllowed({
+                  hasContinuation,
+                  aborted: activeRun.abort.signal.aborted,
+                  waitingApproval,
+                  alreadyNotifiedInWait: Boolean(activeRun.notifiedApprovalWait),
+                })
+              ) {
+                const lastAgent = [...conv.messages].reverse().find((m) => m.author.kind === 'agent');
+                const isError = Boolean(runThrew || lastAgent?.status === 'error');
+                const summaryText =
+                  lastAgent?.parts
+                    .filter((p): p is Extract<MessagePart, { type: 'text' }> => p.type === 'text')
+                    .map((p) => p.text)
+                    .join('\n')
+                    .trim()
+                    .slice(0, 600) ||
+                  runThrew ||
+                  '';
+                const status = needsUser ? 'needs_user' : isError ? 'error' : 'done';
+                this.emitExternalBotEvent(conv, status, summaryText, needsUser || isError);
+              }
+            }
             if (!next) {
               // Nothing took over from it: its record ends as it ended.
               if (!this.closing && !this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
@@ -10760,6 +10900,7 @@ export class Orchestrator {
         autonomous?: boolean;
         projectWake?: boolean;
         watchedJobWake?: boolean;
+        externalBot?: boolean;
         forcedReadOnly?: boolean;
         userRequested?: boolean;
       };
@@ -10773,6 +10914,7 @@ export class Orchestrator {
           ...(next.answerNext.autonomous ? { autonomous: true } : {}),
           ...(next.answerNext.projectWake ? { projectWake: true } : {}),
           ...(next.answerNext.watchedJobWake ? { watchedJobWake: true } : {}),
+          ...(next.answerNext.externalBot ? { externalBot: true } : {}),
           ...(next.answerNext.forcedReadOnly ? { forcedReadOnly: true } : {}),
           ...(next.answerNext.userRequested !== undefined ? { userRequested: next.answerNext.userRequested } : {}),
         })
@@ -10819,6 +10961,7 @@ export class Orchestrator {
               ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
               ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
               ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
+              ...(run.externalBot ? { externalBot: true } : {}),
               ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
             }
           : null,
@@ -10853,6 +10996,7 @@ export class Orchestrator {
                 ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
                 ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
                 ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
+                ...(run.externalBot ? { externalBot: true } : {}),
                 ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
                 ...(run.userRequested !== undefined ? { userRequested: run.userRequested } : {}),
               },
@@ -10966,7 +11110,7 @@ export class Orchestrator {
     scheduled = false,
     event: ScheduledEvent = {},
     request?: TaskRequest,
-    marks: Pick<ChatMessage, 'autoFix' | 'taskWake' | 'openingSource' | 'uiReply' | 'cardAnswer'> = {},
+    marks: Pick<ChatMessage, 'autoFix' | 'taskWake' | 'openingSource' | 'uiReply' | 'cardAnswer' | 'externalBot'> = {},
     source?: FollowUpSource,
     skill?: SkillInvocation,
     skills?: SkillUse[],
@@ -13495,7 +13639,14 @@ export class Orchestrator {
     });
     if (step === 'fix') {
       const fixer = this.fixer(conv, result, replies);
-      if (fixer) run.autoFixNext = { messageId: msg.id, agentId: fixer.id, attempt: before + 1 };
+      if (fixer) {
+        run.autoFixNext = {
+          messageId: msg.id,
+          agentId: fixer.id,
+          attempt: before + 1,
+          ...(run.externalBot ? { externalBot: true } : {}),
+        };
+      }
     } else if (step === 'give-up') this.handBack(conv, 'checks', t().checksAutoFixLimit(before));
   }
 
@@ -16270,7 +16421,7 @@ export class Orchestrator {
 
   wakeThread(
     convId: string,
-    opts?: { claims?: readonly TimerClaimToken[]; reasons?: readonly WakeReason[]; retryAttempt?: number },
+    opts?: { claims?: readonly TimerClaimToken[]; reasons?: readonly WakeReason[]; retryAttempt?: number; externalBot?: boolean },
   ): boolean {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId) || this.isRunning(convId)) return false;
@@ -16330,6 +16481,7 @@ export class Orchestrator {
         taskWake: byUser && !wakeUnattended ? { byUser: true } : { attempt, of: wakeCap },
         ...(wakeUnattended ? { unattended: wakeUnattended } : {}),
         ...(wakeRefuseApprovals ? { refuseApprovals: true } : {}),
+        ...(opts?.externalBot || (!byUser && Boolean(conv.botSource)) ? { externalBot: true } : {}),
         ...(opts?.claims ? { claims: opts.claims } : {}),
         ...(opts?.reasons?.length ? { wakeReasons: opts.reasons } : {}),
         ...(opts?.retryAttempt ? { wakeRetryAttempt: opts.retryAttempt } : {}),
@@ -16399,6 +16551,7 @@ export class Orchestrator {
         keepTeam: true,
         fixChecks: msg.id,
         autoFix: next.attempt,
+        ...(next.externalBot ? { externalBot: true } : {}),
         beforePost: () => {
           msg.checks = { ...msg.checks!, fixBy: agent.name, fixAuto: true };
           this.hub.emit(conv.id, { type: 'message', message: msg });
@@ -17477,6 +17630,7 @@ export class Orchestrator {
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
         ...(run.autonomous ? { autonomous: true } : {}),
+        ...(run.externalBot ? { externalBot: true } : {}),
         ...(run.projectWake ? { projectWake: true } : {}),
         ...(run.watchedJobWake ? { watchedJobWake: true } : {}),
         ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -17503,6 +17657,7 @@ export class Orchestrator {
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
         ...(run.autonomous ? { autonomous: true } : {}),
+        ...(run.externalBot ? { externalBot: true } : {}),
         ...(run.projectWake ? { projectWake: true } : {}),
         ...(run.watchedJobWake ? { watchedJobWake: true } : {}),
         ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -17987,6 +18142,7 @@ export class Orchestrator {
       ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
       ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
       ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
+      ...(run.externalBot ? { externalBot: true } : {}),
       ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
       ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
       ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
@@ -18808,6 +18964,7 @@ export class Orchestrator {
           scheduleSourceId: cp.planContext?.unattended,
           autonomous: Boolean(
             cp.planContext?.autonomous ||
+            cp.planContext?.externalBot ||
             cp.planContext?.unattended ||
             cp.planContext?.refuseApprovals ||
             cp.planContext?.projectWake ||
@@ -18831,6 +18988,7 @@ export class Orchestrator {
             scheduleSourceId: cp.checksContext?.unattended,
             autonomous: Boolean(
               cp.checksContext?.autonomous ||
+              cp.checksContext?.externalBot ||
               cp.checksContext?.unattended ||
               cp.checksContext?.refuseApprovals ||
               cp.checksContext?.projectWake ||
@@ -18856,6 +19014,7 @@ export class Orchestrator {
           scheduleSourceId: revCtx?.unattended ?? recoveredUnattended?.unattended,
           autonomous: Boolean(
             revCtx?.autonomous ||
+            revCtx?.externalBot ||
             revCtx?.unattended ||
             revCtx?.refuseApprovals ||
             revCtx?.projectWake ||
@@ -19003,6 +19162,7 @@ export class Orchestrator {
         ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
         ...(ctx?.autonomous ? { autonomous: true } : {}),
+        ...(ctx?.externalBot ? { externalBot: true } : {}),
         ...(ctx?.projectWake ? { projectWake: true } : {}),
         ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
         ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -19052,6 +19212,7 @@ export class Orchestrator {
         ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
         ...(ctx?.autonomous ? { autonomous: true } : {}),
+        ...(ctx?.externalBot ? { externalBot: true } : {}),
         ...(ctx?.projectWake ? { projectWake: true } : {}),
         ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
         ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -19093,6 +19254,7 @@ export class Orchestrator {
         ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
         ...(ctx?.autonomous ? { autonomous: true } : {}),
+        ...(ctx?.externalBot ? { externalBot: true } : {}),
         ...(ctx?.projectWake ? { projectWake: true } : {}),
         ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
         ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -19279,6 +19441,7 @@ export class Orchestrator {
       scheduleSourceId: typeof timer.payload.unattended === 'string' ? timer.payload.unattended : undefined,
       autonomous: isAutonomousBudgetRun({
         autonomous: timer.payload.autonomous === true,
+        externalBot: timer.payload.externalBot === true,
         unattended: typeof timer.payload.unattended === 'string',
         refuseApprovals: timer.payload.refuseApprovals === true,
         autoFix: typeof timer.payload.autoFix === 'number',
@@ -19304,7 +19467,7 @@ export class Orchestrator {
       if (claimed && this.makeUpStepFor(conv, claimed) === 'take') taken.push(claimed);
     }
     for (const t of taken) this.liftUsageCooldowns(t.payload.provider, t.payload.account);
-    const { refuseApprovals, unattended, autonomous, projectWake, watchedJobWake, autoFix, forcedReadOnly } = timer.payload;
+    const { refuseApprovals, unattended, autonomous, externalBot, projectWake, watchedJobWake, autoFix, forcedReadOnly } = timer.payload;
     const takes = taken.map((t) => {
       const agentId = String(t.payload.agentId);
       const agent = this.agentById(conv, agentId);
@@ -19326,6 +19489,7 @@ export class Orchestrator {
       ...(refuseApprovals === true ? { refuseApprovals: true } : {}),
       ...(typeof unattended === 'string' ? { unattended } : {}),
       ...(autonomous === true ? { autonomous: true } : {}),
+      ...(externalBot === true ? { externalBot: true } : {}),
       ...(projectWake === true ? { projectWake: true } : {}),
       ...(watchedJobWake === true ? { watchedJobWake: true } : {}),
       ...(typeof autoFix === 'number' ? { autoFix } : {}),
@@ -19504,6 +19668,7 @@ export class Orchestrator {
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
         ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+        ...(run.externalBot ? { externalBot: true } : {}),
         ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
         ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
         ...(run.autoFix ? { autoFix: run.autoFix } : {}),
@@ -19860,7 +20025,14 @@ export class Orchestrator {
     // is in the other home, and the folder in this one may hold what an older run, at any permission,
     // left there. All of it is recorded in the database before the run, never in a file the agent can
     // write, and the flag that the folder must be emptied stays there until it has been.
-    const basePermission = effectiveMemberPermission(conv.settings.permission, agent.permission);
+    // Defense-in-depth for external-bot runs: always re-clamp against the live `maxPermission`
+    // ceiling (and protected-folder refusal when lowered to `edit`) so a downgrade while queued,
+    // handing off via `answerNext`, or restarting immediately applies to BOTH file permission
+    // (`full` -> `edit`/`read-only`, `edit` -> `read-only`) AND Approve-for-me (`auto` -> `edit`/`read-only`).
+    const effectiveConvPerm = run.externalBot
+      ? this.effectiveExternalBotPerm(conv)
+      : { permission: conv.settings.permission, approvals: conv.settings.approvals };
+    const basePermission = effectiveMemberPermission(effectiveConvPerm.permission, agent.permission);
     const autonomousBudgetRun = this.isAutonomousRun(run);
     const unattendedRun = this.isUnattendedRun(run);
     const editAllowed =
@@ -19868,7 +20040,7 @@ export class Orchestrator {
       !unattendedRun ||
       relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
     const permission = effectiveTurnPermission(basePermission, unattendedRun, editAllowed, Boolean(run.forcedReadOnly));
-    const memberApprovals = effectiveMemberApprovals(permission, conv.settings.approvals, undefined);
+    const memberApprovals = effectiveMemberApprovals(permission, effectiveConvPerm.approvals, undefined);
     const isolatedState = isOpenProvider(agent.provider) || isCustomAcpProvider(agent.provider);
     const home = isolatedState ? this.settings.openAgentHome(agent.provider) : undefined;
     // Saved before the record per CLI: the latest run's permission, when it was on this CLI.
@@ -20255,9 +20427,9 @@ export class Orchestrator {
     // (in a schedule's run too), and the user is asked about the rest as before. A CLI that stops
     // waiting for the answer while its turn goes on (`withdrawn`, from its adapter) has its card say so
     // at once: neither the user's answer nor the lead agent's verdict would reach it any more.
-    const inheritsConvRules = !run.forcedReadOnly && memberInheritsConvAllowRules(conv.settings.permission, agent.permission);
+    const inheritsConvRules = !run.forcedReadOnly && memberInheritsConvAllowRules(effectiveConvPerm.permission, agent.permission);
     const requestApproval =
-      conv.settings.approvals === 'deny'
+      effectiveConvPerm.approvals === 'deny'
         ? undefined
         : async (req: ApprovalRequest, withdrawn?: AbortSignal): Promise<ApprovalAnswer> => {
             // Asked after the turn ended (a request queued behind another one, say): it expired, as
@@ -20297,7 +20469,7 @@ export class Orchestrator {
             const sendGuard = this.matchSendGuard(req);
             const allowRuleOk =
               !sendGuard &&
-              allowRuleApplies(conv.settings.permission, agent.permission, unattendedRun, Boolean(run.forcedReadOnly), outsideSandbox);
+              allowRuleApplies(effectiveConvPerm.permission, agent.permission, unattendedRun, Boolean(run.forcedReadOnly), outsideSandbox);
             if (sendGuard && isAllowed(conv.allowRules, req.kind, keys)) {
               this.workspaceOps?.recordAudit(
                 'guard',
@@ -20416,6 +20588,10 @@ export class Orchestrator {
                   // P2 B12: waiting on human approval yields the global execution seat immediately.
                   yieldedApprovalSeat = this.admission.yieldSeat(conv.id, this.settings.limits().globalMaxConcurrentRuns);
                   this.hub.emitGlobal({ type: 'attention_changed', conversationId: conv.id, at: Date.now() });
+                  if (!reviewing && externalBotNeedsUserEmitAllowed(Boolean(run.notifiedApprovalWait))) {
+                    run.notifiedApprovalWait = true;
+                    this.emitExternalBotEvent(conv, 'needs_user', `Approval needed: ${part.tool || part.detail || part.kind}`, true);
+                  }
                   if (reviewing)
                     void review!.verdict.then((v) => {
                       // Answered meanwhile (by the user, or the run ended): the review is moot.
@@ -20427,6 +20603,10 @@ export class Orchestrator {
                       this.hub.emit(conv.id, { type: 'message', message: msg });
                       saveReply(true);
                       this.emitStatus(conv.id);
+                      if (externalBotNeedsUserEmitAllowed(Boolean(run.notifiedApprovalWait))) {
+                        run.notifiedApprovalWait = true;
+                        this.emitExternalBotEvent(conv, 'needs_user', `Approval needed: ${part.tool || part.detail || part.kind}`, true);
+                      }
                     });
                 }
               });
@@ -20445,6 +20625,10 @@ export class Orchestrator {
             if (part.explain?.status === 'explaining') delete part.explain;
             waiting.delete(part.id);
             this.approvals.delete(part.id);
+            // Reset per-run approval-wait coalescing ONLY when no other parallel turn on this conversation is still waiting.
+            if (![...this.approvals.values()].some((a) => a.convId === conv.id && !a.reviewing)) {
+              run.notifiedApprovalWait = false;
+            }
             const busy = answer.allow && !req.noLock ? this.lockForApproval(conv, run) : undefined;
             if (busy) answer = { allow: false, note: busy };
             // What the reviewer would have approved, the lock refused: not approved after all.
@@ -21987,7 +22171,7 @@ export class Orchestrator {
 
   /** Whether a running run is autonomous for rolling-24h budget safety-net & spend attribution (`isAutonomousBudgetRun()`). */
   private isAutonomousRun(
-    run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake' | 'watchedJobWake'>,
+    run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake' | 'watchedJobWake' | 'externalBot'>,
   ): boolean {
     return isAutonomousBudgetRun(run);
   }
@@ -21995,20 +22179,44 @@ export class Orchestrator {
   /**
    * Whether a running run is enforced as unattended (permission clamp below `'full'`, Approve-for-me disabled,
    * `conv.allowRules` ignored, sandboxed hooks/checks, gateway `act` / browser gating, automation handoff blocking,
-   * and unattended provenance). Interactive continuations (`projectWake`, `watchedJobWake`, `autoFix`) without
-   * `unattended` or `refuseApprovals` provenance stay budget-bounded via `isAutonomousRun()` without silently
-   * downgrading `'full'` to `'edit'` or altering member state.
+   * and unattended provenance). Interactive continuations (`projectWake`, `watchedJobWake`, `autoFix`, `externalBot`)
+   * without `unattended` or `refuseApprovals` provenance stay budget-bounded via `isAutonomousRun()` while keeping
+   * Approve-for-me and human-granted sandboxed `conv.allowRules`.
    */
   private isUnattendedRun(
-    run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake' | 'watchedJobWake'>,
+    run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake' | 'watchedJobWake' | 'externalBot'>,
   ): boolean {
     return isUnattendedRun(run);
+  }
+
+  /**
+   * Live effective permission and approval policy for an external-bot run: clamps the conversation's
+   * saved permission level against the live `maxPermission` ceiling, propagates `approvals: 'deny'`
+   * from either the conversation or the live external-bot settings, and degrades to `'read-only'` if
+   * the resulting `'edit'` permission targets a folder refused by `relayFolderRefusal()` (e.g. a task
+   * created at `'full'` in `~` whose ceiling was later lowered to `'auto'` or `'edit'`).
+   */
+  private effectiveExternalBotPerm(conv: Conversation): {
+    permission: Permission;
+    approvals?: ConversationSettings['approvals'];
+  } {
+    const botCfg = this.settings.externalBotsSettings();
+    const clamped = clampExternalBotPermission(permissionLevel(conv.settings), botCfg.maxPermission);
+    const denyApprovals = conv.settings.approvals === 'deny' || botCfg.approvals === 'deny';
+    let resolved = levelSettings(clamped, { approvals: denyApprovals ? 'deny' : undefined });
+    if (
+      resolved.permission === 'edit' &&
+      relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) !== undefined
+    ) {
+      resolved = levelSettings('read-only', { approvals: denyApprovals ? 'deny' : undefined });
+    }
+    return resolved;
   }
 
   /** Unattended provenance to propagate when an unattended run finishes and releases dependent project openings. */
   private unattendedProvenance(
     conv: Conversation,
-    run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake' | 'watchedJobWake'>,
+    run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake' | 'watchedJobWake' | 'externalBot'>,
   ): { unattended: string; refuseApprovals?: boolean } | undefined {
     if (!this.isUnattendedRun(run)) return undefined;
     return {
@@ -22263,6 +22471,7 @@ export class Orchestrator {
         used: hit.used,
         limit: hit.limit,
       });
+      this.emitExternalBotEvent(conv, 'budget_exceeded', message, true);
     }
     this.emitConversation(conv);
     return message;

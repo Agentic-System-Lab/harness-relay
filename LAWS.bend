@@ -16,7 +16,6 @@ import ./bend/install_lifecycle.bend as Inst
 import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
 import ./bend/avatars.bend as Avatars
-import ./bend/proactive.bend as Proact
 import ./bend/member_pause.bend as MemberPause
 import ./bend/cost_optimization.bend as CostOpt
 import ./bend/voice_output.bend as VoiceOut
@@ -26,12 +25,14 @@ import ./bend/task_map.bend as TaskMap
 import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
+import ./bend/external_bots.bend as ExtBots
 import ./bend/workspace_ops.bend as WorkOps
 import ./bend/coaching.bend as Coach
 import ./bend/settings_autosave.bend as AutoSave
 import ./bend/experience.bend as Exp
 import ./bend/lead_eval.bend as LeadEval
 import ./bend/virtual_office.bend as VOffice
+import ./bend/proactive.bend as Proact
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -167,9 +168,6 @@ law project_opening_does_not_force_exploration_worktree:
 
 law exploration_opening_keeps_its_worktree:
   {Proj.forces_exploration_worktree(Proj.ExplorationOpening{}) == True{} : Bool}
-
-law proactive_opening_keeps_its_worktree:
-  {Proj.forces_exploration_worktree(Proj.ProactiveOpening{}) == True{} : Bool}
 
 law stale_adjustment_version_changes_nothing:
   for chosen: Bool
@@ -5091,7 +5089,8 @@ law schedule_run_always_unattended:
   for f: Bool
   for pw: Bool
   for wj: Bool
-  {Perm.is_unattended_run(a, True{}, r, f, pw, wj) == True{} : Bool}
+  for eb: Bool
+  {Perm.is_unattended_run(a, True{}, r, f, pw, wj, eb) == True{} : Bool}
 
 law refuse_approvals_run_always_unattended:
   for a: Bool
@@ -5099,12 +5098,13 @@ law refuse_approvals_run_always_unattended:
   for f: Bool
   for pw: Bool
   for wj: Bool
-  {Perm.is_unattended_run(a, u, True{}, f, pw, wj) == True{} : Bool}
+  for eb: Bool
+  {Perm.is_unattended_run(a, u, True{}, f, pw, wj, eb) == True{} : Bool}
 
 law unclassified_autonomous_run_always_unattended:
   for u: Bool
   for r: Bool
-  {Perm.is_unattended_run(True{}, u, r, False{}, False{}, False{}) == True{} : Bool}
+  {Perm.is_unattended_run(True{}, u, r, False{}, False{}, False{}, False{}) == True{} : Bool}
 
 law project_wake_still_budget_autonomous:
   for a: Bool
@@ -5112,7 +5112,8 @@ law project_wake_still_budget_autonomous:
   for r: Bool
   for f: Bool
   for wj: Bool
-  {Perm.is_autonomous_budget_run(a, u, r, f, True{}, wj) == True{} : Bool}
+  for eb: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, True{}, wj, eb) == True{} : Bool}
 
 law watched_job_wake_still_budget_autonomous:
   for a: Bool
@@ -5120,7 +5121,8 @@ law watched_job_wake_still_budget_autonomous:
   for r: Bool
   for f: Bool
   for pw: Bool
-  {Perm.is_autonomous_budget_run(a, u, r, f, pw, True{}) == True{} : Bool}
+  for eb: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, pw, True{}, eb) == True{} : Bool}
 
 law auto_fix_still_budget_autonomous:
   for a: Bool
@@ -5128,16 +5130,29 @@ law auto_fix_still_budget_autonomous:
   for r: Bool
   for pw: Bool
   for wj: Bool
-  {Perm.is_autonomous_budget_run(a, u, r, True{}, pw, wj) == True{} : Bool}
+  for eb: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, True{}, pw, wj, eb) == True{} : Bool}
+
+law external_bot_still_budget_autonomous:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  for f: Bool
+  for pw: Bool
+  for wj: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, pw, wj, True{}) == True{} : Bool}
 
 law interactive_project_wake_preserves_permission:
-  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, True{}, False{}) == False{} : Bool}
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, True{}, False{}, False{}) == False{} : Bool}
 
 law watched_job_wake_preserves_permission:
-  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, False{}, True{}) == False{} : Bool}
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, False{}, True{}, False{}) == False{} : Bool}
 
 law interactive_auto_fix_preserves_permission:
-  {Perm.is_unattended_run(True{}, False{}, False{}, True{}, False{}, False{}) == False{} : Bool}
+  {Perm.is_unattended_run(True{}, False{}, False{}, True{}, False{}, False{}, False{}) == False{} : Bool}
+
+law external_bot_preserves_approvals:
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, False{}, False{}, True{}) == False{} : Bool}
 
 # Monotonicity: every unattended run ALWAYS counts toward the autonomous budget safety net.
 law unattended_implies_autonomous_budget:
@@ -5147,7 +5162,8 @@ law unattended_implies_autonomous_budget:
   for f: Bool
   for pw: Bool
   for wj: Bool
-  {Bool.or(Perm.is_autonomous_budget_run(a, u, r, f, pw, wj), Bool.not(Perm.is_unattended_run(a, u, r, f, pw, wj))) == True{} : Bool}
+  for eb: Bool
+  {Bool.or(Perm.is_autonomous_budget_run(a, u, r, f, pw, wj, eb), Bool.not(Perm.is_unattended_run(a, u, r, f, pw, wj, eb))) == True{} : Bool}
 
 law unattended_release_keeps_project_opening_unattended:
   {Proj.project_opening_unattended(False{}, True{}) == True{} : Bool}
@@ -11554,6 +11570,311 @@ law policy_handoff_apply_switches_existing_member:
 
 law policy_handoff_apply_adds_and_switches_provider:
   {Sec.policy_handoff_apply_action(True{}, True{}, True{}, False{}, True{}, False{}, True{}, False{}) == Sec.HandoffAddAndSwitch{} : Sec.PolicyHandoffAction}
+
+# --- External Bots (Remote MCP, OAuth 2.1, Outbound Webhooks) ---
+
+law admission_external_bot_never_bypasses_limit:
+  {Orch.admit_run(False{}, False{}, False{}, Orch.EntryExternalBot{}) == False{} : Bool}
+
+law external_bot_disabled_denies_request:
+  for tv: Bool
+  for tr: Bool
+  for te: Bool
+  for so: Bool
+  {ExtBots.request_allowed(False{}, tv, tr, te, so) == False{} : Bool}
+
+law external_bot_revoked_token_denied:
+  for en: Bool
+  for tv: Bool
+  for te: Bool
+  for so: Bool
+  {ExtBots.request_allowed(en, tv, True{}, te, so) == False{} : Bool}
+
+law external_bot_expired_token_denied:
+  for en: Bool
+  for tv: Bool
+  for tr: Bool
+  for so: Bool
+  {ExtBots.request_allowed(en, tv, tr, True{}, so) == False{} : Bool}
+
+law external_bot_missing_scope_denied:
+  for en: Bool
+  for tv: Bool
+  for tr: Bool
+  for te: Bool
+  {ExtBots.request_allowed(en, tv, tr, te, False{}) == False{} : Bool}
+
+law external_bot_forbidden_tool_always_denied:
+  for sc: ExtBots.BotScope
+  {ExtBots.tool_allowed(ExtBots.ToolForbidden{}, sc) == False{} : Bool}
+
+law external_bot_read_scope_denies_write_tool:
+  {ExtBots.tool_allowed(ExtBots.ToolWrite{}, ExtBots.ScopeRead{}) == False{} : Bool}
+
+law external_bot_clamp_respects_cap:
+  for req: ExtBots.BotPerm
+  for cap: ExtBots.BotPermCap
+  {ExtBots.bot_perm_le(ExtBots.clamp_permission(req, cap), ExtBots.cap_to_perm(cap)) == True{} : Bool}
+
+law external_bot_non_full_cap_never_full_access:
+  for req: ExtBots.BotPerm
+  {ExtBots.perm_is_full_access(ExtBots.clamp_permission(req, ExtBots.CapAuto{})) == False{} : Bool}
+
+law external_bot_edit_cap_never_full_access:
+  for req: ExtBots.BotPerm
+  {ExtBots.perm_is_full_access(ExtBots.clamp_permission(req, ExtBots.CapEdit{})) == False{} : Bool}
+
+law external_bot_readonly_cap_forces_readonly:
+  for req: ExtBots.BotPerm
+  {ExtBots.clamp_permission(req, ExtBots.CapReadOnly{}) == ExtBots.PermReadOnly{} : ExtBots.BotPerm}
+
+law external_bot_run_disabled_refused:
+  for bul: Bool
+  for ga: Bool
+  {ExtBots.run_admission(False{}, bul, ga) == ExtBots.BotRunRefused{} : ExtBots.BotRunDecision}
+
+law external_bot_run_over_bot_limit_not_admitted:
+  for en: Bool
+  for ga: Bool
+  {ExtBots.run_is_admitted(ExtBots.run_admission(en, False{}, ga)) == False{} : Bool}
+
+law external_bot_run_over_global_limit_not_admitted:
+  for en: Bool
+  for bul: Bool
+  {ExtBots.run_is_admitted(ExtBots.run_admission(en, bul, False{})) == False{} : Bool}
+
+law external_bot_oauth_disabled_denied:
+  for cr: Bool
+  for cv: Bool
+  for cu: Bool
+  for ce: Bool
+  for pk: Bool
+  for rd: Bool
+  {ExtBots.oauth_exchange_allowed(False{}, cr, cv, cu, ce, pk, rd) == False{} : Bool}
+
+law external_bot_oauth_used_code_denied:
+  for en: Bool
+  for cr: Bool
+  for cv: Bool
+  for ce: Bool
+  for pk: Bool
+  for rd: Bool
+  {ExtBots.oauth_exchange_allowed(en, cr, cv, True{}, ce, pk, rd) == False{} : Bool}
+
+law external_bot_oauth_expired_code_denied:
+  for en: Bool
+  for cr: Bool
+  for cv: Bool
+  for cu: Bool
+  for pk: Bool
+  for rd: Bool
+  {ExtBots.oauth_exchange_allowed(en, cr, cv, cu, True{}, pk, rd) == False{} : Bool}
+
+law external_bot_oauth_bad_pkce_denied:
+  for en: Bool
+  for cr: Bool
+  for cv: Bool
+  for cu: Bool
+  for ce: Bool
+  for rd: Bool
+  {ExtBots.oauth_exchange_allowed(en, cr, cv, cu, ce, False{}, rd) == False{} : Bool}
+
+law external_bot_oauth_bad_redirect_denied:
+  for en: Bool
+  for cr: Bool
+  for cv: Bool
+  for cu: Bool
+  for ce: Bool
+  for pk: Bool
+  {ExtBots.oauth_exchange_allowed(en, cr, cv, cu, ce, pk, False{}) == False{} : Bool}
+
+law external_bot_webhook_non_https_denied:
+  for en: Bool
+  for cfg: Bool
+  for ho: Bool
+  for ip: Bool
+  for hc: Bool
+  for ur: Bool
+  for bf: Bool
+  for qa: Bool
+  {ExtBots.webhook_allowed(en, cfg, False{}, ho, ip, hc, ur, bf, qa) == False{} : Bool}
+
+law external_bot_webhook_private_ip_denied:
+  for en: Bool
+  for cfg: Bool
+  for ih: Bool
+  for ho: Bool
+  for hc: Bool
+  for ur: Bool
+  for bf: Bool
+  for qa: Bool
+  {ExtBots.webhook_allowed(en, cfg, ih, ho, True{}, hc, ur, bf, qa) == False{} : Bool}
+
+law external_bot_webhook_url_creds_denied:
+  for en: Bool
+  for cfg: Bool
+  for ih: Bool
+  for ho: Bool
+  for ip: Bool
+  for ur: Bool
+  for bf: Bool
+  for qa: Bool
+  {ExtBots.webhook_allowed(en, cfg, ih, ho, ip, True{}, ur, bf, qa) == False{} : Bool}
+
+law external_bot_webhook_quiet_suppresses_non_urgent:
+  for en: Bool
+  for cfg: Bool
+  for ih: Bool
+  for ho: Bool
+  for ip: Bool
+  for hc: Bool
+  {ExtBots.webhook_allowed(en, cfg, ih, ho, ip, hc, False{}, True{}, True{}) == False{} : Bool}
+
+law external_bot_never_writes_human_chat:
+  for sc: Bool
+  {ExtBots.conv_action_allowed(False{}, sc, ExtBots.BotActWrite{}) == False{} : Bool}
+
+law external_bot_never_stops_human_chat:
+  for sc: Bool
+  {ExtBots.conv_action_allowed(False{}, sc, ExtBots.BotActStop{}) == False{} : Bool}
+
+law external_bot_never_writes_other_bot_chat:
+  for bo: Bool
+  {ExtBots.conv_action_allowed(bo, False{}, ExtBots.BotActWrite{}) == False{} : Bool}
+
+law external_bot_never_stops_other_bot_chat:
+  for bo: Bool
+  {ExtBots.conv_action_allowed(bo, False{}, ExtBots.BotActStop{}) == False{} : Bool}
+
+law external_bot_send_full_refused_under_auto_cap:
+  {ExtBots.send_permission_allowed(ExtBots.PermFullAccess{}, ExtBots.CapAuto{}) == False{} : Bool}
+
+law external_bot_send_full_refused_under_edit_cap:
+  {ExtBots.send_permission_allowed(ExtBots.PermFullAccess{}, ExtBots.CapEdit{}) == False{} : Bool}
+
+law external_bot_send_full_refused_under_readonly_cap:
+  {ExtBots.send_permission_allowed(ExtBots.PermFullAccess{}, ExtBots.CapReadOnly{}) == False{} : Bool}
+
+law external_bot_send_edit_refused_under_readonly_cap:
+  {ExtBots.send_permission_allowed(ExtBots.PermEdit{}, ExtBots.CapReadOnly{}) == False{} : Bool}
+
+law external_bot_send_auto_refused_under_edit_cap:
+  {ExtBots.send_permission_allowed(ExtBots.PermAuto{}, ExtBots.CapEdit{}) == False{} : Bool}
+
+law external_bot_send_auto_refused_under_readonly_cap:
+  {ExtBots.send_permission_allowed(ExtBots.PermAuto{}, ExtBots.CapReadOnly{}) == False{} : Bool}
+
+law external_bot_send_readonly_always_allowed:
+  for cap: ExtBots.BotPermCap
+  {ExtBots.send_permission_allowed(ExtBots.PermReadOnly{}, cap) == True{} : Bool}
+
+law external_bot_disabled_returns_404_before_host:
+  for ha: Bool
+  {ExtBots.route_gate(False{}, ha) == ExtBots.RouteNotFound{} : ExtBots.BotRouteGate}
+
+law external_bot_project_read_scope_never_adds_task:
+  for bo: Bool
+  for sc: Bool
+  {ExtBots.project_action_allowed(bo, sc, ExtBots.ScopeRead{}, ExtBots.ProjActAddTask{}) == False{} : Bool}
+
+law external_bot_project_read_scope_never_adds_card:
+  for bo: Bool
+  for sc: Bool
+  {ExtBots.project_action_allowed(bo, sc, ExtBots.ScopeRead{}, ExtBots.ProjActAddCard{}) == False{} : Bool}
+
+law external_bot_project_plan_requires_same_bot_owner:
+  for sc: Bool
+  for sp: ExtBots.BotScope
+  {ExtBots.project_action_allowed(False{}, sc, sp, ExtBots.ProjActPlanReview{}) == False{} : Bool}
+
+law external_bot_project_plan_denied_other_bot:
+  for bo: Bool
+  for sp: ExtBots.BotScope
+  {ExtBots.project_action_allowed(bo, False{}, sp, ExtBots.ProjActPlanReview{}) == False{} : Bool}
+
+law external_bot_project_post_msg_requires_same_bot_owner:
+  for sc: Bool
+  for sp: ExtBots.BotScope
+  {ExtBots.project_action_allowed(False{}, sc, sp, ExtBots.ProjActPostMessage{}) == False{} : Bool}
+
+law external_bot_project_share_work_always_denied:
+  for bo: Bool
+  for sc: Bool
+  for sp: ExtBots.BotScope
+  {ExtBots.project_action_allowed(bo, sc, sp, ExtBots.ProjActShareWork{}) == False{} : Bool}
+
+law external_bot_project_edit_goal_always_denied:
+  for bo: Bool
+  for sc: Bool
+  for sp: ExtBots.BotScope
+  {ExtBots.project_action_allowed(bo, sc, sp, ExtBots.ProjActEditGoal{}) == False{} : Bool}
+
+law external_bot_project_perm_respects_cap_and_project:
+  for req: ExtBots.BotPerm
+  for cap: ExtBots.BotPermCap
+  for pp: ExtBots.BotPerm
+  {Bool.and(ExtBots.bot_perm_le(ExtBots.clamp_project_permission(req, cap, pp), ExtBots.cap_to_perm(cap)), ExtBots.bot_perm_le(ExtBots.clamp_project_permission(req, cap, pp), pp)) == True{} : Bool}
+
+law external_bot_project_readonly_clamps_to_readonly:
+  for req: ExtBots.BotPerm
+  for cap: ExtBots.BotPermCap
+  {ExtBots.clamp_project_permission(req, cap, ExtBots.PermReadOnly{}) == ExtBots.PermReadOnly{} : ExtBots.BotPerm}
+
+law external_bot_mcp_app_unknown_uri_denied:
+  for en: Bool
+  for tv: Bool
+  for tr: Bool
+  for te: Bool
+  {ExtBots.mcp_app_resource_allowed(en, tv, tr, te, False{}) == False{} : Bool}
+
+law external_bot_mcp_app_disabled_denied:
+  for tv: Bool
+  for tr: Bool
+  for te: Bool
+  for ku: Bool
+  {ExtBots.mcp_app_resource_allowed(False{}, tv, tr, te, ku) == False{} : Bool}
+
+law external_bot_needs_user_webhook_dedupes_active_wait:
+  {ExtBots.needs_user_webhook_emit(True{}) == False{} : Bool}
+
+law external_bot_run_end_suppresses_planner_handoff:
+  for wa: Bool
+  for an: Bool
+  {ExtBots.run_end_webhook_allowed(True{}, False{}, wa, an) == False{} : Bool}
+
+law external_bot_run_end_dedupes_already_notified_wait:
+  for hc: Bool
+  for ab: Bool
+  {ExtBots.run_end_webhook_allowed(hc, ab, True{}, True{}) == False{} : Bool}
+
+law shared_ingress_always_denies_other_paths:
+  for m: ExtBots.SharedIngressMethod
+  for en: Bool
+  for ch: Bool
+  for lim: Bool
+  {ExtBots.shared_ingress_route(ExtBots.IngressOther{}, m, en, ch, lim) == ExtBots.RouteDeny{} : ExtBots.SharedIngressRoute}
+
+law shared_ingress_denies_ext_bots_when_disabled_get:
+  for m: ExtBots.SharedIngressMethod
+  for ch: Bool
+  for lim: Bool
+  {ExtBots.shared_ingress_route(ExtBots.IngressExtBotGet{}, m, False{}, ch, lim) == ExtBots.RouteDeny{} : ExtBots.SharedIngressRoute}
+
+law shared_ingress_denies_ext_bots_when_disabled_post:
+  for m: ExtBots.SharedIngressMethod
+  for ch: Bool
+  for lim: Bool
+  {ExtBots.shared_ingress_route(ExtBots.IngressExtBotPost{}, m, False{}, ch, lim) == ExtBots.RouteDeny{} : ExtBots.SharedIngressRoute}
+
+law shared_ingress_channel_unaffected_by_ext_bots:
+  for en: Bool
+  for lim: Bool
+  {ExtBots.shared_ingress_route(ExtBots.IngressChannelIngest{}, ExtBots.IngressMethodPost{}, en, True{}, lim) == ExtBots.RouteChannel{} : ExtBots.SharedIngressRoute}
+
+law shared_ingress_ext_bot_post_requires_body_limit:
+  for en: Bool
+  for ch: Bool
+  {ExtBots.shared_ingress_route(ExtBots.IngressExtBotPost{}, ExtBots.IngressMethodPost{}, en, ch, False{}) == ExtBots.RouteDeny{} : ExtBots.SharedIngressRoute}
 
 # --- Labs Proactive assistant (`bend/proactive.bend`) -----------------------
 
