@@ -209,6 +209,14 @@ Thanks to everyone who has helped make Harness Relay. A workflow keeps this list
 </table>
 <!-- contributors:end -->
 
+## Plans & Pricing
+
+- **Free (US$0)**: Basic multi-AI collaboration with up to **1 project**, **3 team members** per conversation, **3 automations**, and **3 meeting notes**.
+- **Pro Monthly (US$9.99/month)**: Unlimited projects, team members, automations, and meeting notes on up to **3 devices**, with a **14-day offline grace period**; cancel anytime via Paddle Customer Portal.
+- **Pro Perpetual (US$79.99 one-time)**: Permanent offline Ed25519 license for every version released within **1 year of purchase** (`updatesUntil`), up to **3 devices**, with automatic desktop updater protection so updates never accidentally downgrade a perpetual build.
+
+See [harnessrelay.app/pricing/](https://harnessrelay.app/pricing/) and activate keys under **Settings → Plan & license**.
+
 ## License
 
 Harness Relay's code is licensed under the [Sustainable Use License](LICENSE) (version 1.0, written by n8n; SPDX [`SUL-1.0`](https://spdx.org/licenses/SUL-1.0.html)), a [fair-code](https://faircode.io/) license. You may use and change it for your own internal business purposes, at work included, or for personal or non-commercial use, and share it, changed or not, free of charge for non-commercial purposes, with its terms (and a notice saying you changed it, if you did). You may not sell it: neither charge for copies of it nor offer it to others for a fee, as a hosted service, say. It is source-available software, not open source as the Open Source Initiative defines it. The libraries and fonts it includes keep their own licenses. This is a summary; the terms are those in [LICENSE](LICENSE).

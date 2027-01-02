@@ -1,0 +1,26 @@
+# Harness Relay's Paddle Billing & Licensing Worker (`licensing/worker.ts`): a Cloudflare Worker backed
+# by a D1 database (`DB`). Receives Paddle Billing webhooks, provisions Pro Monthly & Pro Perpetual
+# licenses, enforces the 3-device activation limit, signs Ed25519 `hr1` entitlement tokens, and creates
+# Paddle Customer Portal sessions.
+#
+# Deploy manually with wrangler (see licensing/README.md):
+#   npx wrangler d1 execute harness-relay-licensing --remote --file=licensing/schema.sql --config licensing/wrangler.toml
+#   npx wrangler deploy --config licensing/wrangler.toml
+name = "harness-relay-licensing"
+main = "worker.ts"
+compatibility_date = "2026-07-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "license.harnessrelay.app", custom_domain = true }]
+
+[vars]
+# Override to https://sandbox-api.paddle.com when testing against Paddle Sandbox.
+PADDLE_API_BASE_URL = "https://api.paddle.com"
+ALLOWED_ORIGIN = "https://harnessrelay.app"
+
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "harness-relay-licensing"

@@ -1507,6 +1507,15 @@ When your sidebar holds many conversations, automations, and projects — or you
 
 If a member cannot fulfill your request because of its own model's content, safety, classifier, or usage policy (distinct from Harness Relay's file permissions, sandbox, or missing tools), Harness Relay detects it—whether from the provider's refusal or policy-reroute signal, the member's structured notice, or a clear verbal policy refusal—shows a **Try another member?** card directly under that reply, and notifies you under **Needs attention** (Notification Inbox, sidebar badge, and push/desktop alerts) until you switch, dismiss, or send a new message. It lists other teammates already in the conversation first (preferring different model providers/makers), followed by other locally ready CLIs you can add in one click. Click a candidate button to hand the original question straight to that member (preserving any stricter per-member permission cap when adding a new member), or click **Not now** to dismiss. Harness Relay never auto-switches across CLIs without your click, and cards never appear on unattended automations.
 
+### Plan & license (Free / Pro)
+
+Open **Settings → Plan & license** (`#/settings/plan`, placed below **Advanced**) to see your current plan, Free quota usage, and active devices:
+
+- **Free**: includes up to **1 project**, **3 team members** per conversation, **3 automations**, and **3 meeting notes**.
+- **Pro Monthly (US$9.99/month)**: lifts all workspace caps across up to **3 devices**, includes a **14-day offline grace period**, and can be canceled anytime via **Manage subscription** (Paddle Customer Portal).
+- **Pro Perpetual (US$79.99 one-time)**: permanently unlocks Pro offline on any version released on or before `updatesUntil` (1 year from purchase) across up to **3 devices**. When a newer release comes out after your 1-year update window, the desktop updater keeps you on your forever-Pro version instead of auto-upgrading until you optionally extend updates.
+- **Graceful downgrade**: if a subscription ends or you deactivate a device, all existing projects, conversations, automations, and meeting notes stay readable, editable, and deletable.
+
 ## 5. Tips for writing roles
 
 - Give each agent a distinct responsibility and say what it should **not** do ("don't edit files yourself").

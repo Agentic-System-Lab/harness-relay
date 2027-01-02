@@ -49,6 +49,7 @@ import {
   withCommonPaths,
 } from './env';
 import { capture, spawnDetached } from '../../src/server/process';
+import { isReleaseCoveredByLicense } from '../../src/shared/licensing';
 import { RELAY_FOLDER } from '../../src/shared/auth';
 import type { DesktopWslStatus, WslDockerPhase, WslSetupPhase } from '../../src/shared/types';
 import { appLang, messages } from './i18n';
@@ -934,6 +935,11 @@ function run(): void {
         return;
       case 'update-rollback':
         void rollbackFromChat();
+        return;
+      case 'license-updates-until':
+        licenseUpdatesUntil = request.updatesUntil;
+        updateTray();
+        tellServer();
         return;
       case 'wsl-setup':
         void runWslGuidedSetup({ migrateData: request.migrateData, fromChat: true });
@@ -2241,12 +2247,16 @@ function run(): void {
     return cause && cause !== message ? `${message} (${cause})` : message;
   }
 
+  /** Pro Perpetual 1-year update eligibility cutoff (`YYYY-MM-DD`) reported by the server, when active. */
+  let licenseUpdatesUntil: string | undefined;
+
   /** What the chat shows of updates (Settings' Version card, the dialog offering a new version). */
   function desktopUpdate() {
     return chatUpdate({
       updates: checksUpdates(),
       current: __RELAY_VERSION__,
       update,
+      updatesUntil: licenseUpdatesUntil,
       rollback: rollbackRecord
         ? toRollbackOffer(rollbackRecord, { offline: rollbackOffline, schemaChanged: rollbackSchemaChanged })
         : undefined,
@@ -2269,6 +2279,7 @@ function run(): void {
 
   /** Update, chosen in the chat: asked first, as from the menu, with the chat's window in front for it. */
   async function installFromChat(): Promise<void> {
+    if (update && !isReleaseCoveredByLicense(update.version, licenseUpdatesUntil)) return;
     if (win && !win.isDestroyed()) {
       if (win.isMinimized()) win.restore();
       win.show();
@@ -2541,7 +2552,7 @@ function run(): void {
 
   async function runUpdate(): Promise<void> {
     const release = update;
-    if (!release || updating) return;
+    if (!release || updating || !isReleaseCoveredByLicense(release.version, licenseUpdatesUntil)) return;
     const system = updateSystem(process.platform, process.arch);
     const asset = system ? release.assets[system] : undefined;
     const plan = installPlan({
@@ -3296,7 +3307,7 @@ function run(): void {
       {
         id: 'update-offer',
         label: update ? t.updateTo(update.version) : '',
-        visible: !updating && !!update,
+        visible: !updating && !!update && isReleaseCoveredByLicense(update.version, licenseUpdatesUntil),
         click: () => void installUpdate(),
       },
       {

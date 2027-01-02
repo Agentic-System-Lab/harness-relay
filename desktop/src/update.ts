@@ -57,6 +57,7 @@ import {
   updateCopyUrl,
 } from '../../site/assets/downloads.js';
 import { capture } from '../../src/server/process';
+import { isReleaseCoveredByLicense } from '../../src/shared/licensing';
 import type { DesktopUpdate, RollbackOffer, UpdateProgress } from '../../src/shared/types';
 import { rateLimitWait, type UpdateSource } from './updateSource';
 
@@ -234,6 +235,8 @@ export function chatUpdate(o: {
   /** The running app's version, as released (`__RELAY_VERSION__`): where the changes since it are read from (`changesPage`). */
   current: string;
   update?: UpdateRelease;
+  /** Inclusive `YYYY-MM-DD` cutoff for a Pro Perpetual license's 1-year update window (undefined when uncapped). */
+  updatesUntil?: string;
   rollback?: RollbackOffer;
   rolledBackFrom?: string;
   updating?: Updating;
@@ -262,9 +265,19 @@ export function chatUpdate(o: {
       ...(progress?.kind === 'rolling-back' ? { progress } : {}),
     };
   }
+  const covered = !o.update || isReleaseCoveredByLicense(o.update.version, o.updatesUntil);
   return {
     updates: true,
-    ...(o.update ? { available: { version: o.update.version, changes: changesPage(o.update, o.current) } } : {}),
+    ...(o.update && covered ? { available: { version: o.update.version, changes: changesPage(o.update, o.current) } } : {}),
+    ...(o.update && !covered && o.updatesUntil
+      ? {
+          updateBlockedByLicense: {
+            version: o.update.version,
+            updatesUntil: o.updatesUntil,
+            changes: changesPage(o.update, o.current),
+          },
+        }
+      : {}),
     ...(o.rollback ? { rollback: o.rollback } : {}),
     ...(o.rolledBackFrom ? { rolledBackFrom: o.rolledBackFrom } : {}),
     ...(progress ? { progress } : {}),

@@ -188,7 +188,7 @@ describe('member character avatars & dynamic outfits', () => {
           hub: new Hub(),
           settings,
           providers: { status: async () => [], catalog: async () => [], invalidate: () => {}, cancelLogins: () => {} } as never,
-          orchestrator: { anyRunning: () => false, useMeetings: () => {}, setTaskBoard: () => {} } as never,
+          orchestrator: { anyRunning: () => false, useMeetings: () => {}, setTaskBoard: () => {}, setTeamMemberCap: () => {} } as never,
           auth: null,
         });
 

@@ -394,6 +394,7 @@ async function startRelayOnce(o: StartOptions): Promise<RelayServer> {
     RELAY_PROACTIVE_NATIVE: 'off',
     RELAY_WORKSPACE_INDEX: 'off',
     RELAY_COST_PROXY: 'off',
+    RELAY_LICENSE_ENFORCE: 'off',
     // Wait until startRelay() configures `missingClis` below before probing CLIs or adopting the first lead.
     RELAY_WARM_PROVIDERS: 'off',
     ...homes,

@@ -154,8 +154,8 @@ describe('client routes', () => {
     expect(routeFromHash('#/settings/nope/computer')).toEqual({ page: 'settings' });
   });
 
-  it('puts every card in one of six categories, every CLI under Members and templates under Teams', () => {
-    expect(SETTINGS_CATEGORIES).toEqual(['members', 'teams', 'apps', 'notifications', 'appearance', 'advanced']);
+  it('puts every card in one of seven categories, every CLI under Members, templates under Teams, and Plan & license below Advanced', () => {
+    expect(SETTINGS_CATEGORIES).toEqual(['members', 'teams', 'apps', 'notifications', 'appearance', 'advanced', 'plan']);
     expect(CATEGORY_SECTIONS).toEqual({
       // The model connections after the members: the open agents run on them, and the others on their endpoints too.
       members: [
@@ -198,6 +198,7 @@ describe('client routes', () => {
         'browsers',
         'labs',
       ],
+      plan: ['plan'],
     });
     for (const p of PROVIDERS) expect(categoryOf(p), p).toBe('members');
     // Each card once, each category's own name first in it.

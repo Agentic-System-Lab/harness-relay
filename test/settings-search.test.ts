@@ -39,8 +39,8 @@ const first = (lang: keyof typeof entries, query: string) => searchSettings(entr
 describe('settings search: what it finds', () => {
   it.each(Object.entries(entries))('lists every card, every row of Apps and tools, and the folded rows, once each (%s)', (_, list) => {
     expect(new Set(ids(list)).size).toBe(list.length);
-    // Every card a category holds (its own top aside, but Apps', which is its card's too).
-    const cards = SETTINGS_CATEGORIES.flatMap((c) => CATEGORY_SECTIONS[c].filter((s) => s === 'apps' || s !== c));
+    // Every card a category holds (its own top aside, but Apps' and Plan & license's, which are their card's too).
+    const cards = SETTINGS_CATEGORIES.flatMap((c) => CATEGORY_SECTIONS[c].filter((s) => s === 'apps' || s === 'plan' || s !== c));
     for (const section of cards)
       expect(
         list.some((e) => e.section === section && !e.item && !e.anchor),
@@ -261,6 +261,10 @@ describe('settings search: ranking', () => {
     // A card named as its category still comes first: Appearance (the theme) before the language.
     expect(first('en', 'appearance')).toBe('theme');
     expect(first('en', 'notifications')).toBe('notifications');
+    expect(first('en', 'plan')).toBe('plan');
+    expect(first('zh-TW', '方案與授權')).toBe('plan');
+    expect(entries.en.find((e) => e.id === 'plan')!.where).toEqual(['Plan & license']);
+    expect(entries['zh-TW'].find((e) => e.id === 'plan')!.where).toEqual(['方案與授權']);
   });
 
   it('finds a word in the plural as its singular, and the words people use to sign in and for limits', () => {
@@ -402,9 +406,16 @@ describe('settings search: what the page shows', () => {
     expect(entry('claude#env').where).toEqual(['Members', 'Anthropic Claude Code']);
   });
 
+  it('shows Plan & license only when commercial licensing enforcement is active', () => {
+    expect(entryShown(entry('plan'), none)).toBe(false);
+    expect(entryShown(entry('plan'), all)).toBe(false);
+    expect(entryShown(entry('plan'), { ...none, licenseEnforced: true })).toBe(true);
+    expect(entryShown(entry('plan'), { ...all, licenseEnforced: true })).toBe(true);
+  });
+
   it('lists every other card, row and member whatever the page has', () => {
     const always = entries.en.filter(
-      (e) => !['lead', 'sessions'].includes(e.section) && !e.id.endsWith('#env') && e.item !== 'hooks' && e.item !== 'checks',
+      (e) => !['lead', 'sessions', 'plan'].includes(e.section) && !e.id.endsWith('#env') && e.item !== 'hooks' && e.item !== 'checks',
     );
     expect(always.length).toBeGreaterThan(40);
     for (const e of always) expect(entryShown(e, none), e.id).toBe(true);

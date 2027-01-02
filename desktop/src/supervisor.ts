@@ -62,6 +62,7 @@ export type ServerRequest = Extract<
       | 'update-check'
       | 'update-install'
       | 'update-rollback'
+      | 'license-updates-until'
       | 'wsl-setup'
       | 'wsl-docker-setup'
       | 'wsl-bridge'
@@ -81,6 +82,7 @@ const REQUESTS: ServerRequest['type'][] = [
   'update-check',
   'update-install',
   'update-rollback',
+  'license-updates-until',
   'wsl-setup',
   'wsl-docker-setup',
   'wsl-bridge',

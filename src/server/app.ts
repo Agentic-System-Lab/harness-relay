@@ -65,6 +65,7 @@ import { createRecommendedCliManager, isManagedCliSlug, type RecommendedCliManag
 import { canInstallRecommendedCli, canRemoveRecommendedCli, recommendedToolById } from '../shared/recommendedTools';
 import { buildCoachingSnapshot, isCoachingStage } from '../shared/coaching';
 import { aboutInfo, relayVersion } from './about';
+import { LicenseService } from './licensing';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { composerSubmitWakesTask, messageTargetKind } from '../shared/projectAsk';
@@ -479,6 +480,8 @@ export interface AppDeps {
    * request's language, or undefined when they can (a fake in tests: the real one starts a sandbox).
    */
   labsUnavailable?: () => Promise<string | undefined>;
+  /** Commercial licensing & Free/Pro quota enforcement (`licensing.ts`); unrestricted when omitted in unit tests. */
+  licensing?: LicenseService;
   /** Returns true once the server has entered shutdown draining (rejects new requests with 503 while agents stop). */
   isShuttingDown?: () => boolean;
 }
@@ -672,6 +675,7 @@ export function createApp({
   probeCustomAcp = probeCustomAcpHarness,
   openDryRun = new OpenDryRunService({ settings, providers }),
   meetings = new MeetingService(store.database, voice, hub),
+  licensing = LicenseService.unrestricted(),
   ops = new WorkspaceOpsService(store.database, store),
   channelTunnel = new ChannelTunnelService(),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
@@ -733,6 +737,10 @@ export function createApp({
   isShuttingDown,
 }: AppDeps): Hono {
   const app = new Hono();
+  orchestrator.setTeamMemberCap(
+    (configured) => licensing.effectiveMaxTeamAgents(configured),
+    (requestedCount) => licensing.assertQuota({ resource: 'members', requestedCount }),
+  );
   const baseLimits = limits ?? limitsOf(CONFIG);
   const basePreviewDomain = previewDomain !== undefined ? previewDomain : CONFIG.previewDomain;
   const effectivePreviewDomain = () => settings.previewDomain(basePreviewDomain);
@@ -1221,6 +1229,76 @@ export function createApp({
     );
     return { ...v, ...(refused ? { defaultEditRefused: true as const } : {}), ...(error ? { agentsViewError: error } : {}) };
   };
+
+  app.get('/api/license', (c) =>
+    c.json(
+      licensing.view(
+        {
+          projects: store.countProjects(),
+          automations: store.countSchedules(),
+          meetingNotes: meetings.count(),
+        },
+        currentLang(),
+      ),
+    ),
+  );
+
+  app.post('/api/license/activate', async (c) => {
+    const b = await body<{ licenseKey?: unknown; deviceName?: unknown }>(c);
+    if (typeof b.licenseKey !== 'string') throw new HttpError(400, t().invalidField('licenseKey'));
+    const deviceName = typeof b.deviceName === 'string' ? b.deviceName : undefined;
+    await licensing.activate(b.licenseKey, { deviceName });
+    return c.json(
+      licensing.view(
+        {
+          projects: store.countProjects(),
+          automations: store.countSchedules(),
+          meetingNotes: meetings.count(),
+        },
+        currentLang(),
+      ),
+    );
+  });
+
+  app.post('/api/license/refresh', async (c) => {
+    await licensing.refresh();
+    return c.json(
+      licensing.view(
+        {
+          projects: store.countProjects(),
+          automations: store.countSchedules(),
+          meetingNotes: meetings.count(),
+        },
+        currentLang(),
+      ),
+    );
+  });
+
+  app.post('/api/license/deactivate', async (c) => {
+    const contentLength = c.req.header('content-length');
+    const b =
+      contentLength === '0'
+        ? ({} as { deviceId?: unknown; licenseKey?: unknown })
+        : await body<{ deviceId?: unknown; licenseKey?: unknown }>(c);
+    const target = typeof b.deviceId === 'string' && b.deviceId.trim() ? b.deviceId.trim() : undefined;
+    const licenseKey = typeof b.licenseKey === 'string' && b.licenseKey.trim() ? b.licenseKey.trim() : undefined;
+    await licensing.deactivate(target, { licenseKey });
+    return c.json(
+      licensing.view(
+        {
+          projects: store.countProjects(),
+          automations: store.countSchedules(),
+          meetingNotes: meetings.count(),
+        },
+        currentLang(),
+      ),
+    );
+  });
+
+  app.post('/api/license/portal', async (c) => {
+    const url = await licensing.billingPortalUrl();
+    return c.json({ url });
+  });
 
   app.get('/api/settings', (c) => c.json(settingsView()));
 
@@ -2921,6 +2999,7 @@ export function createApp({
     const id = c.req.param('id');
     const conv = getConv(id);
     const b = await body<{ title?: unknown; context?: unknown; audioMode?: unknown; captureScreen?: unknown }>(c);
+    licensing.assertQuota({ resource: 'meeting_notes', currentCount: meetings.count(), isNew: !meetings.countsTowardQuota(id) });
     const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim() : conv.title;
     return c.json({ meeting: meetings.ensure(id, { title, context: b.context, audioMode: b.audioMode, captureScreen: b.captureScreen }) });
   });
@@ -2929,6 +3008,9 @@ export function createApp({
     const id = c.req.param('id');
     getConv(id);
     const b = await body<{ title?: unknown; notes?: unknown; context?: unknown; audioMode?: unknown; captureScreen?: unknown }>(c);
+    if (meetings.hasMeeting(id) && !meetings.countsTowardQuota(id)) {
+      licensing.assertQuota({ resource: 'meeting_notes', currentCount: meetings.count(), isNew: true });
+    }
     return c.json({ meeting: meetings.update(id, b) });
   });
 
@@ -2936,6 +3018,7 @@ export function createApp({
     const id = c.req.param('id');
     const conv = getConv(id);
     const b = await body<{ audioMode?: unknown; captureScreen?: unknown; title?: unknown }>(c);
+    licensing.assertQuota({ resource: 'meeting_notes', currentCount: meetings.count(), isNew: !meetings.countsTowardQuota(id) });
     const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim() : conv.title;
     return c.json({ meeting: meetings.start(id, { audioMode: b.audioMode, captureScreen: b.captureScreen, title }) });
   });
@@ -3007,6 +3090,7 @@ export function createApp({
       const conv = getConv(id);
       const b = await body<{ text?: unknown; title?: unknown }>(c);
       if (typeof b.text !== 'string') throw new HttpError(400, t().meetingImportEmpty);
+      licensing.assertQuota({ resource: 'meeting_notes', currentCount: meetings.count(), isNew: !meetings.countsTowardQuota(id) });
       const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim() : conv.title;
       return c.json({ meeting: meetings.importTranscript(id, b.text, title) });
     },
@@ -3087,6 +3171,13 @@ export function createApp({
           .trim()
           .slice(0, 2000) || undefined,
       agents: (() => {
+        if (Array.isArray(b.agents)) {
+          licensing.assertQuota({
+            resource: 'members',
+            requestedCount: b.agents.length,
+            existingCount: existingPreset?.agents.length,
+          });
+        }
         const list = validateAgents(b.agents, getLimits().maxTeamAgents);
         assertKnownProviders(list.map((a) => a.provider));
         assertNoPausedAssignment(list, existingPreset?.agents);
@@ -3264,6 +3355,9 @@ export function createApp({
     }>(c);
     const group = getGroup(c.req.param('id'));
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
+    if (b.task && !group.task) {
+      licensing.assertQuota({ resource: 'projects', currentCount: store.countProjects(), isNew: true });
+    }
     if (
       !b.task &&
       (b.review !== undefined ||
@@ -3491,6 +3585,10 @@ export function createApp({
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);
     const reviewBefore = group.task?.review ?? 'auto';
     const threads = b.task ? [] : store.taskThreads(group.id).map((thread) => thread.id);
+    // Re-check project quota right before synchronous SQLite write to prevent TOCTOU across concurrent requests.
+    if (b.task && !store.getGroup(group.id)?.task) {
+      licensing.assertQuota({ resource: 'projects', currentCount: store.countProjects(), isNew: true });
+    }
     if (
       !store.setTaskGroup(group.id, b.task, goal, Date.now(), {
         root,
@@ -4795,6 +4893,9 @@ export function createApp({
       const now = Date.now();
       // Auto team: the lead agent designs the team for each question, starting with the first.
       // The agents first: creating a missing working directory is a side effect.
+      if (b.settings?.autoTeam !== true && Array.isArray(b.agents)) {
+        licensing.assertQuota({ resource: 'members', requestedCount: b.agents.length });
+      }
       const agents = b.settings?.autoTeam === true ? [] : validateAgents(b.agents, getLimits().maxTeamAgents);
       assertKnownProviders(agents.map((a) => a.provider));
       assertNoPausedAssignment(agents);
@@ -4863,6 +4964,7 @@ export function createApp({
   };
 
   app.post('/api/schedules', async (c) => {
+    licensing.assertQuota({ resource: 'automations', currentCount: store.countSchedules(), isNew: true });
     const b = await body<{ title?: unknown; settings?: Record<string, unknown>; createCwd?: unknown; schedule?: unknown; hook?: unknown }>(
       c,
     );
@@ -4918,8 +5020,11 @@ export function createApp({
     };
     const next = update.enabled ? nextRun(schedule, now) : undefined;
     if (next !== undefined) schedule.nextRunAt = next;
+    // Re-check automation quota immediately before committing to SQLite (closes async TOCTOU window).
+    licensing.assertQuota({ resource: 'automations', currentCount: store.countSchedules(), isNew: true });
     await newConversation(conv);
     try {
+      licensing.assertQuota({ resource: 'automations', currentCount: store.countSchedules(), isNew: true });
       store.setSchedule(conv, schedule, files.add, files.remove);
       orchestrator.systemNote(conv, t().scheduleCreatedNote);
       if (!skilled?.sole && !skilled?.direct) await orchestrator.designForSchedule(conv.id);
@@ -4984,6 +5089,13 @@ export function createApp({
       conv.id,
       t().busySettings,
       async () => {
+        if (Array.isArray(b.agents)) {
+          licensing.assertQuota({
+            resource: 'members',
+            requestedCount: b.agents.length,
+            existingCount: conv.agents.length,
+          });
+        }
         const agents = b.agents ? applyDiscoveryLeadEdit(conv, validateAgents(b.agents, getLimits().maxTeamAgents)) : conv.agents;
         assertKnownProviders(agents.map((a) => a.provider));
         if (b.agents) assertNoPausedAssignment(agents, conv.agents);
@@ -5246,6 +5358,7 @@ export function createApp({
    * there was), and answers it as the browser sees it.
    */
   const saveSchedule = async (conv: Conversation, input: unknown) => {
+    licensing.assertQuota({ resource: 'automations', currentCount: store.countSchedules(), isNew: !conv.schedule });
     const now = Date.now();
     const { skills: picked, ...update } = validateSchedule(input, now);
     const files = scheduleFileChanges(input);

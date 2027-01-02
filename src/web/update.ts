@@ -110,6 +110,12 @@ export function updateLine(
     return { text: p.kind === 'downloading' ? v.downloading(p.percent) : p.kind === 'waiting' ? v.waiting : v.installing, tone: 'news' };
   if (s.checking) return { text: v.checking, tone: 'muted' };
   if (s.available) return { text: v.available(s.available.version), tone: 'news' };
+  if (s.updateBlockedByLicense) {
+    return {
+      text: v.updateBlockedByLicense(s.updateBlockedByLicense.version, s.updateBlockedByLicense.updatesUntil),
+      tone: 'warn',
+    };
+  }
   // Refused for GitHub's limit: nothing for the user to do, the app asks again by itself, at a time it says.
   if (s.checkFailed && s.limitedUntil !== undefined) {
     // The time on one line: "10:07 AM" not broken before "AM" (WebKit's space there is a plain one).

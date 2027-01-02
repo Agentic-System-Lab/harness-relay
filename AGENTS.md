@@ -83,7 +83,7 @@ The developer guide's [Project layout](docs/developer-guide.md#project-layout) l
 | Formal verification | `bend/`, `LAWS.bend`, `PROOF.bend`, `scripts/bend-check.ts` | [Formal verification with Bend](docs/developer-guide.md#formal-verification-with-bend) |
 | Tests | `test/` (Vitest, about one file per module), `e2e/` (Playwright, fake CLIs in `e2e/fake-cli/`) | [Testing](docs/developer-guide.md#testing), [e2e/README.md](e2e/README.md) |
 | CI, releases, maintenance | `.github/`, `scripts/` (`ci-scope.ts`, `regression-tests.ts`, `cli-check/`, `release.ts`, `security-watch.ts`…) | [Continuous integration](docs/developer-guide.md#continuous-integration), [Releasing](docs/developer-guide.md#releasing) |
-| Website, download mirror, share links | `site/`, `mirror/`, `share-link/` (Cloudflare Workers, deployed by hand) | [Website](docs/developer-guide.md#website), [Releasing](docs/developer-guide.md#releasing) |
+| Website, download mirror, share links, licensing | `site/`, `mirror/`, `share-link/`, `licensing/` (Cloudflare Workers, deployed by hand) | [Website](docs/developer-guide.md#website), [Releasing](docs/developer-guide.md#releasing), [licensing/README.md](licensing/README.md) |
 | Design | `design/` (read by people, built by nothing) | [design-language.md](design/design-language.md) |
 | Runtime data | `data/` (`relay.db`, worktrees): git-ignored, never commit it | [Persistence](docs/architecture.md#persistence) |
 

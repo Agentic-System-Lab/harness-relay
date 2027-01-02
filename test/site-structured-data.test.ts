@@ -231,16 +231,20 @@ describe("the landing page's structured data", () => {
     }
   });
 
-  it('says the app is free as the page’s common questions do, under the license LICENSE has', () => {
-    // The page's answer to "Is Harness Relay free?" (#faq), which is what the offer and isAccessibleForFree say:
-    // free of charge for the uses the license allows (royalty-free), nothing else priced.
+  it('says the app offers Free, Pro Monthly ($9.99), and Pro Perpetual ($79.99) as the page’s common questions do, under LICENSE', () => {
     const license = read('LICENSE');
     expect(license).toContain('royalty-free');
     expect(license).toContain('only for your own internal business purposes or for non-commercial or\npersonal use');
+    expect(license).toContain('Commercial Pro Features & License Enforcement');
     const answers = {
-      en: 'Yes, for your own internal business purposes and for non-commercial or personal use',
-      'zh-TW': '免費，用在你自己的內部業務，或非商業、個人用途',
+      en: 'Yes — the Free plan is free forever for basic multi-AI collaboration',
+      'zh-TW': '提供永久免費的 Free 方案，包含基礎多 AI 協作',
     };
+    const expectedOffers = [
+      { '@type': 'Offer', name: 'Free', price: '0', priceCurrency: 'USD' },
+      { '@type': 'Offer', name: 'Pro Monthly', price: '9.99', priceCurrency: 'USD' },
+      { '@type': 'Offer', name: 'Pro Perpetual', price: '79.99', priceCurrency: 'USD' },
+    ];
     for (const { file, lang } of PAGES) {
       const p = page(file);
       expect(faq(p.html)[lang === 'en' ? 'Is Harness Relay free?' : 'Harness Relay 免費嗎？'], file).toMatch(
@@ -248,13 +252,13 @@ describe("the landing page's structured data", () => {
       );
       const app = node(p.data, 'SoftwareApplication');
       expect(app.isAccessibleForFree, file).toBe(true);
-      expect(app.offers, file).toEqual({ '@type': 'Offer', price: '0', priceCurrency: 'USD' });
+      expect(app.offers, file).toEqual(expectedOffers);
     }
   });
 
-  it('claims nothing the page may not: no version, size, other price, star or download count, rating or review', () => {
+  it('claims nothing the page may not: no version, size, unannounced price, star or download count, rating or review', () => {
     // The page reads the version and the stars from GitHub as it loads, shows no installer sizes and has no ratings
-    // (DESIGN-GUIDELINES.md, "Facts only"); the one price is the free offer checked above.
+    // (DESIGN-GUIDELINES.md, "Facts only"); the only prices are the three published plans checked above.
     const never = [
       'softwareVersion',
       'version',
@@ -274,7 +278,7 @@ describe("the landing page's structured data", () => {
       expect(
         keys.filter((key) => key === 'price' || key === 'offers'),
         file,
-      ).toEqual(['offers', 'price']);
+      ).toEqual(['offers', 'offers', 'price', 'offers', 'price', 'offers', 'price']);
     }
   });
 });
@@ -435,9 +439,14 @@ describe('site/llms.txt', () => {
     // test/site-docs.test.ts check theirs).
     const canonical = [
       ...PAGES.map(({ file }) => page(file).canonical),
-      ...['site/use-cases/index.html', 'site/zh-TW/use-cases/index.html', 'site/docs/index.html', 'site/zh-TW/docs/index.html'].map(
-        (file) => read(file).match(/<link rel="canonical" href="([^"]+)" \/>/)![1],
-      ),
+      ...[
+        'site/pricing/index.html',
+        'site/zh-TW/pricing/index.html',
+        'site/use-cases/index.html',
+        'site/zh-TW/use-cases/index.html',
+        'site/docs/index.html',
+        'site/zh-TW/docs/index.html',
+      ].map((file) => read(file).match(/<link rel="canonical" href="([^"]+)" \/>/)![1]),
     ];
     const sitemap = read('site/sitemap.xml');
     for (const { url } of links) {

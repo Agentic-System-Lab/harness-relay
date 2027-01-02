@@ -45,6 +45,7 @@ import type {
 import { parsePreviewStartEvent, sseMessages } from './appPreview';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
 import { AUTH_KEY_HEADER, SIGNED_OUT } from '../shared/auth';
+import { LICENSE_QUOTA_EXCEEDED } from '../shared/licensing';
 import { CWD_MISSING, DEFAULT_ACCOUNT, GIT_MISSING, STOP_HELD } from '../shared/types';
 import type {
   AboutInfo,
@@ -184,6 +185,7 @@ import type {
   SkillRequest,
   LimitsSettingsPatch,
   LimitsSettingsView,
+  LicenseView,
   PreviewAutoCheckResult,
   PreviewAutoSetupRequest,
   PreviewDomainSettingsView,
@@ -252,9 +254,16 @@ const accountQuery = (account: string) => (account ? `?account=${encodeURICompon
 
 export const GIT_INSTALL_EVENT = 'relay:git-install';
 export const GIT_AVAILABLE_EVENT = 'relay:git-available';
+export const LICENSE_QUOTA_EVENT = 'relay:license-quota';
 
 export function requestGitInstall(requirement: GitRequirement = 'git'): void {
   window.dispatchEvent(new CustomEvent(GIT_INSTALL_EVENT, { detail: requirement }));
+}
+
+export function notifyLicenseQuotaExceeded(message: string): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(LICENSE_QUOTA_EVENT, { detail: { message } }));
+  }
 }
 
 const gitInstallPath = (requirement: GitRequirement) => `/api/git-install${requirement === 'gitBash' ? '?bash=1' : ''}`;
@@ -357,7 +366,9 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     if (res.status === 401 && (await signedOut(err.code, key, o))) return request<T>(method, path, body, signal, { ...o, resent: true });
     const paths = Array.isArray(err.paths) ? err.paths.filter((p): p is string => typeof p === 'string') : undefined;
     if (err.code === GIT_MISSING) requestGitInstall();
-    throw new ApiError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code, paths);
+    const message = err.error ?? `${res.status} ${res.statusText}`;
+    if (res.status === 402 && err.code === LICENSE_QUOTA_EXCEEDED) notifyLicenseQuotaExceeded(message);
+    throw new ApiError(message, res.status, err.code, paths);
   }
   return data as T;
 }
@@ -452,7 +463,7 @@ async function postTask<T>(path: string, body: Record<string, unknown>, stopped?
     return result;
   } catch (err) {
     if (err instanceof ApiError) {
-      if (err.status === 400 || err.status === 404 || err.status === 409 || err.status === 422) forget();
+      if (err.status === 400 || err.status === 402 || err.status === 404 || err.status === 409 || err.status === 422) forget();
       throw err;
     }
     throw new Error(currentMessages().chat.deliveryUnknown, { cause: err });
@@ -475,6 +486,7 @@ async function requestText(path: string, o: Sending = {}): Promise<string> {
     }
     if (res.status === 401 && (await signedOut(code, key, o))) return requestText(path, { resent: true });
     if (code === GIT_MISSING) requestGitInstall();
+    if (res.status === 402 && code === LICENSE_QUOTA_EXCEEDED) notifyLicenseQuotaExceeded(msg);
     throw new ApiError(msg, res.status, code);
   }
   return text;
@@ -2026,6 +2038,18 @@ export const api = {
   deleteChannel: (id: string) => request<{ ok: true }>('DELETE', `/api/channels/${encodeURIComponent(id)}`),
   testChannel: (id: string, b?: { eventType?: string; payload?: unknown }) =>
     request<{ ok: true; conversationId: string; messageId: string }>('POST', `/api/channels/${encodeURIComponent(id)}/test`, b ?? {}),
+
+  // Commercial licensing (Free / Pro Monthly / Pro Perpetual)
+  license: () => request<LicenseView>('GET', '/api/license'),
+  activateLicense: (licenseKey: string, deviceName?: string) =>
+    request<LicenseView>('POST', '/api/license/activate', { licenseKey, ...(deviceName ? { deviceName } : {}) }),
+  refreshLicense: () => request<LicenseView>('POST', '/api/license/refresh', {}),
+  deactivateLicense: (deviceId?: string, licenseKey?: string) =>
+    request<LicenseView>('POST', '/api/license/deactivate', {
+      ...(deviceId ? { deviceId } : {}),
+      ...(licenseKey ? { licenseKey } : {}),
+    }),
+  licensePortal: () => request<{ url: string }>('POST', '/api/license/portal', {}),
 
   // Unified Agent Virtual Office (read-only snapshot)
   virtualOffice: () => request<VirtualOfficeSnapshot>('GET', '/api/office'),

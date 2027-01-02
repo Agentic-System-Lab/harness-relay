@@ -32,6 +32,7 @@ import ./bend/settings_autosave.bend as AutoSave
 import ./bend/experience.bend as Exp
 import ./bend/lead_eval.bend as LeadEval
 import ./bend/virtual_office.bend as VOffice
+import ./bend/licensing.bend as Lic
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -13729,3 +13730,116 @@ law workspace_ask_pill_viewing_or_seen_or_non_terminal_clears_unread:
       Bool.not(Feat.workspace_ask_pill_unread(a, b, True{}))
     )
   ) == True{} : Bool}
+
+# --- 29. Commercial Licensing, Free/Pro Quotas & Perpetual Updates ----------
+
+law licensing_no_token_is_free:
+  for sv: Bool
+  for dm: Bool
+  for rv: Bool
+  for pl: Lic.LicPlan
+  for ne: Bool
+  for bu: Bool
+  {Lic.evaluate_license_tier(False{}, sv, dm, rv, pl, ne, bu) == Lic.TierFree{} : Lic.LicTier}
+
+law licensing_invalid_sig_is_free:
+  for dm: Bool
+  for rv: Bool
+  for pl: Lic.LicPlan
+  for ne: Bool
+  for bu: Bool
+  {Lic.evaluate_license_tier(True{}, False{}, dm, rv, pl, ne, bu) == Lic.TierFree{} : Lic.LicTier}
+
+law licensing_invalid_sig_status:
+  for dm: Bool
+  for rv: Bool
+  for pl: Lic.LicPlan
+  for ne: Bool
+  for gp: Bool
+  for bu: Bool
+  {Lic.evaluate_license_status(True{}, False{}, dm, rv, pl, ne, gp, bu) == Lic.StatusInvalid{} : Lic.LicStatus}
+
+law licensing_device_mismatch_is_free:
+  for rv: Bool
+  for pl: Lic.LicPlan
+  for ne: Bool
+  for bu: Bool
+  {Lic.evaluate_license_tier(True{}, True{}, False{}, rv, pl, ne, bu) == Lic.TierFree{} : Lic.LicTier}
+
+law licensing_revoked_is_free:
+  for pl: Lic.LicPlan
+  for ne: Bool
+  for bu: Bool
+  {Lic.evaluate_license_tier(True{}, True{}, True{}, True{}, pl, ne, bu) == Lic.TierFree{} : Lic.LicTier}
+
+law licensing_perpetual_covered_is_pro_forever:
+  for ne: Bool
+  {Lic.evaluate_license_tier(True{}, True{}, True{}, False{}, Lic.PlanProPerpetual{}, ne, True{}) == Lic.TierPro{} : Lic.LicTier}
+
+law licensing_perpetual_past_updates_is_free:
+  for ne: Bool
+  {Lic.evaluate_license_tier(True{}, True{}, True{}, False{}, Lic.PlanProPerpetual{}, ne, False{}) == Lic.TierFree{} : Lic.LicTier}
+
+law licensing_perpetual_past_updates_status:
+  for ne: Bool
+  for ig: Bool
+  {Lic.evaluate_license_status(True{}, True{}, True{}, False{}, Lic.PlanProPerpetual{}, ne, ig, False{}) == Lic.StatusUpdatesExpired{} : Lic.LicStatus}
+
+law licensing_monthly_expired_is_free:
+  for bu: Bool
+  {Lic.evaluate_license_tier(True{}, True{}, True{}, False{}, Lic.PlanProMonthly{}, False{}, bu) == Lic.TierFree{} : Lic.LicTier}
+
+law licensing_monthly_grace_stays_pro:
+  for bu: Bool
+  {Lic.evaluate_license_status(True{}, True{}, True{}, False{}, Lic.PlanProMonthly{}, True{}, True{}, bu) == Lic.StatusGrace{} : Lic.LicStatus}
+
+law licensing_pro_always_passes_quota:
+  for enf: Bool
+  for k: Lic.QuotaKind
+  for n: Bool
+  for b: Bool
+  for w: Bool
+  {Lic.check_quota(Lic.TierPro{}, enf, k, n, b, w) == True{} : Bool}
+
+law licensing_free_edit_existing_project_allowed:
+  for b: Bool
+  for w: Bool
+  {Lic.check_quota(Lic.TierFree{}, True{}, Lic.QuotaProject{}, False{}, b, w) == True{} : Bool}
+
+law licensing_free_edit_existing_automation_allowed:
+  for b: Bool
+  for w: Bool
+  {Lic.check_quota(Lic.TierFree{}, True{}, Lic.QuotaAutomation{}, False{}, b, w) == True{} : Bool}
+
+law licensing_free_edit_existing_meeting_allowed:
+  for b: Bool
+  for w: Bool
+  {Lic.check_quota(Lic.TierFree{}, True{}, Lic.QuotaMeeting{}, False{}, b, w) == True{} : Bool}
+
+law licensing_free_shrink_existing_team_allowed:
+  for n: Bool
+  for b: Bool
+  {Lic.check_quota(Lic.TierFree{}, True{}, Lic.QuotaMembers{}, n, b, True{}) == True{} : Bool}
+
+law licensing_free_new_project_at_cap_blocked:
+  for w: Bool
+  {Lic.check_quota(Lic.TierFree{}, True{}, Lic.QuotaProject{}, True{}, False{}, w) == False{} : Bool}
+
+law licensing_free_new_automation_at_cap_blocked:
+  for w: Bool
+  {Lic.check_quota(Lic.TierFree{}, True{}, Lic.QuotaAutomation{}, True{}, False{}, w) == False{} : Bool}
+
+law licensing_free_new_meeting_at_cap_blocked:
+  for w: Bool
+  {Lic.check_quota(Lic.TierFree{}, True{}, Lic.QuotaMeeting{}, True{}, False{}, w) == False{} : Bool}
+
+law licensing_free_grow_team_past_cap_blocked:
+  for n: Bool
+  {Lic.check_quota(Lic.TierFree{}, True{}, Lic.QuotaMembers{}, n, False{}, False{}) == False{} : Bool}
+
+law licensing_desktop_update_blocks_uncovered_perpetual:
+  {Lic.desktop_update_covered(True{}, False{}) == False{} : Bool}
+
+law licensing_desktop_update_allows_without_cutoff:
+  for r: Bool
+  {Lic.desktop_update_covered(False{}, r) == True{} : Bool}

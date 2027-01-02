@@ -216,4 +216,52 @@
     <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/troubleshooting/" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/troubleshooting/" />
   </url>
+  <url>
+    <loc>https://harnessrelay.app/pricing/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/pricing/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/pricing/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/pricing/" />
+  </url>
+  <url>
+    <loc>https://harnessrelay.app/zh-TW/pricing/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/pricing/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/pricing/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/pricing/" />
+  </url>
+  <url>
+    <loc>https://harnessrelay.app/terms/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/terms/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/terms/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/terms/" />
+  </url>
+  <url>
+    <loc>https://harnessrelay.app/zh-TW/terms/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/terms/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/terms/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/terms/" />
+  </url>
+  <url>
+    <loc>https://harnessrelay.app/privacy/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/privacy/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/privacy/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/privacy/" />
+  </url>
+  <url>
+    <loc>https://harnessrelay.app/zh-TW/privacy/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/privacy/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/privacy/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/privacy/" />
+  </url>
+  <url>
+    <loc>https://harnessrelay.app/refund/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/refund/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/refund/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/refund/" />
+  </url>
+  <url>
+    <loc>https://harnessrelay.app/zh-TW/refund/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/refund/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/refund/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/refund/" />
+  </url>
 </urlset>

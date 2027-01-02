@@ -31,6 +31,7 @@ import ./bend/settings_autosave.bend as AutoSave
 import ./bend/experience.bend as Exp
 import ./bend/lead_eval.bend as LeadEval
 import ./bend/virtual_office.bend as VOffice
+import ./bend/licensing.bend as Lic
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -17746,3 +17747,75 @@ def Laws.workspace_ask_pill_viewing_or_seen_or_non_terminal_clears_unread(a, b):
     case True{} True{}:
       {==}
 
+# --- 29. Commercial Licensing, Free/Pro Quotas & Perpetual Updates ----------
+
+def Laws.licensing_no_token_is_free(sv, dm, rv, pl, ne, bu):
+  {==}
+
+def Laws.licensing_invalid_sig_is_free(dm, rv, pl, ne, bu):
+  {==}
+
+def Laws.licensing_invalid_sig_status(dm, rv, pl, ne, gp, bu):
+  {==}
+
+def Laws.licensing_device_mismatch_is_free(rv, pl, ne, bu):
+  {==}
+
+def Laws.licensing_revoked_is_free(pl, ne, bu):
+  {==}
+
+def Laws.licensing_perpetual_covered_is_pro_forever(ne):
+  {==}
+
+def Laws.licensing_perpetual_past_updates_is_free(ne):
+  {==}
+
+def Laws.licensing_perpetual_past_updates_status(ne, ig):
+  {==}
+
+def Laws.licensing_monthly_expired_is_free(bu):
+  {==}
+
+def Laws.licensing_monthly_grace_stays_pro(bu):
+  {==}
+
+def Laws.licensing_pro_always_passes_quota(enf, k, n, b, w):
+  match enf:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.licensing_free_edit_existing_project_allowed(b, w):
+  {==}
+
+def Laws.licensing_free_edit_existing_automation_allowed(b, w):
+  {==}
+
+def Laws.licensing_free_edit_existing_meeting_allowed(b, w):
+  {==}
+
+def Laws.licensing_free_shrink_existing_team_allowed(n, b):
+  match b:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.licensing_free_new_project_at_cap_blocked(w):
+  {==}
+
+def Laws.licensing_free_new_automation_at_cap_blocked(w):
+  {==}
+
+def Laws.licensing_free_new_meeting_at_cap_blocked(w):
+  {==}
+
+def Laws.licensing_free_grow_team_past_cap_blocked(n):
+  {==}
+
+def Laws.licensing_desktop_update_blocks_uncovered_perpetual():
+  {==}
+
+def Laws.licensing_desktop_update_allows_without_cutoff(r):
+  {==}

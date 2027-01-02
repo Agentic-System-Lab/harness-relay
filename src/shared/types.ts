@@ -1692,7 +1692,8 @@ export interface MemoryNoteUpdate {
 /** Global/project SSE push event (P2 B9). */
 export type GlobalServerEvent =
   | { type: 'board_changed'; groupId?: string; at: number }
-  | { type: 'attention_changed'; groupId?: string; conversationId?: string; at: number };
+  | { type: 'attention_changed'; groupId?: string; conversationId?: string; at: number }
+  | { type: 'license_changed'; groupId?: string; at: number };
 
 /** Persisted detached background job record surviving server restarts (P2 B13). */
 export interface DetachedJobRecord {
@@ -10206,6 +10207,12 @@ export interface DesktopUpdate {
    * running version is read (GitHub's comparison of the two; the release's page for a build of your own).
    */
   available?: { version: string; changes: string };
+  /**
+   * A newer release exists, but the user's Pro Perpetual 1-year update window (`updatesUntil`) ended before
+   * that release's date: automatic update is held back so the user stays on their forever-Pro version until
+   * they extend updates.
+   */
+  updateBlockedByLicense?: { version: string; updatesUntil: string; changes: string };
   /** A previous version kept from the last update that the user can roll back to. */
   rollback?: RollbackOffer;
   /** The version the user last rolled back from: its automatic dialog offer is skipped until a newer version comes out. */
@@ -10344,6 +10351,8 @@ export type ServerToDesktop =
   | { type: 'update-install' }
   /** The user asks from the chat: roll back to the previous release (the app asks first, as from its menu). */
   | { type: 'update-rollback' }
+  /** Current Pro Perpetual update-eligibility cutoff (`YYYY-MM-DD`), or undefined when not capped (Free or Monthly). */
+  | { type: 'license-updates-until'; updatesUntil?: string }
   /**
    * Windows: the user asks from the chat (Settings → Advanced → Sandboxes or New chat's dialog) to
    * install/update/enable WSL2 and switch to it, optionally copying native Windows data on first switch.
@@ -10896,6 +10905,87 @@ export interface OpsAuditEntry {
 
 export interface GlobalOutboxItem extends OutboxItem {
   conversationTitle: string;
+}
+
+// --- Commercial licensing & Free/Pro quotas (docs/proposals/paddle-licensing.md) ---
+
+export type LicenseTier = 'free' | 'pro';
+
+export type LicensePlan = 'free' | 'pro_monthly' | 'pro_perpetual';
+
+export type LicenseStatus = 'free' | 'active' | 'grace' | 'expired' | 'updates_expired' | 'revoked' | 'invalid';
+
+export type QuotaResource = 'projects' | 'members' | 'automations' | 'meeting_notes';
+
+/** Signed Ed25519 entitlement payload embedded in `hr1.<payload>.<signature>`. */
+export interface LicensePayload {
+  v: 1;
+  licenseId: string;
+  /** Masked key hint safe to display in UI (e.g. `HRPRO-••••-ABCD`). */
+  keyHint: string;
+  plan: Exclude<LicensePlan, 'free'>;
+  emailHint?: string;
+  deviceId: string;
+  maxDevices: number;
+  /** Epoch ms when this token was signed by the licensing server. */
+  issuedAt: number;
+  /** Monthly subscription lease expiry (epoch ms; includes 14-day offline grace). Absent for perpetual licenses. */
+  expiresAt?: number;
+  /** Current billing period end (epoch ms) for monthly subscriptions, shown in Settings. */
+  periodEndAt?: number;
+  /** True when a monthly subscriber scheduled cancellation at the end of the current period. */
+  cancelAtPeriodEnd?: boolean;
+  /** Inclusive last release date (`YYYY-MM-DD`) covered by a perpetual license's 1-year update window. */
+  updatesUntil?: string;
+}
+
+export interface LicenseDeviceView {
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  activatedAt: number;
+  lastSeenAt: number;
+  current: boolean;
+}
+
+export interface LicenseUsageView {
+  projects: number;
+  automations: number;
+  meetingNotes: number;
+}
+
+export interface LicenseLimitsView {
+  maxProjects: number | null;
+  maxMembers: number | null;
+  maxAutomations: number | null;
+  maxMeetingNotes: number | null;
+}
+
+/** Client-safe license status returned by `GET /api/license` (never contains raw license keys or tokens). */
+export interface LicenseView {
+  tier: LicenseTier;
+  plan: LicensePlan;
+  status: LicenseStatus;
+  enforced: boolean;
+  keyHint?: string;
+  emailHint?: string;
+  deviceId: string;
+  maxDevices: number;
+  devices: LicenseDeviceView[];
+  issuedAt?: number;
+  expiresAt?: number;
+  periodEndAt?: number;
+  cancelAtPeriodEnd?: boolean;
+  updatesUntil?: string;
+  buildDate?: string;
+  lastRefreshedAt?: number;
+  limits: LicenseLimitsView;
+  usage: LicenseUsageView;
+  /** Whether online status refresh is available (true when a license key is stored; false for air-gapped `hr1.` tokens). */
+  canRefresh: boolean;
+  /** Whether Paddle Customer Portal is available (true for active/grace/expired Monthly licenses with a key). */
+  canManageBilling: boolean;
+  pricingUrl: string;
 }
 
 // --- AI collaboration coaching & mindset milestones (src/shared/coaching.ts) -----------------

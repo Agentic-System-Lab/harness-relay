@@ -17,7 +17,7 @@ import {
   SettingsView,
   UpdateStatus,
 } from '../shared/types';
-import { GIT_INSTALL_EVENT, SIGNED_OUT_EVENT, api } from './api';
+import { GIT_INSTALL_EVENT, LICENSE_QUOTA_EVENT, SIGNED_OUT_EVENT, api } from './api';
 import { keyArrived } from './auth';
 import { ChatView } from './components/ChatView';
 import { Deferred, lazyPart } from './components/Deferred';
@@ -36,6 +36,7 @@ import { taskGroupName, taskThreads } from './taskGroups';
 import { InboxButton } from './components/InboxButton';
 import { LogoSpinner } from './components/Logo';
 import { GitInstallDialog } from './components/GitInstallDialog';
+import { LicenseQuotaDialog } from './components/LicenseSettings';
 import { NewChat, emptyChatDraft } from './components/NewChat';
 import { NewProject, emptyProjectDraft } from './components/NewProject';
 import { NewSchedule, createAutomationDraft, type NewAutomationDraft } from './components/NewSchedule';
@@ -896,10 +897,19 @@ function RelayApp() {
     return () => window.removeEventListener(GIT_INSTALL_EVENT, request);
   }, []);
   const closeGitInstall = () => setGitOffer((previous) => previous && { ...previous, open: false });
+  const [quotaNotice, setQuotaNotice] = useState<string | null>(null);
+  useEffect(() => {
+    const onQuota = (event: Event) => {
+      const detail = (event as CustomEvent<{ message?: string }>).detail;
+      if (detail?.message) setQuotaNotice(detail.message);
+    };
+    window.addEventListener(LICENSE_QUOTA_EVENT, onQuota);
+    return () => window.removeEventListener(LICENSE_QUOTA_EVENT, onQuota);
+  }, []);
 
   // Shown only while no other dialog is open (it would take that one's keys), then kept while on offer.
   const dialogs = useDialogsOpen();
-  const held = useDialogsHeld() > 0 || gitOffer?.open === true;
+  const held = useDialogsHeld() > 0 || gitOffer?.open === true || quotaNotice !== null;
   // Closed without Later (Escape, ×): not offered again while the page is open.
   const [closedFor, setClosedFor] = useState<string>();
   const offerable = shouldOffer(update, dismissed, isAppWindow(navigator.userAgent), closedFor);
@@ -1474,6 +1484,16 @@ function RelayApp() {
             onClose={closeGitInstall}
           />
         )}
+        {quotaNotice && (
+          <LicenseQuotaDialog
+            message={quotaNotice}
+            onOpenPlan={() => {
+              setQuotaNotice(null);
+              location.hash = settingsHref('plan');
+            }}
+            onClose={() => setQuotaNotice(null)}
+          />
+        )}
         {(() => {
           const readyCount = providers.filter((p) => providerState(p) === 'ok').length;
           return (
@@ -1494,6 +1514,7 @@ function RelayApp() {
                   envItems ||
                   offer ||
                   gitOffer?.open ||
+                  quotaNotice ||
                   leadAskOpen ||
                   branchSource,
                 ),
