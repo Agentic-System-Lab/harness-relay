@@ -1876,6 +1876,116 @@ test.describe('on a phone', () => {
         expect((await view.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         await expect(folded.locator('.plan-folded-text')).toContainText(answered);
       });
+
+      test(`an expanded team design keeps Hide/收合 pinned to the top-right corner across phone and tablet widths (${lang})`, async ({
+        page,
+        relay,
+      }) => {
+        await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { autoTeam: true, autoConfirm: true });
+        await composer(page).fill('Hello there');
+        await page.locator('.composer .send').tap();
+        await finishedReply(page, 'Claude', TURN_MS * 2);
+        const folded = page.locator('.plan-card.plan-folded');
+        await expect(folded).toBeVisible();
+        await folded.getByRole('button', { name: lang === 'en' ? 'View team' : '查看團隊' }).tap();
+        const card = page.locator('.plan-card:not(.plan-folded)').last();
+        const hide = card.locator('.plan-head .plan-fold');
+        await expect(hide).toHaveText(lang === 'en' ? 'Hide' : '收合');
+
+        // Exercise a realistic long lead member + model label like "Google Antigravity · gemini-4-hydrogen".
+        await card.locator('.plan-head-by').evaluate((el, isZh) => {
+          el.textContent = isZh
+            ? '首席成員：Google Antigravity · gemini-4-hydrogen'
+            : 'Lead member: Google Antigravity · gemini-4-hydrogen';
+        }, lang === 'zh-TW');
+
+        for (const width of [320, 390, 412, 768, 1024]) {
+          await page.setViewportSize({ width, height: 844 });
+          await card.scrollIntoViewIfNeeded();
+          const metrics = await card.evaluate((el) => {
+            const head = el.querySelector<HTMLElement>('.plan-head')!;
+            const title = el.querySelector<HTMLElement>('.plan-head-title')!;
+            const by = el.querySelector<HTMLElement>('.plan-head-by')!;
+            const btn = el.querySelector<HTMLElement>('.plan-fold')!;
+            const cardRect = el.getBoundingClientRect();
+            const headRect = head.getBoundingClientRect();
+            const titleRect = title.getBoundingClientRect();
+            const byRect = by.getBoundingClientRect();
+            const btnRect = btn.getBoundingClientRect();
+
+            // Measure effective coarse-pointer touch reach via hit testing (includes ::after).
+            const cx = btnRect.left + btnRect.width / 2;
+            const cy = btnRect.top + btnRect.height / 2;
+            const hit = (x: number, y: number) => btn.contains(document.elementFromPoint(x, y));
+            let top = btnRect.top + 1;
+            while (hit(cx, top - 1) && top > cardRect.top - 30) top--;
+            let bottom = btnRect.bottom - 1;
+            while (hit(cx, bottom + 1) && bottom < cardRect.bottom + 30) bottom++;
+            let left = btnRect.left + 1;
+            while (hit(left - 1, cy) && left > cardRect.left) left--;
+            let right = btnRect.right - 1;
+            while (hit(right + 1, cy) && right < cardRect.right + 10) right++;
+
+            const activitySummary = el.querySelector<HTMLElement>('.tool-group > summary');
+            const activityClear = activitySummary
+              ? (() => {
+                  const ar = activitySummary.getBoundingClientRect();
+                  const hitEl = document.elementFromPoint(btnRect.left + btnRect.width / 2, ar.top + ar.height / 2);
+                  return Boolean(hitEl && !btn.contains(hitEl));
+                })()
+              : true;
+
+            return {
+              pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+              cardOverflow: el.scrollWidth - el.clientWidth,
+              cardInnerWidth: el.clientWidth - 32,
+              headRight: headRect.right,
+              titleTop: titleRect.top,
+              titleBottom: titleRect.bottom,
+              titleRight: titleRect.right,
+              titleMidY: (titleRect.top + titleRect.bottom) / 2,
+              byTop: byRect.top,
+              byBottom: byRect.bottom,
+              byMidY: (byRect.top + byRect.bottom) / 2,
+              btnTop: btnRect.top,
+              btnBottom: btnRect.bottom,
+              btnLeft: btnRect.left,
+              btnRight: btnRect.right,
+              btnHeight: btnRect.height,
+              btnMidY: (btnRect.top + btnRect.bottom) / 2,
+              tapHeight: bottom - top + 1,
+              tapWidth: right - left + 1,
+              activityClear,
+            };
+          });
+
+          expect(metrics.pageOverflow, `${lang} ${width}px page overflow`).toBeLessThanOrEqual(1);
+          expect(metrics.cardOverflow, `${lang} ${width}px card overflow`).toBeLessThanOrEqual(1);
+          expect(metrics.activityClear, `${lang} ${width}px PlanActivity summary not intercepted`).toBe(true);
+          // Hide/收合 stays on the exact top row beside Team design, vertically centered and flush right.
+          expect(Math.abs(metrics.btnTop - metrics.titleTop), `${lang} ${width}px top row`).toBeLessThanOrEqual(1.5);
+          expect(Math.abs(metrics.btnMidY - metrics.titleMidY), `${lang} ${width}px vertical center`).toBeLessThanOrEqual(1);
+          expect(Math.abs(metrics.btnRight - metrics.headRight), `${lang} ${width}px right aligned`).toBeLessThanOrEqual(1.5);
+          expect(metrics.btnLeft, `${lang} ${width}px does not overlap title`).toBeGreaterThanOrEqual(metrics.titleRight - 0.5);
+          expect(metrics.btnHeight, `${lang} ${width}px single line`).toBeLessThanOrEqual(28);
+          // Coarse-pointer touch reach is >= 44x44 without stretching the visual row.
+          expect(metrics.tapHeight, `${lang} ${width}px tap height`).toBeGreaterThanOrEqual(43);
+          expect(metrics.tapWidth, `${lang} ${width}px tap width`).toBeGreaterThanOrEqual(43);
+
+          if (metrics.cardInnerWidth <= 560) {
+            // Narrow card: lead subtitle sits cleanly on row 2 below the title + Hide row.
+            expect(metrics.byTop, `${lang} ${width}px lead below title`).toBeGreaterThanOrEqual(metrics.titleBottom - 0.5);
+            expect(metrics.byTop, `${lang} ${width}px lead below Hide`).toBeGreaterThanOrEqual(metrics.btnBottom - 0.5);
+          } else {
+            // Wide card: title, lead subtitle, and Hide share row 1 vertically centered.
+            expect(Math.abs(metrics.byMidY - metrics.titleMidY), `${lang} ${width}px wide single row`).toBeLessThanOrEqual(1);
+          }
+        }
+
+        // Tapping Hide folds the card back cleanly.
+        await hide.tap();
+        await expect(folded).toBeVisible();
+      });
     });
 
   for (const lang of ['en', 'zh-TW'] as const)
@@ -1888,8 +1998,8 @@ test.describe('on a phone', () => {
         await page.route('**/api/computer', (route) =>
           route.fulfill({
             json: {
-              cua: { version: '0.34.10', own: true, path: '/x/cua' },
-              installs: '0.34.10',
+              cua: { version: '0.36.39', own: true, path: '/x/cua' },
+              installs: '0.36.39',
               image: { downloadedAt: Date.now() },
               computers: [
                 { name: 'a', folder: '/home/someone/chats', chats: ['c1'], status: 'off' },
@@ -1959,7 +2069,7 @@ test.describe('on a phone', () => {
                   [document.documentElement, ...document.querySelectorAll<HTMLElement>('*')]
                     .filter(
                       (el) =>
-                        !el.matches('.settings-categories > ul, .cli-picker, .example-pills, textarea, pre') &&
+                        !el.matches('.settings-categories > ul, .example-pills, textarea, pre') &&
                         el.scrollWidth > el.clientWidth + 1 &&
                         (el === document.documentElement || ['auto', 'scroll'].includes(getComputedStyle(el).overflowX)),
                     )
@@ -2449,28 +2559,93 @@ test.describe('on a phone', () => {
     }
   });
 
-  test("on a narrow phone, voice input's languages stay on one row that scrolls sideways, in either language", async ({ page, relay }) => {
-    const row = page.locator('.segmented.voice-languages');
-    for (const lang of ['en', 'zh-TW'] as const) {
-      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+  test('Lead member CLI, Tool library memory scope, and voice recognition language use native dropdowns across all device sizes, in either language', async ({
+    page,
+    relay,
+  }) => {
+    const widths = [280, 320, 390, 768, 1024, 1280];
+    const checkSelectFits = async (sel: Locator, desc: string) => {
+      await expect(sel, desc).toBeVisible();
+      const box = await sel.boundingBox();
+      expect(box, desc).toBeTruthy();
+      expect(box!.height, `${desc} touch height`).toBeGreaterThanOrEqual(44);
+      expect(await sel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${desc} no self scroll`).toBe(true);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        `${desc} page no sideways scroll`,
+      ).toBeLessThanOrEqual(1);
+    };
+
+    for (const [lang, theme] of [
+      ['en', 'light'],
+      ['zh-TW', 'dark'],
+    ] as const) {
+      await page.evaluate(
+        ([l, th]) => {
+          localStorage.setItem('relay:lang', l);
+          localStorage.setItem('relay:theme', th);
+        },
+        [lang, theme] as const,
+      );
+
+      // 1. Settings → Members → Lead member CLI dropdown (`select.cli-picker`).
+      await page.setViewportSize(viewport);
+      await page.goto(`${relay.base}/#/settings/lead`);
+      await page.reload();
+      const leadSelect = page.locator('#settings-lead select.cli-picker');
+      await expect(page.locator('#settings-lead .segmented.cli-picker')).toHaveCount(0);
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 640 });
+        await checkSelectFits(leadSelect, `Lead CLI (${lang}/${theme}) at ${width}px`);
+        // Brand color dot sits vertically centered inside the dropdown wrapper.
+        const dotDelta = await page.locator('#settings-lead .cli-picker-wrap').evaluate((wrap) => {
+          const dot = wrap.querySelector<HTMLElement>('.cli-picker-dot')!.getBoundingClientRect();
+          const sel = wrap.querySelector<HTMLElement>('select.cli-picker')!.getBoundingClientRect();
+          return Math.abs(dot.top + dot.height / 2 - (sel.top + sel.height / 2));
+        });
+        expect(dotDelta, `Lead CLI dot vertical alignment at ${width}px`).toBeLessThanOrEqual(1);
+      }
+
+      // 2. Settings → Tools → Tool library → Memory scope dropdown (`select.memory-scopes`).
+      await page.setViewportSize(viewport);
+      await page.goto(`${relay.base}/#/settings/tools`);
+      const memDetails = page.locator('#settings-tools details.library-category', {
+        hasText: lang === 'en' ? en.tools.memory : zhTW.tools.memory,
+      });
+      if (!(await memDetails.evaluate((d) => (d as HTMLDetailsElement).open))) {
+        await memDetails.locator('> summary').click();
+      }
+      const memSelect = memDetails.locator('select.memory-scopes');
+      await expect(memDetails.locator('.segmented.memory-scopes')).toHaveCount(0);
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 640 });
+        await checkSelectFits(memSelect, `Memory scope (${lang}/${theme}) at ${width}px`);
+        const memDotDelta = await memDetails.locator('.cli-picker-wrap').evaluate((wrap) => {
+          const dot = wrap.querySelector<HTMLElement>('.cli-picker-dot')!.getBoundingClientRect();
+          const sel = wrap.querySelector<HTMLElement>('select.memory-scopes')!.getBoundingClientRect();
+          return Math.abs(dot.top + dot.height / 2 - (sel.top + sel.height / 2));
+        });
+        expect(memDotDelta, `Memory scope dot vertical alignment at ${width}px`).toBeLessThanOrEqual(1);
+      }
+
+      // 3. Settings → Advanced → Voice input → Recognition language dropdown (`select.voice-languages`).
       await page.setViewportSize(viewport);
       await page.goto(`${relay.base}/#/settings/voice`);
-      await page.reload();
-      await expect(row.locator('button')).toHaveCount(4);
-      for (const width of [320, 280]) {
+      const voiceSelect = page.locator('#settings-voice select.voice-languages');
+      await expect(page.locator('#settings-voice .segmented.voice-languages')).toHaveCount(0);
+      await expect(voiceSelect.locator('option')).toHaveCount(4);
+      for (const width of widths) {
         await page.setViewportSize({ width, height: 640 });
-        const line = await row
-          .locator('button')
-          .evaluateAll((bs) => [...new Set(bs.map((b) => Math.round(b.getBoundingClientRect().top)))]);
-        expect(line, `${lang} at ${width}px`).toHaveLength(1);
-        // Each name whole, on one line of its own; the row scrolls, the page does not.
-        expect(await row.locator('button').evaluateAll((bs) => bs.every((b) => b.scrollHeight <= b.clientHeight + 1))).toBe(true);
-        expect(await row.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(
-          1,
-        );
+        await checkSelectFits(voiceSelect, `Voice language (${lang}/${theme}) at ${width}px`);
       }
     }
+
+    // Verify selecting a language through the dropdown persists to the server.
+    const voiceSelect = page.locator('#settings-voice select.voice-languages');
+    await voiceSelect.selectOption('zh');
+    await expect(voiceSelect).toHaveValue('zh');
+    await page.reload();
+    await expect(page.locator('#settings-voice select.voice-languages')).toHaveValue('zh');
   });
 
   test("on a narrow phone, a new schedule of any kind does not scroll sideways, in either language, nor does a chat's Automation", async ({

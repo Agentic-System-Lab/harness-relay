@@ -150,6 +150,62 @@ export function replyFolds(f: FoldFacts): boolean {
   return f.focus && !f.live && !f.waiting && !f.flagged && !f.failed && !f.opened && f.more;
 }
 
+/** What decides whether a reply folds to its key points by default on a shared page. */
+export interface SharedFoldFacts {
+  /** An agent reply (not a user message or system card). */
+  isAgent: boolean;
+  /** The member passed (`[PASS]`). */
+  passed: boolean;
+  /** The reply is still being written. */
+  live: boolean;
+  /** The team waits on the user's answer to this reply (`askingReplies`). */
+  waiting: boolean;
+  /** A ready lead review included in the shared range flagged it (`flagged`). */
+  flagged: boolean;
+  /** The reply failed. */
+  failed: boolean;
+  /** At least one `.focus-detail` element survived `SHARE_DROP` (e.g., pre-answer text). */
+  hasVisibleDetail: boolean;
+  /** The answer is taller than its opening (`leadCut` defined). */
+  hasLeadCut: boolean;
+}
+
+/**
+ * Whether a member's reply folds to its key points by default on a shared page: finished, non-passed
+ * agent replies that are not waiting on the user, not flagged by a lead review in the shared range,
+ * and did not fail, when something remains to fold after `SHARE_DROP` (surviving detail text or a
+ * lead-cut answer). Independent of whether the sharer had opened the reply on screen: shared pages
+ * always open with key points shown by default. Mirrors `shared_reply_folds` in bend/focus.bend.
+ */
+export function sharedReplyFolds(f: SharedFoldFacts): boolean {
+  return f.isAgent && !f.passed && !f.live && !f.waiting && !f.flagged && !f.failed && (f.hasVisibleDetail || f.hasLeadCut);
+}
+
+/**
+ * Whether a shared reply is currently clipped/folded by CSS alone: only when it folds, the reader's
+ * browser supports `:has()`, the native `<details class="share-focus-fold">` toggle is closed, and
+ * no quoted review mark inside it is `:target`. Mirrors `shared_reply_clipped` in bend/focus.bend.
+ */
+export function sharedReplyClipped(o: { folds: boolean; hasSupport: boolean; detailsOpen: boolean; quoteTargeted: boolean }): boolean {
+  return o.folds && o.hasSupport && !o.detailsOpen && !o.quoteTargeted;
+}
+
+/**
+ * Whether a segment inside a shared reply is hidden: only when the reply is clipped and the segment
+ * is in the detail layer (`foldsAway`). Mirrors `shared_segment_hidden` in bend/focus.bend.
+ */
+export function sharedSegmentHidden(o: {
+  folds: boolean;
+  hasSupport: boolean;
+  detailsOpen: boolean;
+  quoteTargeted: boolean;
+  kind: Segment['kind'];
+  answer: boolean;
+  notable?: boolean;
+}): boolean {
+  return sharedReplyClipped(o) && foldsAway(segmentLayer(o.kind, o.answer, o.notable));
+}
+
 /**
  * How tall a folded answer's opening is, in CSS pixels: about seven lines at most (the body's 28px
  * lines), cut where a block of it ends when that keeps three lines or more (`min`); and it folds only
@@ -355,6 +411,92 @@ export function digestBefore(messages: readonly ChatMessage[]): string | undefin
   let at: string | undefined;
   for (let i = messages.length - 1; i >= 0 && messages[i]!.review; i--) at = messages[i]!.id;
   return at;
+}
+
+/** Sections/controls of "This round at a glance" evaluated for a shared page. */
+export type SharedDigestPart = 'reviewSummary' | 'reviewNote' | 'memberLines' | 'needs' | 'noReviewHint' | 'audioActions';
+
+/** Facts about the last round in a shared range that decide what the shared digest shows. */
+export interface SharedDigestFacts {
+  /** A ready lead review with a non-empty summary exists for the last round in the shared range. */
+  hasReview: boolean;
+  /** The last round's review was skipped or failed (no ready summary). */
+  hasReviewNote: boolean;
+  /** Number of members with a finished non-empty answer in the last round in the shared range. */
+  memberLines: number;
+}
+
+/**
+ * Whether a shared page includes "This round at a glance" (`.focus-digest`): only when the last
+ * round in the shared range has a ready lead review summary, a skipped/failed review note, or two
+ * or more member lines. Mirrors `shared_digest_shown` in bend/focus.bend.
+ */
+export function sharedDigestShown(f: SharedDigestFacts): boolean {
+  return f.hasReview || f.hasReviewNote || f.memberLines >= 2;
+}
+
+/**
+ * Whether a part of "This round at a glance" appears on a shared page: review summary when ready,
+ * skipped/failed review note only when no ready summary exists, member lines when two or more
+ * members answered; never "Needs you" (a shared copy never asks its reader), never the "no lead
+ * review / tick Team settings" hint, and never the top-right "Listen" / "Spoken briefing" buttons.
+ * Mirrors `shared_digest_part_shown` in bend/focus.bend.
+ */
+export function sharedDigestPartShown(part: SharedDigestPart, f: SharedDigestFacts): boolean {
+  switch (part) {
+    case 'reviewSummary':
+      return f.hasReview;
+    case 'reviewNote':
+      return !f.hasReview && f.hasReviewNote;
+    case 'memberLines':
+      return f.memberLines >= 2;
+    case 'needs':
+    case 'noReviewHint':
+    case 'audioActions':
+      return false;
+  }
+}
+
+/**
+ * Whether a shared round digest is placed immediately above the trailing lead review card instead
+ * of at the end of the message list. Mirrors `shared_digest_before_review` in bend/focus.bend.
+ */
+export function sharedDigestBeforeReview(shown: boolean, endsWithReview: boolean): boolean {
+  return shown && endsWithReview;
+}
+
+/** What a shared page's round digest holds for the last round in the shared range. */
+export interface SharedRoundDigest {
+  review?: { id: string; summary: string };
+  reviewNote?: 'skipped' | 'failed';
+  lines: DigestLine[];
+  /** Id of the trailing review message this digest should be inserted before, if any (`digestBefore`). */
+  beforeReviewId?: string;
+}
+
+/**
+ * Builds the round digest for a shared page's message range (`range`), or `undefined` when the
+ * last round has nothing to show on a shared page (no ready review summary, no skipped/failed
+ * review note, and fewer than two members). Never includes "Needs you", the "enable lead review in
+ * Team settings" hint, or the top-right "Listen" / "Spoken briefing" controls.
+ */
+export function sharedRoundDigest(messages: readonly ChatMessage[]): SharedRoundDigest | undefined {
+  const d = roundDigest(messages);
+  const review = d.review;
+  const reviewNote = review ? undefined : d.reviewNote;
+  const facts: SharedDigestFacts = {
+    hasReview: Boolean(review),
+    hasReviewNote: Boolean(reviewNote),
+    memberLines: d.lines.length,
+  };
+  if (!sharedDigestShown(facts)) return undefined;
+  const before = digestBefore(messages);
+  return {
+    ...(sharedDigestPartShown('reviewSummary', facts) && review ? { review } : {}),
+    ...(sharedDigestPartShown('reviewNote', facts) && reviewNote ? { reviewNote } : {}),
+    lines: sharedDigestPartShown('memberLines', facts) ? d.lines : [],
+    ...(sharedDigestBeforeReview(true, before !== undefined) && before ? { beforeReviewId: before } : {}),
+  };
 }
 
 /**

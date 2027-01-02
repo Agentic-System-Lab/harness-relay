@@ -68,7 +68,9 @@ test.describe('pausing and resuming members', () => {
       .locator('.agent-card')
       .filter({ hasNot: page.locator('.pill.paused') })
       .first();
-    await expect(codexCard.locator('.cli-picker button.paused', { hasText: 'Anthropic Claude Code' })).toBeDisabled();
+    const pausedOpt = codexCard.locator('select.cli-picker option[value="claude"].paused');
+    await expect(pausedOpt).toBeDisabled();
+    await expect(pausedOpt).toHaveText('Anthropic Claude Code (Paused)');
     await drawer.getByRole('button', { name: 'Close' }).click();
 
     // 5. Resume Claude Code from its provider card and confirm both members answer again.

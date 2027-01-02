@@ -8,6 +8,7 @@
 package-lock.json
 src/web/public/manifest.webmanifest
 src/web/public/icons/
+site/eval/catalog.json
 
 # Recorded from the real CLIs: replayed byte for byte.
 test/fixtures/

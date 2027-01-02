@@ -141,3 +141,24 @@ export function resetAllLimitsPatch(view: LimitsSettingsView): LimitsSettingsPat
   }
   return patch;
 }
+
+/**
+ * Merges server values from a completed reset into `currentDraft` without clobbering any field
+ * the user edited after the reset started (`keyEditSeq[k] > resetStartSeq`).
+ */
+export function mergeLimitsAfterReset(
+  updated: LimitsSettingsView,
+  currentDraft: LimitsDraft,
+  keyEditSeq: Partial<Record<ServerLimitKey, number>>,
+  resetStartSeq: number,
+  onlyKey?: ServerLimitKey,
+): LimitsDraft {
+  const next: LimitsDraft = { ...currentDraft };
+  const keys = onlyKey ? [onlyKey] : SERVER_LIMIT_KEYS;
+  for (const key of keys) {
+    if ((keyEditSeq[key] ?? 0) <= resetStartSeq) {
+      next[key] = String(updated.effective[key]);
+    }
+  }
+  return next;
+}

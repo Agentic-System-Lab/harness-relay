@@ -24,7 +24,23 @@ import type {
   SaveRecommendedCommandResult,
   TailscaleSetupOutcome,
   TailscaleSetupStatus,
+  ActionGuardRule,
+  ActionGuardTier,
+  ChannelTunnelProvider,
+  ChannelTunnelStatus,
+  CoachingSnapshot,
+  GlobalOutboxItem,
+  InboundChannel,
+  InboundChannelKind,
+  OpsAuditCategory,
+  OpsAuditEntry,
+  OutboxStatus,
   TechDepth,
+  ExperienceDryRunPreview,
+  ExperienceScope,
+  ExperienceSettings,
+  ExperienceView,
+  VirtualOfficeSnapshot,
 } from '../shared/types';
 import { parsePreviewStartEvent, sseMessages } from './appPreview';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
@@ -84,6 +100,7 @@ import type {
   ProjectAskStartResponse,
   ProjectAskThread,
   ProjectBriefSynthesis,
+  WorkspaceAskListItem,
   WorkspaceAskThread,
   ProjectStart,
   TaskReview,
@@ -167,6 +184,9 @@ import type {
   SkillRequest,
   LimitsSettingsPatch,
   LimitsSettingsView,
+  PreviewAutoCheckResult,
+  PreviewAutoSetupRequest,
+  PreviewDomainSettingsView,
   ServerLimits,
   SettingsUpdate,
   SettingsView,
@@ -775,7 +795,7 @@ export const api = {
     request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan`, { mode, ...(ask ? { request: ask } : {}) }),
   /** Reads the saved lossless requirements brief (`project-brief.md`) for a project, when present. */
   projectBrief: (id: string) => request<{ brief: string }>('GET', `/api/groups/${encodeURIComponent(id)}/task/brief`),
-  /** Starts a read-only 1-on-1 requirements-clarification chat with the lead member inside the project. */
+  /** Starts a 1-on-1 requirements-clarification chat with the lead member inside the project. */
   startProjectClarification: (id: string, fromPlan = false) =>
     request<{ conversationId: string }>('POST', `/api/groups/${encodeURIComponent(id)}/task/clarify`, fromPlan ? { fromPlan: true } : {}),
   /** Starts (or reuses an in-flight) read-only background synthesis of a clarification chat into a draft goal and brief. */
@@ -896,8 +916,22 @@ export const api = {
     request<ProjectAskThread>('POST', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}/stop`),
   deleteProjectAsk: (id: string, askId: string) =>
     request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/asks/${encodeURIComponent(askId)}`),
-  workspaceAskThread: (signal?: AbortSignal) => request<WorkspaceAskThread>('GET', '/api/workspace/ask', undefined, signal),
-  /** Live SSE stream for global Ask-the-Lead text deltas and thread updates (uses header auth via fetch). */
+  workspaceAskThreads: (signal?: AbortSignal) => request<WorkspaceAskListItem[]>('GET', '/api/workspace/asks', undefined, signal),
+  workspaceAskThread: (askId?: string, signal?: AbortSignal) =>
+    request<WorkspaceAskThread>(
+      'GET',
+      askId ? `/api/workspace/asks/${encodeURIComponent(askId)}` : '/api/workspace/ask',
+      undefined,
+      signal,
+    ),
+  coaching: (conversationId?: string, signal?: AbortSignal) =>
+    request<CoachingSnapshot>(
+      'GET',
+      conversationId ? `/api/coaching?conversationId=${encodeURIComponent(conversationId)}` : '/api/coaching',
+      undefined,
+      signal,
+    ),
+  /** Live SSE stream for global Ask-the-Lead text deltas, thread updates, and thread list updates (uses header auth via fetch). */
   workspaceAskEvents: async (signal: AbortSignal, resent = false): Promise<Response> => {
     const key = readKey();
     const res = await fetch('/api/workspace/ask/events', {
@@ -913,14 +947,37 @@ export const api = {
     }
     return res;
   },
-  askWorkspace: (question: string, attachments?: AttachmentUpload[]) =>
-    request<WorkspaceAskThread>('POST', '/api/workspace/ask', { question, ...(attachments?.length ? { attachments } : {}) }),
-  editWorkspaceAsk: (messageId: string, question: string) =>
-    request<WorkspaceAskThread>('PUT', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}`, { question }),
-  retryWorkspaceAsk: (messageId: string) =>
-    request<WorkspaceAskThread>('POST', `/api/workspace/ask/messages/${encodeURIComponent(messageId)}/retry`),
+  askWorkspace: (
+    question: string,
+    attachments?: AttachmentUpload[],
+    coachingStage?: import('../shared/types').CoachingStageId,
+    threadId?: string,
+  ) =>
+    request<WorkspaceAskThread>('POST', '/api/workspace/ask', {
+      question,
+      ...(threadId ? { threadId } : {}),
+      ...(attachments?.length ? { attachments } : {}),
+      ...(coachingStage ? { coachingStage } : {}),
+    }),
+  editWorkspaceAsk: (messageId: string, question: string, askId?: string) =>
+    request<WorkspaceAskThread>(
+      'PUT',
+      askId
+        ? `/api/workspace/asks/${encodeURIComponent(askId)}/messages/${encodeURIComponent(messageId)}`
+        : `/api/workspace/ask/messages/${encodeURIComponent(messageId)}`,
+      { question },
+    ),
+  retryWorkspaceAsk: (messageId: string, askId?: string) =>
+    request<WorkspaceAskThread>(
+      'POST',
+      askId
+        ? `/api/workspace/asks/${encodeURIComponent(askId)}/messages/${encodeURIComponent(messageId)}/retry`
+        : `/api/workspace/ask/messages/${encodeURIComponent(messageId)}/retry`,
+    ),
   workspaceAskAttachmentUrl: (attachmentId: string) => `/api/workspace/ask/attachments/${encodeURIComponent(attachmentId)}`,
-  stopWorkspaceAsk: () => request<WorkspaceAskThread>('POST', '/api/workspace/ask/stop'),
+  stopWorkspaceAsk: (askId?: string) =>
+    request<WorkspaceAskThread>('POST', askId ? `/api/workspace/asks/${encodeURIComponent(askId)}/stop` : '/api/workspace/ask/stop'),
+  deleteWorkspaceAsk: (askId: string) => request<{ ok: true }>('DELETE', `/api/workspace/asks/${encodeURIComponent(askId)}`),
   clearWorkspaceAsk: () => request<WorkspaceAskThread>('DELETE', '/api/workspace/ask'),
   handleTaskMessage: (id: string, messageId: string) =>
     request<{ ok: true }>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/messages/${encodeURIComponent(messageId)}`, {
@@ -1432,6 +1489,35 @@ export const api = {
     request<SuggestionsView>('POST', `/api/suggestions/${encodeURIComponent(id)}/decline`, reason ? { reason } : {}),
   forgetSuggestion: (id: string) => request<SuggestionsView>('DELETE', `/api/suggestions/${encodeURIComponent(id)}`),
   readSuggestions: (ids: string[]) => request<{ read: number }>('POST', '/api/suggestions/read', { ids }),
+  // Experience distillation (Settings → Members → Lead member): periodic skill dreaming.
+  experience: () => request<ExperienceView>('GET', '/api/experience'),
+  experienceSettings: (s: Partial<ExperienceSettings>) => request<ExperienceView>('PUT', '/api/experience/settings', s),
+  dreamExperience: () => request<ExperienceView>('POST', '/api/experience/dream', {}),
+  dryRunExperience: () =>
+    request<{ preview: ExperienceDryRunPreview; view: ExperienceView }>('POST', '/api/experience/dream', { dryRun: true }),
+  approveExperienceSkill: (id: string) => request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/approve`),
+  declineExperienceSkill: (id: string, reason?: string) =>
+    request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/decline`, reason ? { reason } : {}),
+  editExperienceSkill: (
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      whenToUse?: string;
+      doNotUseWhen?: string;
+      body?: string;
+      scope?: ExperienceScope;
+      cwd?: string | null;
+    },
+  ) => request<ExperienceView>('PATCH', `/api/experience/skills/${encodeURIComponent(id)}`, patch),
+  archiveExperienceSkill: (id: string) => request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/archive`),
+  restoreExperienceSkill: (id: string) => request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/restore`),
+  rollbackExperienceSkill: (id: string, version: number) =>
+    request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/rollback`, { version }),
+  feedbackExperienceSkill: (id: string) => request<ExperienceView>('POST', `/api/experience/skills/${encodeURIComponent(id)}/feedback`),
+  removeExperienceSkill: (id: string) => request<ExperienceView>('DELETE', `/api/experience/skills/${encodeURIComponent(id)}`),
+  promoteExperiencePattern: (id: string) => request<ExperienceView>('POST', `/api/experience/patterns/${encodeURIComponent(id)}/promote`),
+  dismissExperiencePattern: (id: string) => request<ExperienceView>('POST', `/api/experience/patterns/${encodeURIComponent(id)}/dismiss`),
   startAppSignIn: (app: keyof typeof import('../shared/apps').APP_SERVERS) =>
     request<OAuthSignInView>('POST', `/api/apps/${app}/signin`, { origin: location.origin }),
   addObsidianVaults: (paths: string[]) => request<ToolLibraryView>('POST', '/api/apps/obsidian', { paths }),
@@ -1716,6 +1802,20 @@ export const api = {
   limitsSettings: () => request<LimitsSettingsView>('GET', '/api/settings/limits'),
   /** Saves or clears runtime limit overrides immediately without restarting the server. */
   updateLimitsSettings: (patch: LimitsSettingsPatch) => request<LimitsSettingsView>('PUT', '/api/settings/limits', patch),
+  /** Settings → Advanced → Remote app previews: effective remote preview domain, saved override, env and source. */
+  previewDomainSettings: () => request<PreviewDomainSettingsView>('GET', '/api/settings/preview-domain'),
+  /** Saves or clears (`null`) the dedicated HTTPS remote preview domain override. */
+  updatePreviewDomainSettings: (domain: string | null) =>
+    request<PreviewDomainSettingsView>('PUT', '/api/settings/preview-domain', { domain }),
+  /** One-click DuckDNS / Cloudflare automatic wildcard DNS + Let's Encrypt ACME DNS-01 + preview HTTPS listener setup. */
+  setupPreviewDomainAuto: (req: PreviewAutoSetupRequest) =>
+    request<PreviewDomainSettingsView>('POST', '/api/settings/preview-domain/auto', req),
+  /** Renews the managed automatic wildcard certificate immediately. */
+  renewPreviewDomainAuto: () => request<PreviewDomainSettingsView>('POST', '/api/settings/preview-domain/auto/renew', {}),
+  /** Turns off automatic preview HTTPS and deletes saved tokens, keys, and domain override. */
+  disablePreviewDomainAuto: () => request<PreviewDomainSettingsView>('DELETE', '/api/settings/preview-domain/auto'),
+  /** Runs the 3-step automated verification (wildcard DNS, wildcard TLS cert, Host-preserving reachability). */
+  checkPreviewDomain: () => request<PreviewAutoCheckResult>('POST', '/api/settings/preview-domain/check', {}),
   /** This version, and the desktop app's updates (only the version otherwise). */
   update: () => request<UpdateStatus>('GET', '/api/update'),
   /**
@@ -1870,4 +1970,63 @@ export const api = {
   summarizeMeeting: (convId: string, b: MeetingSummaryRequest & { elapsedMs?: number } = {}) =>
     request<{ meeting: MeetingView }>('POST', `/api/conversations/${convId}/meeting/summarize`, b),
   discardMeeting: (convId: string) => request<{ meeting: MeetingView }>('DELETE', `/api/conversations/${convId}/meeting`),
+
+  // Global Outbox (cross-conversation approval queue)
+  globalOutbox: (opts?: { status?: OutboxStatus; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (opts?.status) q.set('status', opts.status);
+    if (opts?.limit) q.set('limit', String(opts.limit));
+    const qs = q.toString();
+    return request<{ items: GlobalOutboxItem[]; pendingCount: number }>('GET', `/api/outbox${qs ? `?${qs}` : ''}`);
+  },
+  batchAnswerOutbox: (action: 'send' | 'discard', items: { convId: string; itemId: string }[]) =>
+    request<{ results: { convId: string; itemId: string; ok: boolean; error?: string }[]; pendingCount: number }>(
+      'POST',
+      '/api/outbox/batch',
+      { action, items },
+    ),
+
+  // Action Guard & Ops Audit
+  guardRules: () => request<{ rules: ActionGuardRule[] }>('GET', '/api/guard/rules'),
+  createGuardRule: (b: { toolPattern: string; label: string; reason?: string; tier?: ActionGuardTier; enabled?: boolean }) =>
+    request<{ rule: ActionGuardRule }>('POST', '/api/guard/rules', b),
+  updateGuardRule: (id: string, b: Partial<Pick<ActionGuardRule, 'toolPattern' | 'label' | 'reason' | 'tier' | 'enabled'>>) =>
+    request<{ rule: ActionGuardRule }>('PUT', `/api/guard/rules/${encodeURIComponent(id)}`, b),
+  deleteGuardRule: (id: string) => request<{ ok: true }>('DELETE', `/api/guard/rules/${encodeURIComponent(id)}`),
+  opsAudit: (opts?: { limit?: number; category?: OpsAuditCategory }) => {
+    const q = new URLSearchParams();
+    if (opts?.limit) q.set('limit', String(opts.limit));
+    if (opts?.category) q.set('category', opts.category);
+    const qs = q.toString();
+    return request<{ entries: OpsAuditEntry[] }>('GET', `/api/audit${qs ? `?${qs}` : ''}`);
+  },
+
+  // Inbound Channels (External Webhooks) & Isolated Public Tunnel
+  channelTunnelStatus: () => request<ChannelTunnelStatus>('GET', '/api/channels/tunnel'),
+  startChannelTunnel: (provider: 'auto' | ChannelTunnelProvider = 'auto') =>
+    request<ChannelTunnelStatus>('POST', '/api/channels/tunnel/start', { provider }),
+  stopChannelTunnel: () => request<ChannelTunnelStatus>('POST', '/api/channels/tunnel/stop', {}),
+  channels: () => request<{ channels: InboundChannel[] }>('GET', '/api/channels'),
+  createChannel: (b: {
+    kind: InboundChannelKind;
+    name: string;
+    eventFilter?: string;
+    promptTemplate?: string;
+    targetConversationId?: string;
+    targetGroupId?: string;
+    signingSecret?: string;
+    enabled?: boolean;
+  }) => request<{ channel: InboundChannel; token: string }>('POST', '/api/channels', b),
+  updateChannel: (
+    id: string,
+    b: Partial<Pick<InboundChannel, 'name' | 'eventFilter' | 'promptTemplate' | 'targetConversationId' | 'targetGroupId' | 'enabled'>> & {
+      signingSecret?: string | null;
+    },
+  ) => request<{ channel: InboundChannel }>('PATCH', `/api/channels/${encodeURIComponent(id)}`, b),
+  deleteChannel: (id: string) => request<{ ok: true }>('DELETE', `/api/channels/${encodeURIComponent(id)}`),
+  testChannel: (id: string, b?: { eventType?: string; payload?: unknown }) =>
+    request<{ ok: true; conversationId: string; messageId: string }>('POST', `/api/channels/${encodeURIComponent(id)}/test`, b ?? {}),
+
+  // Unified Agent Virtual Office (read-only snapshot)
+  virtualOffice: () => request<VirtualOfficeSnapshot>('GET', '/api/office'),
 };

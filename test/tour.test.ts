@@ -63,14 +63,19 @@ describe('guided tour', () => {
       const links = Array.isArray(raw) ? raw : [raw];
       for (const link of links) {
         const route = routeFromHash(link.href);
-        // A page this version has, never the home page an unknown address opens.
-        expect(route.page, id).not.toBe('home');
+        // A page this version has, never the home page an unknown address opens (except explicit Home workflow cards).
+        if (link.homeWorkflows) expect(route.page, id).toBe('home');
+        else expect(route.page, id).not.toBe('home');
         if (link.item) expect(route, id).toEqual({ page: 'settings', section: itemTab(link.item), item: link.item });
         else if (link.section) expect(route, id).toEqual({ page: 'settings', section: link.section });
       }
     }
-    // While the team works: the tool library's Background jobs row itself.
-    expect(TOPIC_LINKS.team).toEqual({ href: '#/settings/tools/jobs', item: 'jobs' });
+    // Mindset topic opens the team workflow playbooks UI on Home.
+    expect(TOPIC_LINKS.mindset).toEqual({ href: '#/', homeWorkflows: true });
+    // While the team works: Virtual Office HQ and the tool library's Background jobs row itself.
+    expect(TOPIC_LINKS.team).toEqual([{ href: '#/office' }, { href: '#/settings/tools/jobs', item: 'jobs' }]);
+    // Projects: New project flow.
+    expect(TOPIC_LINKS.tasks).toEqual({ href: '#/new-project' });
     expect(TOPIC_LINKS.computer).toEqual({ href: '#/settings/apps/computer', item: 'computer' });
     expect(TOPIC_LINKS.apps).toEqual({ href: '#/settings/apps', section: 'apps', anchor: 'recommended-tools' });
     expect(TOPIC_LINKS.labs).toEqual({ href: '#/settings/labs', section: 'labs' });
@@ -123,6 +128,7 @@ describe('guided tour', () => {
       'welcome',
       'agents',
       'apps',
+      'mindset',
       'chat',
       'team',
       'replies',
@@ -134,7 +140,15 @@ describe('guided tour', () => {
       'customize',
       'labs',
     ]);
-    expect(unread(old).filter((id) => !changed(old, id))).toEqual(['replies', 'previews', 'tasks', 'computer', 'customize', 'labs']);
+    expect(unread(old).filter((id) => !changed(old, id))).toEqual([
+      'mindset',
+      'replies',
+      'previews',
+      'tasks',
+      'computer',
+      'customize',
+      'labs',
+    ]);
     expect(guideOnStart(old)).toBe('ask');
     const last = parseGuide('47', null);
     // Getting a member ready now tells of the lead member's long-term memory and suggestions (53): changed too.
@@ -142,6 +156,7 @@ describe('guided tour', () => {
       'welcome',
       'agents',
       'apps',
+      'mindset',
       'chat',
       'team',
       'replies',
@@ -167,7 +182,7 @@ describe('guided tour', () => {
     expect(unread(parseGuide('1', null))).toEqual(ALL);
     // A topic read since counts, whatever the old version.
     // Getting a member ready read in 63, before it told of one-click local Ollama (71): asked about again, as changed.
-    const before = parseGuide('20', guide({ seen: { welcome: 91, agents: 63, chat: 64 } }));
+    const before = parseGuide('20', guide({ seen: { welcome: 91, agents: 63, chat: 98 } }));
     expect(unread(before)[0]).toBe('agents');
     expect(changed(before, 'agents')).toBe(true);
     const agents = TOUR_STEPS.findIndex((s) => s.id === 'agents');
@@ -178,6 +193,7 @@ describe('guided tour', () => {
     expect(en.tour.steps[agents]!.body).toContain('avatars');
     expect(en.tour.steps[agents]!.body).toContain('Pause');
     expect(en.tour.steps[agents]!.body).toContain('dry-run');
+    expect(en.tour.steps[agents]!.body).toContain('experience distillation');
     expect(zhTW.tour.steps[agents]!.body).toContain('搜尋設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('代理設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('Ollama');
@@ -185,9 +201,15 @@ describe('guided tour', () => {
     expect(zhTW.tour.steps[agents]!.body).toContain('卡通頭像');
     expect(zhTW.tour.steps[agents]!.body).toContain('暫停');
     expect(zhTW.tour.steps[agents]!.body).toContain('乾跑測試');
+    expect(zhTW.tour.steps[agents]!.body).toContain('經驗沈澱');
+    const chat = TOUR_STEPS.findIndex((s) => s.id === 'chat');
+    expect(en.tour.steps[chat]!.body).toContain('upload VTT/SRT/TXT');
+    expect(zhTW.tour.steps[chat]!.body).toContain('上傳逐字稿檔');
+    expect(changed(parseGuide('20', guide({ seen: { chat: 64 } })), 'chat')).toBe(true);
     expect(changed(parseGuide('20', guide({ seen: { agents: 94 } })), 'agents')).toBe(true);
-    expect(unread(parseGuide('20', guide({ seen: { welcome: 91, agents: 95, chat: 64 } })))).toEqual([
+    expect(unread(parseGuide('20', guide({ seen: { welcome: 91, agents: 101, chat: 98 } })))).toEqual([
       'apps',
+      'mindset',
       'team',
       'replies',
       'previews',
@@ -211,8 +233,8 @@ describe('guided tour', () => {
     expect(en.tour.steps[team]!.body).toContain('Search');
     expect(zhTW.tour.steps[team]!.body).toContain('耗時的指令會交給背景工作，跑完再叫醒成員。');
     expect(zhTW.tour.steps[team]!.body).toContain('搜尋');
-    // Labs moved on in 98 (Proactive assistant), so a browser that read it in 60 is asked again.
-    expect(changed(parseGuide(null, guide({ seen: { labs: 98 } })), 'labs')).toBe(false);
+    // Labs moved on in 103 (Proactive assistant), so a browser that read it in 60 is asked again.
+    expect(changed(parseGuide(null, guide({ seen: { labs: 103 } })), 'labs')).toBe(false);
     expect(changed(parseGuide(null, guide({ seen: { labs: 60 } })), 'labs')).toBe(true);
     const labs = TOUR_STEPS.findIndex((s) => s.id === 'labs');
     expect(en.tour.steps[labs]!.body).not.toContain('background jobs');
@@ -273,13 +295,14 @@ describe('guided tour', () => {
       for (const id of [
         'welcome',
         'agents',
+        'apps',
+        'mindset',
         'chat',
         'team',
         'replies',
         'previews',
         'tasks',
         'automations',
-        'apps',
         'phone',
         'computer',
         'labs',
@@ -337,7 +360,11 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 98, fingerprint: 'a64022811cee' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 103, fingerprint: '089a0051ba29' });
+    const mindsetIdx = TOUR_STEPS.findIndex((s) => s.id === 'mindset');
+    expect(mindsetIdx).toBe(3);
+    expect(en.tour.steps[mindsetIdx]!.body).toContain('sandboxed edits');
+    expect(zhTW.tour.steps[mindsetIdx]!.body).toContain('沙盒改檔差異');
     const repliesIdx = TOUR_STEPS.findIndex((s) => s.id === 'replies');
     expect(en.tour.steps[repliesIdx]!.body).toContain('model policy');
     expect(en.tour.steps[repliesIdx]!.body).toContain('Explain plainly');
@@ -359,8 +386,10 @@ describe('guided tour', () => {
     expect(zhTW.tour.steps[phoneIdx]!.body).toContain('加入主畫面');
     const teamIdx = TOUR_STEPS.findIndex((s) => s.id === 'team');
     expect(en.tour.steps[teamIdx]!.body).toContain('Pin chats, groups & projects');
+    expect(en.tour.steps[teamIdx]!.body).toContain('Virtual Office');
     expect(en.tour.steps[teamIdx]!.body).toContain('drag to reorder');
     expect(zhTW.tour.steps[teamIdx]!.body).toContain('對話、群組與專案皆可釘選並拖曳排序');
+    expect(zhTW.tour.steps[teamIdx]!.body).toContain('虛擬辦公室');
     expect(changed(parseGuide(null, guide({ seen: { team: 80 } })), 'team')).toBe(true);
     const tasksIdx = TOUR_STEPS.findIndex((s) => s.id === 'tasks');
     expect(en.tour.steps[tasksIdx]!.body).toContain('auto-advance');

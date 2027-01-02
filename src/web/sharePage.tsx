@@ -18,13 +18,18 @@ import {
   type ChatMessage,
   type ProviderStatus,
   type ReviewKind,
+  type RunPause,
   type ShareFileRef,
   type SideFollowUpMessage,
   type SideFollowUpThread,
 } from '../shared/types';
+import { askingReplies } from '../shared/ask';
 import { sharedMemberProfileLinked } from '../shared/avatar';
+import { highlightsByReply } from '../shared/review';
 import { api } from './api';
 import { resolveMemberProfileView, type MemberProfileTarget, type MemberProfileView } from './avatars';
+import { flagged, leadCut, sharedReplyFolds, sharedRoundDigest } from './focus';
+import './focus.css';
 import { formatSideFollowUpMeta, hasSideFollowUpMeta } from './sideFollowUp';
 import { formatBytes, modelSummary } from './util';
 import { fileName, isAudio, isVideo } from '../shared/media';
@@ -39,8 +44,10 @@ import { formulaOf, quoteFinder, replyElementId, reviewElementId } from './revie
 import { drawShareCard } from './shareCard';
 import {
   IMAGE_STEPS,
+  SHARE_CSS,
   SHARE_DECISIONS,
   SHARE_DROP,
+  SHARE_FOCUS_FOLD,
   SHARE_FOLD,
   SHARE_PLAN_FOLD,
   SHARE_KEEP_BUTTONS,
@@ -54,11 +61,14 @@ import {
   SHARE_LONG_MATH,
   linkedFileRefs,
   type ShareAnchor,
+  type SharedReplyFoldEntry,
   messageElements,
   messagesUpTo,
   shareAgents,
   shareDecision,
   shareDocument,
+  shareFocusDigest,
+  shareFocusFolds,
   shareFooter,
   shareInfoBar,
   shareMemberProfileModal,
@@ -227,6 +237,219 @@ function rolesTooLong(copies: Element[], css: string, lang: string): Map<Element
   } finally {
     frame.remove();
   }
+}
+
+/**
+ * Records each copied `<img>`'s rendered dimensions from the live chat DOM so off-screen layout
+ * measurement (`measureFocusLeads`) knows image heights without making any network requests.
+ */
+function captureImageDims(items: Element[], copies: Element[]): WeakMap<Element, { width: number; height: number }> {
+  const dims = new WeakMap<Element, { width: number; height: number }>();
+  copies.forEach((copy, i) => {
+    const copiedImgs = copy.querySelectorAll('img');
+    items[i]?.querySelectorAll('img').forEach((img, j) => {
+      const target = copiedImgs[j];
+      if (!target) return;
+      const rect = img.getBoundingClientRect();
+      const width = rect.width > 0 ? rect.width : img.naturalWidth;
+      const height = rect.height > 0 ? rect.height : img.naturalHeight;
+      if (width > 0 && height > 0) dims.set(target, { width, height });
+    });
+  });
+  return dims;
+}
+
+/**
+ * Measures each eligible shared agent reply's `.focus-answer > .markdown` in an off-screen iframe
+ * `SHARE_WIDEST` wide (the shared page's widest column, matching `rolesTooLong`), returning its
+ * `leadCut` (undefined when the answer fits without cutting). Replaces non-data images with sized
+ * placeholders so measurement makes zero network requests.
+ */
+function measureFocusLeads(
+  candidates: HTMLElement[],
+  css: string,
+  lang: string,
+  imageDims: WeakMap<Element, { width: number; height: number }>,
+): Map<HTMLElement, { cut: number; masked: boolean }> {
+  const leads = new Map<HTMLElement, { cut: number; masked: boolean }>();
+  if (candidates.length === 0) return leads;
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.tabIndex = -1;
+  // Kept at (0, 0) rather than off-screen: WebKit skips viewport layout (`clientWidth = 0`) for an
+  // iframe clipped completely outside `body { overflow: clip }`. Removed synchronously before paint.
+  frame.style.cssText = `position: fixed; top: 0; left: 0; width: ${SHARE_WIDEST}px; height: 800px; border: 0; visibility: hidden; opacity: 0; pointer-events: none; z-index: -1;`;
+  document.body.append(frame);
+  try {
+    const doc = frame.contentDocument;
+    if (!doc) return leads;
+    // Standards mode so block heights and line-heights match the rendered shared page (`<!doctype html>`).
+    doc.open();
+    doc.write('<!doctype html><html><head></head><body></body></html>');
+    doc.close();
+    if (!doc.head || !doc.body) return leads;
+    doc.documentElement.lang = lang;
+    const style = doc.createElement('style');
+    style.textContent = `${css}\n${SHARE_CSS}`;
+    doc.head.append(style);
+    const inner = doc.createElement('div');
+    inner.className = 'messages-inner';
+    const laidOut: HTMLElement[] = [];
+    for (const el of candidates) {
+      const detached = el.cloneNode(true) as HTMLElement;
+      detached.classList.remove('focus-folded');
+      detached.querySelectorAll(`.${SHARE_FOCUS_FOLD.answer}`).forEach((ans) => {
+        ans.classList.remove(SHARE_FOCUS_FOLD.cut, SHARE_FOCUS_FOLD.masked);
+        (ans as HTMLElement).style.removeProperty('--focus-cut');
+      });
+      detached.querySelectorAll('video, audio, iframe, script, object, embed').forEach((m) => m.remove());
+      const origImgs = Array.from(el.querySelectorAll('img'));
+      Array.from(detached.querySelectorAll('img')).forEach((img, j) => {
+        const d = imageDims.get(origImgs[j]!);
+        if (d && d.width > 0 && d.height > 0) {
+          const box = document.createElement('span');
+          box.style.cssText = `display:inline-block;max-width:100%;width:${d.width}px;height:${d.height}px;`;
+          img.replaceWith(box);
+        } else if (!img.getAttribute('src')?.startsWith('data:')) {
+          img.remove();
+        }
+      });
+      const copy = doc.importNode(detached, true) as HTMLElement;
+      inner.append(copy);
+      laidOut.push(copy);
+    }
+    const scroller = doc.createElement('div');
+    scroller.className = 'messages';
+    const chat = doc.createElement('div');
+    chat.className = 'chat';
+    const root = doc.createElement('div');
+    root.id = 'root';
+    root.className = 'share-page';
+    root.style.width = `${SHARE_WIDEST}px`;
+    scroller.append(inner);
+    chat.append(scroller);
+    root.append(chat);
+    doc.body.append(root);
+    candidates.forEach((reply, i) => {
+      const md = laidOut[i]?.querySelector<HTMLElement>(`.${SHARE_FOCUS_FOLD.answer} > .markdown`);
+      if (!md) return;
+      const rect = md.getBoundingClientRect();
+      if (!(rect.width > 0)) return;
+      const blocks = Array.from(md.children, (c) => {
+        const r = c.getBoundingClientRect();
+        return { top: r.top - rect.top, bottom: r.bottom - rect.top };
+      });
+      const cut = leadCut(blocks, rect.height);
+      if (cut) leads.set(reply, cut);
+    });
+    return leads;
+  } finally {
+    frame.remove();
+  }
+}
+
+/**
+ * Applies default key-points folding to every eligible agent reply on a shared page, using the
+ * post-`strip()` DOM (so dropped tool calls/approvals/todos do not trigger empty toggles) and
+ * measuring tall answers at the shared page's widest column width.
+ */
+function applyShareFocusFolds(
+  page: HTMLElement,
+  allMessages: readonly ChatMessage[],
+  range: readonly ChatMessage[],
+  css: string,
+  lang: string,
+  t: Messages,
+  o: {
+    pause?: Pick<RunPause, 'askers'>;
+    imageDims: WeakMap<Element, { width: number; height: number }>;
+  },
+): void {
+  const marks = highlightsByReply(range);
+  const waitingIds = new Set(askingReplies(allMessages, o.pause).map((m) => m.id));
+  const msgByDomId = new Map<string, ChatMessage>();
+  for (const m of range) {
+    if (m.author.kind === 'agent') msgByDomId.set(replyElementId(m.id), m);
+  }
+  const replies = Array.from(page.querySelectorAll<HTMLElement>('.msg-agent'));
+  const candidates: HTMLElement[] = [];
+  const prepared: {
+    reply: HTMLElement;
+    body: HTMLElement;
+    answer?: HTMLElement;
+    actions?: HTMLElement;
+    facts: SharedReplyFoldEntry['facts'];
+  }[] = [];
+
+  for (const reply of replies) {
+    const body = reply.querySelector<HTMLElement>(':scope > .msg-body');
+    if (!body) continue;
+    const answer = body.querySelector<HTMLElement>(`:scope > .${SHARE_FOCUS_FOLD.answer}`) ?? undefined;
+    const actions = body.querySelector<HTMLElement>(':scope > .msg-actions') ?? undefined;
+    const msg = msgByDomId.get(reply.id);
+    const hasVisibleDetail = Array.from(body.querySelectorAll(`.${SHARE_FOCUS_FOLD.detail}`)).some((el) =>
+      Boolean(el.textContent?.trim() || el.querySelector('img, svg, math, table, hr, pre')),
+    );
+    const facts: SharedReplyFoldEntry['facts'] = msg
+      ? {
+          isAgent: msg.author.kind === 'agent',
+          passed: Boolean(msg.passed),
+          live: msg.status === 'streaming',
+          waiting: waitingIds.has(msg.id),
+          flagged: flagged(marks.get(msg.id)?.highlights),
+          failed: msg.status === 'error',
+          hasVisibleDetail,
+        }
+      : {
+          isAgent: false,
+          passed: false,
+          live: false,
+          waiting: false,
+          flagged: false,
+          failed: false,
+          hasVisibleDetail: false,
+        };
+    if (answer?.querySelector(':scope > .markdown') && sharedReplyFolds({ ...facts, hasLeadCut: true })) {
+      candidates.push(reply);
+    }
+    prepared.push({ reply, body, answer, actions, facts });
+  }
+
+  const leads = measureFocusLeads(candidates, css, lang, o.imageDims);
+  const entries: SharedReplyFoldEntry<HTMLElement>[] = prepared.map((item) => ({
+    ...item,
+    lead: leads.get(item.reply),
+  }));
+  shareFocusFolds(entries, { more: t.focus.showFull, less: t.focus.showLead });
+}
+
+/**
+ * Inserts a clean zero-JS "This round at a glance" (`.focus-digest`) card into `list` when the
+ * last round in `range` has digest content (lead review summary/note or 2+ member lines). Placed
+ * immediately before the trailing lead review card when `range` ends with one (`beforeReviewId`),
+ * else at the end of `list`. Omits "Needs you", the "enable lead review in Team settings" hint,
+ * and the top-right "Listen" / "Spoken briefing" buttons.
+ */
+function attachShareFocusDigest(page: HTMLElement, list: HTMLElement, range: readonly ChatMessage[], t: Messages): void {
+  const digest = sharedRoundDigest(range);
+  if (!digest) return;
+  const onPageReplies = new Set(
+    range.filter((m) => m.author.kind === 'agent' && page.querySelector(`#${CSS.escape(replyElementId(m.id))}`)).map((m) => m.id),
+  );
+  const onPageReviews = new Set(
+    range.filter((m) => m.review && page.querySelector(`#${CSS.escape(reviewElementId(m.id))}`)).map((m) => m.id),
+  );
+  const html = shareFocusDigest({
+    digest,
+    logo: svgOf(<Logo size={18} />),
+    onPageReplies,
+    onPageReviews,
+    words: t.focus,
+  });
+  if (!html) return;
+  const target = digest.beforeReviewId ? list.querySelector(`:scope > #${CSS.escape(reviewElementId(digest.beforeReviewId))}`) : null;
+  if (target) target.insertAdjacentHTML('beforebegin', html);
+  else list.insertAdjacentHTML('beforeend', html);
 }
 
 /**
@@ -781,6 +1004,7 @@ function encode(img: HTMLImageElement, step: { max: number; quality: number }, p
 export async function sharePage(o: {
   chat: HTMLElement;
   messages: ChatMessage[];
+  pause?: Pick<RunPause, 'askers'>;
   agents?: readonly AgentConfig[];
   providers?: readonly ProviderStatus[];
   avatarsEnabled?: boolean;
@@ -822,12 +1046,14 @@ export async function sharePage(o: {
   const list = document.createElement('div');
   list.className = 'messages-inner';
   const copies = items.slice(0, end).map((el) => el.cloneNode(true) as Element);
-  // Focus reading hides a folded reply's parts (display: none), where a formula measures nothing: measured
-  // with every part shown, then folded again, in the same task (nothing is painted in between).
+  // Focus reading hides a folded reply's parts (display: none), where formulas and images measure nothing:
+  // measured with every part shown, then folded again, in the same task (nothing is painted in between).
   const folded = o.chat.classList.contains('focus-reading');
   if (folded) o.chat.classList.remove('focus-reading');
+  let imageDims: WeakMap<Element, { width: number; height: number }>;
   try {
     markLongMath(items, copies);
+    imageDims = captureImageDims(items, copies);
   } finally {
     if (folded) o.chat.classList.add('focus-reading');
   }
@@ -841,6 +1067,11 @@ export async function sharePage(o: {
   const room = strip(page, t, o.convId, o.files, rolesTooLong(copies, css, o.lang), o.fileIndex);
   // After strip(), which leaves links into the page as text.
   linkReviewPoints(page, range, marked);
+  // Fold each eligible member reply to its key points by default, with a zero-JS toggle to reveal details.
+  applyShareFocusFolds(page, o.messages, range, css, o.lang, t, { pause: o.pause, imageDims });
+  // Include "This round at a glance" when the shared range's last round has digest content (zero JS,
+  // without the "enable lead review in Team settings" hint, "Needs you", or TTS/briefing buttons).
+  attachShareFocusDigest(page, list, range, t);
   const avatarsEnabled = o.avatarsEnabled ?? true;
   const sideProfiles = new Map<string, MemberProfileView>();
   const includedSideFollowUps = sideFollowUpShareThreads(o.sideFollowUps, new Set(range.map((m) => m.id)));

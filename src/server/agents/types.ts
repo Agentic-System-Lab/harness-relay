@@ -85,6 +85,12 @@ export interface ApprovalRequest {
   reason?: string;
   /** The tool's name, for kind "other". */
   tool?: string;
+  /**
+   * When a single permission request covers a verified batch of `other` tools (OpenHands), every
+   * acting tool's exact name. Gateway matching succeeds only when EVERY name in `tools` is one of
+   * Harness Relay's own gateway tools.
+   */
+  tools?: string[];
   /** The command exactly as the CLI will run it, when `detail` is a tidied-up form for display. */
   command?: string;
   /** Allowing it runs the command outside the CLI's sandbox. */
@@ -108,6 +114,8 @@ export interface ApprovalRequest {
   connection?: boolean;
   /** More access for the rest of the turn (Codex's permissions request): "Approve for me" never grants it for the user. */
   grant?: boolean;
+  /** Enforced by a `send`-tier Action Guard rule: never bypassed by `allowRules` or "Approve for me". */
+  guardBlocked?: true;
 }
 
 export interface RunOptions {
@@ -269,6 +277,8 @@ export const stateKeys = {
   draft: (key: string): string => `draft.${key}`,
   /** The lead agent looking through the user's chats for topics to suggest (`Suggestions`), which no conversation owns. */
   suggestions: (): string => 'suggestions',
+  /** The lead agent distilling long-term work patterns into reusable skills (`ExperienceDistillation`). */
+  experience: (): string => 'experience',
 };
 
 /** The model backends one open-agent run may use, with their secrets (never sent to the client). */

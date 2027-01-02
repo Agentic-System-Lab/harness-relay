@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '../src/shared/types';
-import { pickBrowserVoice, TtsPlayer } from '../src/web/ttsPlayer';
+import { isAutoplayBlockedError, pickBrowserVoice, TtsPlayer } from '../src/web/ttsPlayer';
 
 class FakeUtterance {
   text: string;
@@ -317,8 +317,9 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       roster: bigRoster,
     });
 
-    await vi.waitFor(() => expect(audios.length).toBe(1));
-    expect(player.getSnapshot().state).toBe('playing');
+    await vi.waitFor(() => expect(player.getSnapshot().state).toBe('playing'));
+    expect(audios.length).toBe(1);
+    expect(audios[0]!.src).toBe(createdUrls[0]);
     // Server synthesized at 1.5x -> HTMLAudioElement playbackRate MUST stay 1 (no rate² = 2.25x bug).
     expect(audios[0]!.playbackRate).toBe(1);
     // Roster passed to /api/tts/speak must be capped to 32 entries.
@@ -331,12 +332,13 @@ describe('TtsPlayer & pickBrowserVoice', () => {
     await vi.waitFor(() => expect(speakCalls.length).toBe(2));
     audios[0]!.onended?.();
 
-    // Chunk 2 must transparently fall back to a fresh /api/tts/speak request (and prefetch chunk 3 if present) and revoke chunk 1's URL.
-    await vi.waitFor(() => expect(audios.length).toBe(2));
+    // Chunk 2 must reuse the same blessed audio element, transparently fall back to a fresh /api/tts/speak request, and revoke chunk 1's URL.
+    await vi.waitFor(() => expect(audios[0]!.src).toBe(createdUrls[1]));
+    expect(audios.length).toBe(1);
     expect(speakCalls.length).toBeGreaterThanOrEqual(3);
     expect(speakCalls[2]!.text).toBe(speakCalls[1]!.text);
     expect(revokedUrls).toContain(createdUrls[0]);
-    expect(player.getSnapshot().state).toBe('playing');
+    await vi.waitFor(() => expect(player.getSnapshot().state).toBe('playing'));
 
     player.stop();
     expect(revokedUrls).toContain(createdUrls[1]);
@@ -554,22 +556,27 @@ describe('TtsPlayer & pickBrowserVoice', () => {
 
   it('streams live sentences incrementally via streamPush, waits for arriving chunks, and honors stop dismissal', async () => {
     const fetchCalls: string[] = [];
+    const playedBlobSrcs: string[] = [];
     const audioInstances: FakeAudio[] = [];
+    let streamUrlSeq = 0;
     class FakeAudio {
-      src: string;
+      src = '';
+      muted = false;
       playbackRate = 1;
       onended: (() => void) | null = null;
       onerror: (() => void) | null = null;
-      constructor(src: string) {
+      constructor(src = '') {
         this.src = src;
         audioInstances.push(this);
       }
       pause = vi.fn();
-      play = vi.fn().mockResolvedValue(undefined);
+      play = vi.fn(async () => {
+        if (this.src.startsWith('blob:')) playedBlobSrcs.push(this.src);
+      });
     }
     vi.stubGlobal('Audio', FakeAudio);
     vi.stubGlobal('URL', {
-      createObjectURL: vi.fn((b: Blob) => `blob:stream:${b.size}:${audioInstances.length}`),
+      createObjectURL: vi.fn((b: Blob) => `blob:stream:${b.size}:${++streamUrlSeq}`),
       revokeObjectURL: vi.fn(),
     });
     vi.stubGlobal(
@@ -632,14 +639,14 @@ describe('TtsPlayer & pickBrowserVoice', () => {
     expect(player.getSnapshot().current?.streaming).toBe(true);
 
     // Finish playing intro (chunk 0) and sentence 1 (chunk 1) before sentence 2 arrives -> waits cleanly in loading state.
-    await vi.waitFor(() => expect(audioInstances.length).toBe(1));
+    await vi.waitFor(() => expect(playedBlobSrcs.length).toBe(1));
     audioInstances[0]!.onended?.();
-    await vi.waitFor(() => expect(audioInstances.length).toBe(2));
-    audioInstances[1]!.onended?.();
+    await vi.waitFor(() => expect(playedBlobSrcs.length).toBe(2));
+    audioInstances[0]!.onended?.();
     expect(player.getSnapshot().state).toBe('loading');
     expect(player.getSnapshot().current?.sourceId).toBe('stream-m1');
 
-    // Sentence 2 arrives + stream finishes -> immediately plays sentence 2 and then returns to idle.
+    // Sentence 2 arrives + stream finishes -> immediately plays sentence 2 on the same audio element and returns to idle.
     player.streamPush({
       sourceId: 'stream-m1',
       speakerKey: 'a1',
@@ -649,9 +656,10 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       segments: ['全部測試已經通過。'],
       done: true,
     });
-    await vi.waitFor(() => expect(audioInstances.length).toBe(3));
+    await vi.waitFor(() => expect(playedBlobSrcs.length).toBe(3));
+    expect(audioInstances.length).toBe(1);
     expect(fetchCalls[2]).toBe('全部測試已經通過。');
-    audioInstances[2]!.onended?.();
+    audioInstances[0]!.onended?.();
     expect(player.getSnapshot().state).toBe('idle');
 
     // Stopping a streaming reply dismisses its sourceId so subsequent deltas do not revive playback.
@@ -689,15 +697,15 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       segments: ['正在等待下一句話。'],
       done: false,
     });
-    const beforePauseAudio = audioInstances.length;
-    await vi.waitFor(() => expect(audioInstances.length).toBe(beforePauseAudio + 1));
-    audioInstances.at(-1)!.onended?.();
-    await vi.waitFor(() => expect(audioInstances.length).toBe(beforePauseAudio + 2));
-    audioInstances.at(-1)!.onended?.();
+    const beforePausePlays = playedBlobSrcs.length;
+    await vi.waitFor(() => expect(playedBlobSrcs.length).toBe(beforePausePlays + 1));
+    audioInstances[0]!.onended?.();
+    await vi.waitFor(() => expect(playedBlobSrcs.length).toBe(beforePausePlays + 2));
+    audioInstances[0]!.onended?.();
     expect(player.getSnapshot().state).toBe('loading');
     player.setCaptureActive(true, 'mic');
     expect(player.getSnapshot().state).toBe('paused');
-    const audioCountWhilePaused = audioInstances.length;
+    const playsWhilePaused = playedBlobSrcs.length;
     player.streamPush({
       sourceId: 'stream-m3',
       speakerKey: 'a1',
@@ -708,7 +716,7 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       done: true,
     });
     expect(player.getSnapshot().state).toBe('paused');
-    expect(audioInstances.length).toBe(audioCountWhilePaused);
+    expect(playedBlobSrcs.length).toBe(playsWhilePaused);
     player.setCaptureActive(false, 'mic');
     player.stop();
 
@@ -736,5 +744,288 @@ describe('TtsPlayer & pickBrowserVoice', () => {
       }),
     ).toBe(false);
     player.stop();
+  });
+
+  it('primes a single persistent HTMLAudioElement synchronously on user gestures and recovers cleanly from NotAllowedError without re-fetching', async () => {
+    expect(
+      isAutoplayBlockedError(
+        new DOMException(
+          'The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission.',
+          'NotAllowedError',
+        ),
+      ),
+    ).toBe(true);
+    expect(isAutoplayBlockedError(new Error("play() failed because the user didn't interact with the document first."))).toBe(true);
+    expect(isAutoplayBlockedError(new Error('network error'))).toBe(false);
+
+    const playLog: Array<{ src: string; muted: boolean }> = [];
+    let blockNextBlobPlay = true;
+    const audios: FakeAudio[] = [];
+    const revoked: string[] = [];
+    let urlSeq = 0;
+
+    class FakeAudio {
+      src = '';
+      muted = false;
+      preload = '';
+      playsInline = false;
+      playbackRate = 1;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        audios.push(this);
+      }
+      setAttribute = vi.fn();
+      pause = vi.fn();
+      play = vi.fn(async () => {
+        playLog.push({ src: this.src, muted: this.muted });
+        if (this.src.startsWith('blob:') && blockNextBlobPlay) {
+          blockNextBlobPlay = false;
+          throw new DOMException(
+            'The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission.',
+            'NotAllowedError',
+          );
+        }
+      });
+    }
+
+    let speakCount = 0;
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => `blob:ios-recovery:${++urlSeq}`),
+      revokeObjectURL: vi.fn((u: string) => {
+        revoked.push(u);
+      }),
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        if (String(input).includes('/api/tts/speak')) {
+          speakCount++;
+          return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'audio/wav' } });
+        }
+        return new Response('{}', { status: 200 });
+      }),
+    );
+
+    const player = new TtsPlayer();
+    player.syncStatus({
+      ready: true,
+      mode: 'local',
+      speechDepth: 'focus',
+      autoRead: false,
+      streamRead: false,
+      rate: 1.25,
+      distinctVoices: true,
+      speakerCue: false,
+      cloud: { ready: false, backend: 'openai', model: 'tts-1', voice: 'alloy', backends: [] },
+      local: {
+        ready: true,
+        backend: 'auto',
+        activeBackend: 'mlx-metal',
+        hardware: { platform: 'darwin-arm64', gpu: 'metal', gpuLabel: 'Apple Silicon (Metal / MLX)', recommendedBackend: 'mlx-metal' },
+        backends: [{ id: 'mlx-metal', installed: true, supported: true, recommended: true }],
+        engine: { installed: false, supported: true },
+        models: [],
+        model: 'kokoro-v1.1',
+        gpuModels: [],
+        gpuModel: 'qwen3-base-0.6b',
+        refVoice: { source: 'builtin-tw', text: '', hasCustomAudio: false },
+        bin: '',
+        dir: '',
+        warmup: { state: 'ready', ms: 500 },
+      },
+      briefing: { model: '', available: [], ready: false },
+      platform: 'darwin-arm64',
+    });
+
+    // User taps Listen: synchronous silent-WAV primer runs immediately inside the tap before fetch resolves.
+    player.playText({
+      sourceId: 'digest:c1',
+      text: '本輪重點已完成整理。',
+      speakerKey: '__digest__',
+      speakerName: '本輪重點',
+      lang: 'zh-TW',
+      kind: 'digest',
+      alreadySpokenProse: true,
+    });
+    expect(audios.length).toBe(1);
+    expect(audios[0]!.playsInline).toBe(true);
+    expect(playLog[0]!.src.startsWith('data:audio/wav;base64,')).toBe(true);
+    expect(playLog[0]!.muted).toBe(true);
+
+    // If the browser still rejects with NotAllowedError, the error is localized and the fetched blob URL stays loaded.
+    await vi.waitFor(() => expect(player.getSnapshot().state).toBe('error'));
+    expect(player.getSnapshot().error).toBe('瀏覽器阻擋了自動播放，請點一下播放繼續。');
+    expect(speakCount).toBe(1);
+    expect(revoked).toEqual([]);
+    expect(audios[0]!.src).toBe('blob:ios-recovery:1');
+
+    // Tapping Play resumes the already-fetched audio directly without issuing a duplicate /api/tts/speak call.
+    player.togglePause();
+    expect(player.getSnapshot().state).toBe('playing');
+    expect(player.getSnapshot().error).toBeUndefined();
+    expect(speakCount).toBe(1);
+    expect(audios.length).toBe(1);
+    expect(playLog.at(-1)).toEqual({ src: 'blob:ios-recovery:1', muted: false });
+
+    // Completing playback cleans up the blob URL and keeps the blessed element reusable.
+    audios[0]!.onended?.();
+    expect(revoked).toContain('blob:ios-recovery:1');
+    expect(player.getSnapshot().state).toBe('idle');
+
+    // Explicit unlockAudio() before an async briefing request primes the same persistent element.
+    player.unlockAudio();
+    expect(audios.length).toBe(1);
+    expect(playLog.at(-1)!.src.startsWith('data:audio/wav;base64,')).toBe(true);
+
+    // Even when a prior NotAllowedError left state === 'error' with activeObjectUrl preserved,
+    // calling unlockAudio() for a new action (e.g. Spoken briefing) revokes the old URL and primes cleanly.
+    blockNextBlobPlay = true;
+    player.playText({
+      sourceId: 'digest:c2',
+      text: '第二次測試。',
+      speakerKey: '__digest__',
+      speakerName: '本輪重點',
+      lang: 'zh-TW',
+      kind: 'digest',
+      alreadySpokenProse: true,
+    });
+    await vi.waitFor(() => expect(player.getSnapshot().state).toBe('error'));
+    const failedUrl = audios[0]!.src;
+    expect(failedUrl).toBe('blob:ios-recovery:2');
+    player.unlockAudio();
+    expect(revoked).toContain(failedUrl);
+    expect(audios[0]!.src.startsWith('data:audio/wav;base64,')).toBe(true);
+    player.stop();
+  });
+
+  it('re-binds audio handlers after pausing during loading/playing and ignores AbortError when paused mid-resume', async () => {
+    let urlSeq = 0;
+    let speakCalls = 0;
+    let rejectPendingPlay: ((err: Error) => void) | undefined;
+    let deferBlobPlay = true;
+    let audio!: {
+      src: string;
+      muted: boolean;
+      preload: string;
+      playsInline: boolean;
+      playbackRate: number;
+      onended: (() => void) | null;
+      onerror: (() => void) | null;
+      setAttribute: ReturnType<typeof vi.fn>;
+      pause: ReturnType<typeof vi.fn>;
+      play: ReturnType<typeof vi.fn>;
+    };
+
+    class FakeAudio {
+      src = '';
+      muted = false;
+      preload = '';
+      playsInline = false;
+      playbackRate = 1;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        audio = this;
+      }
+      setAttribute = vi.fn();
+      pause = vi.fn();
+      play = vi.fn(async () => {
+        if (this.src.startsWith('blob:') && deferBlobPlay) {
+          deferBlobPlay = false;
+          await new Promise<void>((_, rej) => {
+            rejectPendingPlay = rej;
+          });
+        }
+      });
+    }
+
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => `blob:pause-race:${++urlSeq}`),
+      revokeObjectURL: vi.fn(),
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        if (String(input).includes('/api/tts/speak')) {
+          speakCalls++;
+          return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'audio/wav' } });
+        }
+        return new Response('{}', { status: 200 });
+      }),
+    );
+
+    const player = new TtsPlayer();
+    player.syncStatus({
+      ready: true,
+      mode: 'local',
+      speechDepth: 'focus',
+      autoRead: false,
+      streamRead: false,
+      rate: 1,
+      distinctVoices: true,
+      speakerCue: false,
+      cloud: { ready: false, backend: 'openai', model: 'tts-1', voice: 'alloy', backends: [] },
+      local: {
+        ready: true,
+        backend: 'auto',
+        activeBackend: 'sherpa-cpu',
+        hardware: { platform: 'linux-x64', gpu: 'none', gpuLabel: 'CPU', recommendedBackend: 'sherpa-cpu' },
+        backends: [{ id: 'sherpa-cpu', installed: true, supported: true, recommended: true }],
+        engine: { installed: true, supported: true },
+        models: [],
+        model: 'kokoro-v1.1',
+        gpuModels: [],
+        gpuModel: 'qwen3-base-0.6b',
+        refVoice: { source: 'builtin-tw', text: '', hasCustomAudio: false },
+        bin: '',
+        dir: '',
+        warmup: { state: 'ready', ms: 500 },
+      },
+      briefing: { model: '', available: [], ready: false },
+      platform: 'linux-x64',
+    });
+
+    // 1. Pause while playServerChunk() is awaiting audio.play() (state === 'loading'), then resume().
+    player.playText({
+      sourceId: 'pause-race',
+      text: '簡短測試句子。',
+      speakerKey: 'a1',
+      speakerName: 'Claude',
+      lang: 'zh-TW',
+      alreadySpokenProse: true,
+    });
+    await vi.waitFor(() => expect(rejectPendingPlay).toBeDefined());
+    expect(player.getSnapshot().state).toBe('loading');
+    player.pause();
+    expect(player.getSnapshot().state).toBe('paused');
+    rejectPendingPlay!(new DOMException('Interrupted by pause', 'AbortError'));
+    rejectPendingPlay = undefined;
+
+    // Resuming plays the loaded blob and re-binds onended to the new runToken.
+    player.resume();
+    expect(player.getSnapshot().state).toBe('playing');
+
+    // 2. Pause while resumeLoadedAudio()'s audio.play() is pending -> AbortError must NOT unpause or re-fetch.
+    deferBlobPlay = true;
+    player.pause();
+    player.resume();
+    await vi.waitFor(() => expect(rejectPendingPlay).toBeDefined());
+    const speaksBeforePause = speakCalls;
+    player.pause();
+    expect(player.getSnapshot().state).toBe('paused');
+    rejectPendingPlay!(new DOMException('Interrupted by pause', 'AbortError'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(player.getSnapshot().state).toBe('paused');
+    expect(speakCalls).toBe(speaksBeforePause);
+
+    // 3. Final resume plays and onended cleanly advances to idle (never stuck in 'playing').
+    player.resume();
+    expect(player.getSnapshot().state).toBe('playing');
+    audio.onended?.();
+    expect(player.getSnapshot().state).toBe('idle');
   });
 });

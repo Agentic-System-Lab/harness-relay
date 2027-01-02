@@ -352,12 +352,9 @@ eachHalf((half) =>
         const [first, own, other] = TEAM as [Cli, Cli, Cli];
         const memory = await toolLibrary(page, relay, 'Memory');
         await memory.getByRole('textbox', { name: 'Memory: All members' }).fill('Lead with the conclusion.');
-        // A click while the page still settles can land without switching tabs: click until it is selected.
-        const ownTab = memory.getByRole('tab', { name: own.label, exact: true });
-        await expect(async () => {
-          await ownTab.click();
-          await expect(ownTab).toHaveAttribute('aria-selected', 'true', { timeout: 1_000 });
-        }).toPass();
+        const scopeSelect = memory.getByRole('combobox', { name: 'Memory' });
+        await scopeSelect.selectOption(own.provider);
+        await expect(scopeSelect).toHaveValue(own.provider);
         await memory.getByRole('textbox', { name: `Memory: ${own.label}` }).fill('Indent with tabs.');
         await memory.getByRole('button', { name: 'Save' }).click();
         await expect(memory).toContainText('Saved');
@@ -634,6 +631,7 @@ test('the browser to start is set in Settings: a path with no file there is refu
     'Background jobs',
     'Interactive replies',
     'Token cost optimization',
+    'Action guard',
     'Hooks',
     'Default team checks',
   ];

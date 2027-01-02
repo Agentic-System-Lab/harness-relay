@@ -606,8 +606,7 @@ export class ProviderService {
   // Login / logout
 
   loginMethods(p: Provider): LoginMethod[] {
-    if (!isBuiltinProvider(p)) return [];
-    return LOGIN_METHODS[p].map(({ id, key }) => {
+    return loginMethodSpecs(p).map(({ id, key }) => {
       const [label, description] = t().login[key]!;
       return { id, label, description };
     });
@@ -629,7 +628,8 @@ export class ProviderService {
     if (!isBuiltinProvider(p)) throw new HttpError(400, t().openNoLogin(p));
     // Its sign-in would replace the default account's (see `keyOnlyAccount`).
     if (keyOnlyAccount(p, this.settings.resolveAccount(p, account))) throw new KeyOnlyAccountError(p);
-    const method = LOGIN_METHODS[p].find((m) => m.id === methodId) ?? LOGIN_METHODS[p][0];
+    const specs = loginMethodSpecs(p);
+    const method = specs.find((m) => m.id === methodId) ?? specs[0];
     if (!method) throw new HttpError(400, t().openNoLogin(PROVIDER_LABEL[p]));
     this.logins.get(slot(p, account))?.cancel();
     // Antigravity's sign-in (`agy acp --login`) finds the account's home by `HOME` (`antigravityProbeEnv`),
@@ -683,8 +683,7 @@ export class ProviderService {
   }
 
   async logout(p: Provider, account = '', timeoutMs = 30_000): Promise<string> {
-    if (!isBuiltinProvider(p) || !LOGIN_METHODS[p].length)
-      throw new HttpError(400, t().openNoLogin(isBuiltinProvider(p) ? PROVIDER_LABEL[p] : p));
+    if (!loginMethodSpecs(p).length) throw new HttpError(400, t().openNoLogin(isBuiltinProvider(p) ? PROVIDER_LABEL[p] : p));
     const env = this.settings.env(p, account);
     return this.logoutIn(p, env, timeoutMs, keyOnlyAccount(p, this.settings.resolveAccount(p, account)));
   }
@@ -739,48 +738,76 @@ export class ProviderService {
 // ---------------------------------------------------------------------------
 // Login sessions: run the CLI's own login flow headlessly and surface its URL / code.
 
+/** Flow kind for ordering: whenever a cloud provider offers both browser and device-code sign-in, browser comes first and device code second. */
+export type LoginMethodKind = 'browser' | 'device' | 'other';
+
+export interface LoginMethodSpec {
+  id: string;
+  key: string;
+  kind: LoginMethodKind;
+  args: string[];
+  env?: Record<string, string>;
+  failsWith?: RegExp;
+}
+
+/**
+ * Canonical login method ordering: when a provider offers both browser sign-in and device-code
+ * sign-in, browser sign-in is always placed first (index 0, default) and device-code sign-in
+ * second (index 1), followed by any remaining methods in their original relative order. Providers
+ * without both keep their original order unchanged.
+ */
+export function orderLoginMethods<T extends { kind: LoginMethodKind }>(methods: readonly T[]): T[] {
+  const browserIdx = methods.findIndex((m) => m.kind === 'browser');
+  const deviceIdx = methods.findIndex((m) => m.kind === 'device');
+  if (browserIdx < 0 || deviceIdx < 0) return [...methods];
+  return [methods[browserIdx]!, methods[deviceIdx]!, ...methods.filter((_, i) => i !== browserIdx && i !== deviceIdx)];
+}
+
 /**
  * `key` names the method's label and description in the server messages (i18n.ts); `env` is added to
  * the CLI's environment for the sign-in.
  */
-const LOGIN_METHODS: Record<
-  BuiltinProvider,
-  { id: string; key: string; args: string[]; env?: Record<string, string>; failsWith?: RegExp }[]
-> = {
+const LOGIN_METHODS: Record<BuiltinProvider, LoginMethodSpec[]> = {
   claude: [
     {
       id: 'claudeai',
       key: 'claudeSubscription',
+      kind: 'other',
       args: ['auth', 'login', '--claudeai'],
     },
     {
       id: 'console',
       key: 'claudeConsole',
+      kind: 'other',
       args: ['auth', 'login', '--console'],
     },
   ],
   codex: [
     {
-      id: 'device',
-      key: 'codexDevice',
-      args: ['login', '--device-auth'],
-    },
-    {
       id: 'browser',
       key: 'codexBrowser',
+      kind: 'browser',
       args: ['login'],
+    },
+    {
+      id: 'device',
+      key: 'codexDevice',
+      kind: 'device',
+      args: ['login', '--device-auth'],
     },
   ],
   grok: [
     {
-      id: 'device',
-      key: 'grokDevice',
-      args: ['login', '--device-auth'],
-    },
-    {
       id: 'oauth',
       key: 'grokBrowser',
+      kind: 'browser',
       args: ['login', '--oauth'],
+    },
+    {
+      id: 'device',
+      key: 'grokDevice',
+      kind: 'device',
+      args: ['login', '--device-auth'],
     },
   ],
   // `agy acp --login` prints its link (it opens no browser when it finds itself over SSH:
@@ -789,6 +816,7 @@ const LOGIN_METHODS: Record<
     {
       id: 'google',
       key: 'antigravityGoogle',
+      kind: 'other',
       args: ['acp', '--login'],
       env: { ...ANTIGRAVITY_NO_BROWSER },
     },
@@ -800,6 +828,7 @@ const LOGIN_METHODS: Record<
     {
       id: 'device',
       key: 'copilotDevice',
+      kind: 'device',
       args: ['login', '--device-code'],
       failsWith: /token was not saved/i,
     },
@@ -809,6 +838,7 @@ const LOGIN_METHODS: Record<
     {
       id: 'meta',
       key: 'museMeta',
+      kind: 'device',
       args: ['login'],
     },
   ],
@@ -819,6 +849,12 @@ const LOGIN_METHODS: Record<
   openhands: [],
   pi: [],
 };
+
+/** Canonical ordered login method definitions for a provider (empty for open and custom ACP agents). */
+export function loginMethodSpecs(p: Provider): LoginMethodSpec[] {
+  if (!isBuiltinProvider(p)) return [];
+  return orderLoginMethods(LOGIN_METHODS[p]);
+}
 
 /** A browser sign-in asked for an account that signs in with its API key only (`keyOnlyAccount`). */
 export class KeyOnlyAccountError extends Error {

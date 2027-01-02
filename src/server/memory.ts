@@ -41,14 +41,15 @@ import {
   type MemoryOp,
 } from '../shared/memory';
 import { AgentRunError, runnerFor } from './agents';
-import { stateKeys } from './agents/types';
+import { stateKeys, type OutputSchema } from './agents/types';
 import { CONFIG } from './config';
 import { HttpError } from './errors';
 import { dataAttr, dataBody } from './gateway';
 import { currentLang, t, withLang } from './i18n';
 import { LocalMemoryEmbeddings, isLoopbackEmbeddingUrl, type EmbedFetchFn } from './memoryEmbeddings';
 import { normalizeMemoryCwds, normalizeMemoryPath } from './memoryScope';
-import { parsePlanReply } from './planner';
+import { applyLeadPromptOverlay } from './leadProfile';
+import { leadReply, orNull, strictObject } from './planner';
 import { forwardText, isPass, memoryLine, renderBudgetedMemoryLines } from './prompt';
 import type { SettingsStore } from './settings';
 import type { Store } from './store';
@@ -1069,29 +1070,8 @@ export class LongTermMemory {
 
     let lead = preferredLead;
     let reply = '';
+    let structured: unknown;
     let lastErr: unknown;
-    const tidySchema: Record<string, unknown> = {
-      type: 'object',
-      properties: {
-        summary: { type: 'string' },
-        changes: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              op: { type: 'string', enum: ['update', 'remove', 'merge', 'pin', 'unpin'] },
-              id: { type: 'string' },
-              ids: { type: 'array', items: { type: 'string' } },
-              text: { type: 'string' },
-              basis: { type: 'string', enum: ['user', 'checked', 'inferred'] },
-              reason: { type: 'string' },
-            },
-            required: ['op'],
-          },
-        },
-      },
-      required: ['changes'],
-    };
 
     for (const candidate of candidates) {
       if (this.settings.isProviderPaused(candidate.provider)) {
@@ -1105,6 +1085,7 @@ export class LongTermMemory {
       }
       try {
         reply = '';
+        structured = undefined;
         const model = this.hooks.modelFor
           ? await this.hooks.modelFor(candidate.provider, candidate.model, candidate.account)
           : candidate.model || this.settings.defaultModel(candidate.provider, candidate.account) || undefined;
@@ -1117,7 +1098,7 @@ export class LongTermMemory {
               this.settings.defaultEffort(candidate.provider, candidate.account),
               candidate.provider,
             );
-        await runner.run({
+        const runResult = await runner.run({
           bin: this.settings.bin(candidate.provider),
           env: this.settings.env(candidate.provider, candidate.account),
           backends: this.settings.backendsFor(candidate.provider),
@@ -1126,8 +1107,8 @@ export class LongTermMemory {
           ...this.settings.leadRunNative(candidate, 'tidy'),
           sandboxTerminal: this.settings.sandboxTerminal(candidate.provider),
           prompt: buildTidyPrompt(notes, sources, lang),
-          systemPrompt: TIDY_BRIEFING,
-          outputSchema: tidySchema,
+          systemPrompt: applyLeadPromptOverlay(TIDY_BRIEFING, 'tidy', { provider: candidate.provider, model, effort }),
+          outputSchema: TIDY_SCHEMA,
           cwd: this.settings.defaultCwd,
           permission: 'read-only',
           timeoutMs: Math.min(this.settings.limits().turnTimeoutMinutes * 60_000, 10 * 60_000),
@@ -1142,6 +1123,7 @@ export class LongTermMemory {
             else if (e.type === 'text_end') reply += '\n';
           },
         });
+        structured = runResult.structured;
         lead = candidate;
         lastErr = undefined;
         break;
@@ -1152,7 +1134,7 @@ export class LongTermMemory {
     }
     if (lastErr) throw lastErr;
     if (signal.aborted) return;
-    const { changes: llmChanges, summary } = parseTidyReply(reply);
+    const { changes: llmChanges, summary } = parseTidyReply(reply, structured);
     // Combine Tier 1 exact-rule dedupes with Tier 2 near-dedupe proposals and Tier 3 LLM changes (deduplicating target ids).
     const ruleIds = new Set(tiered.ruleChanges.map((c) => c.id).filter(Boolean));
     const nearChangesFiltered = tiered.nearChanges.filter((c) => !c.id || !ruleIds.has(c.id));
@@ -1250,6 +1232,22 @@ export class LongTermMemory {
 /** Notes whose source conversation one tidying reads. */
 const TIDY_SOURCES = 15;
 
+/** Structured output schema for memory tidying (`strictObject` for OpenAI/Codex compatibility). */
+export const TIDY_SCHEMA: OutputSchema = strictObject({
+  summary: orNull('string'),
+  changes: {
+    type: 'array',
+    items: strictObject({
+      op: { type: 'string', enum: ['update', 'remove', 'merge', 'pin', 'unpin'] },
+      id: orNull('string'),
+      ids: { anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }] },
+      text: orNull('string'),
+      basis: { anyOf: [{ type: 'string', enum: ['user', 'checked', 'inferred'] }, { type: 'null' }] },
+      reason: orNull('string'),
+    }),
+  },
+});
+
 export const TIDY_BRIEFING =
   "You tidy the long-term memory of Harness Relay, a task assistant in which coding-agent CLIs work on the user's questions in group chats. " +
   'Do not answer or work on any conversation, and do not use tools. Reply with the JSON object you are asked for and nothing else.';
@@ -1319,10 +1317,10 @@ export interface TidyChange {
 }
 
 /** The lead agent's changes and summary. Throws when its reply holds no JSON object. */
-export function parseTidyReply(text: string): { changes: TidyChange[]; summary?: string } {
+export function parseTidyReply(text: string, structured?: unknown): { changes: TidyChange[]; summary?: string } {
   let v: Record<string, unknown>;
   try {
-    v = parsePlanReply(text);
+    v = leadReply(text, structured);
   } catch {
     throw new Error(t().memoryTidyUnparsable);
   }

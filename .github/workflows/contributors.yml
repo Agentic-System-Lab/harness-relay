@@ -3,9 +3,10 @@ name: Contributors
 # The READMEs' contributors (scripts/contributors.ts): GitHub's contributors of the repository and the
 # people .github/contributors.json adds, in README.md and README.zh-TW.md. main takes changes only
 # through a pull request, so what changed goes on the branch contributors/update and in one pull
-# request, opened once and updated by later runs. Opening it needs the repository's setting
-# "Allow GitHub Actions to create and approve pull requests" (Settings → Actions → General); without
-# it the run fails and says where to open it by hand. A pull request this workflow opens runs no
+# request, opened once and updated by later runs. When GitHub's policy (repository, organization or
+# enterprise) does not allow GitHub Actions to open pull requests, the run succeeds and keeps one
+# tracking issue (label documentation) linking to opening the pull request by hand, closing it once
+# a pull request is opened or the READMEs are up to date. A pull request this workflow opens runs no
 # checks (GitHub starts no workflow for its token's events): close and reopen it to run them, or
 # merge it with the maintainers' bypass.
 on:
@@ -33,6 +34,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      issues: write
       pull-requests: write
     steps:
       # main's newest commit, whatever pushed it: the branch is made from it.
@@ -51,30 +53,95 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: contributors/update
+          TITLE: Update the contributors in the READMEs
+          ISSUE_LABEL: documentation
+          ISSUE_MARKER: '<!-- contributors:update-issue -->'
           BODY: >-
             The contributors GitHub counts for this repository, and those in `.github/contributors.json`,
             as `scripts/contributors.ts` lists them in both READMEs. Opened by the Contributors workflow,
             so no checks run: close and reopen it to run them.
         run: |
+          find_tracking_issue() {
+            local issues
+            issues="$(gh issue list --label "$ISSUE_LABEL" --state open --limit 100 --json number,author,body)"
+            jq -r --arg marker "$ISSUE_MARKER" \
+              'first(.[] | select(.author.login == "app/github-actions" and ((.body // "") | contains($marker))) | .number) // ""' \
+              <<< "$issues"
+          }
+
+          close_tracking_issue() {
+            local issue_number comment="$1"
+            issue_number="$(find_tracking_issue)"
+            if [ -n "$issue_number" ]; then
+              gh issue close "$issue_number" --comment "$comment"
+            fi
+          }
+
           if git diff --quiet -- README.md README.zh-TW.md; then
             echo 'The READMEs list the contributors already.'
+            close_tracking_issue 'The READMEs list the contributors already.'
             exit 0
           fi
+
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -C "$BRANCH"
-          git commit -q -m 'Update the contributors in the READMEs' -- README.md README.zh-TW.md
+          git commit -q -m "$TITLE" -- README.md README.zh-TW.md
           git push -q --force origin "$BRANCH"
-          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
-            echo 'Updated the open pull request.'
+
+          PR_NUMBER="$(gh pr list --head "$BRANCH" --state open --json number --jq 'first(.[].number) // ""')"
+          if [ -n "$PR_NUMBER" ]; then
+            echo "Updated the open pull request #${PR_NUMBER}."
+            close_tracking_issue "Tracked by pull request #${PR_NUMBER}."
             exit 0
           fi
-          if ! gh pr create --base main --head "$BRANCH" --title 'Update the contributors in the READMEs' --body "$BODY"; then
-            {
-              echo '### The pull request could not be opened'
-              echo
-              echo 'Turn on "Allow GitHub Actions to create and approve pull requests" (Settings → Actions → General), or open it by hand:'
-              echo "https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
+
+          COMPARE_URL="https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
+          ERR_FILE="$(mktemp)"
+          trap 'rm -f "$ERR_FILE"' EXIT
+          if gh pr create --base main --head "$BRANCH" --title "$TITLE" --body "$BODY" 2>"$ERR_FILE"; then
+            close_tracking_issue 'Opened a pull request.'
+            exit 0
           fi
+
+          cat "$ERR_FILE" >&2
+          if grep -qi 'not permitted to create or approve pull requests' "$ERR_FILE"; then
+            {
+              echo '### Pull request creation is disabled for GitHub Actions'
+              echo
+              echo "Updated \`${BRANCH}\`. Open the pull request by hand:"
+              echo "$COMPARE_URL"
+            } >> "$GITHUB_STEP_SUMMARY"
+
+            ISSUE_NUMBER="$(find_tracking_issue)"
+            if [ -n "$ISSUE_NUMBER" ]; then
+              echo "Tracking issue #${ISSUE_NUMBER} is already open."
+              exit 0
+            fi
+
+            {
+              printf 'The Contributors workflow updated `%s` with the latest contributors in `README.md` and `README.zh-TW.md`, but GitHub Actions is not permitted to open pull requests on this repository.\n\n' "$BRANCH"
+              printf 'Open the pull request here:\n%s\n\n' "$COMPARE_URL"
+              cat <<'EOF'
+          You can paste this into the pull request description to satisfy the Release note check:
+
+          ```release-note
+          type: docs
+          summary: Updated the contributors list in both READMEs.
+          impact: Nothing changes in the app; both READMEs now list the latest project contributors.
+          summary-zh-TW: 更新中英文 README 的貢獻者名單。
+          impact-zh-TW: 應用程式本身沒有變動；兩份 README 現在列出最新的專案貢獻者。
+          ```
+          EOF
+              printf '\n%s\n' "$ISSUE_MARKER"
+            } | gh issue create --title "$TITLE" --label "$ISSUE_LABEL" --body-file -
+            exit 0
+          fi
+
+          {
+            echo '### The pull request could not be opened'
+            echo
+            echo 'Open it by hand:'
+            echo "$COMPARE_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1

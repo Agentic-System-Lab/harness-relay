@@ -78,12 +78,15 @@ export interface SwipeStart {
   control: boolean;
   /** Text is selected on the page: the finger may be dragging the selection's handles. */
   selecting: boolean;
+  /** Whether a swipe right may open the closed drawer (false on full-canvas touch pages like Virtual Office). */
+  allowOpen?: boolean;
 }
 
 /** What a touch that starts so may do, if it turns out a swipe: undefined when it may do nothing. */
 export function swipeWay(s: SwipeStart): SwipeWay | undefined {
   if (!s.drawer || s.touches !== 1 || s.dialog || s.control || s.selecting) return undefined;
-  return s.open ? 'close' : 'open';
+  if (s.open) return 'close';
+  return s.allowOpen === false ? undefined : 'open';
 }
 
 /**

@@ -36,9 +36,9 @@ test.describe('accessible technical communication (Phase 1 & Phase 2)', () => {
     await expect(row).toBeVisible();
     await expect(row.getByRole('radio', { name: new RegExp(en.techDepth.options.plain.label) })).toBeChecked();
     const technicalRadio = row.getByRole('radio', { name: new RegExp(en.techDepth.options.technical.label) });
-    await technicalRadio.check();
     const leadCard = page.locator('#settings-lead');
-    await leadCard.getByRole('button', { name: en.common.save }).click();
+    await expect(leadCard.getByRole('button', { name: en.common.save, exact: true })).toHaveCount(0);
+    await technicalRadio.check();
     await expect(leadCard.getByText(en.common.saved)).toBeVisible();
 
     await page.reload();

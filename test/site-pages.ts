@@ -12,6 +12,7 @@ export const DOC_SLUGS = [
   'install/',
   'agents/',
   'first-chat/',
+  'ai-collaboration/',
   'teams/',
   'permissions/',
   'conversations/',
@@ -82,6 +83,13 @@ export const PAGE_FILES = SITE_PAGES.map((page) => page.file);
  * sitemap nor a menu, and in one file for both languages.
  */
 export const VIEWER_FILE = 'site/share/index.html';
+
+/**
+ * The Lead Eval explorer and results comparator (`site/eval/` & `site/zh-TW/eval/`, test/site-eval.test.ts):
+ * standalone tool pages on the site matching its visual system and language URL convention, never indexed
+ * by search engines, auto-presenting `eval/results/final/` on GitHub Pages (plus `eval/results/raw/` locally).
+ */
+export const EVAL_VIEWER_FILES = ['site/eval/index.html', 'site/zh-TW/eval/index.html'] as const;
 
 /** The docs' pages. */
 export const DOC_PAGES = SITE_PAGES.filter((page) => page.path.startsWith('docs/'));

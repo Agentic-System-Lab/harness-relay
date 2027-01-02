@@ -17,14 +17,14 @@ export const CHECKED_VERSIONS: Record<BuiltinProvider, string> = {
   claude: '2.1.358',
   codex: '0.180.0',
   grok: '1.0.77',
-  antigravity: '1.6.4',
+  antigravity: '1.6.7',
   copilot: '1.0.129',
   muse: '1.5.1',
   opencode: '1.19.6',
   goose: '1.64.0',
   cline: '3.0.77',
   openhands: '1.16.0',
-  pi: '1.11.0',
+  pi: '1.12.0',
 };
 
 /**

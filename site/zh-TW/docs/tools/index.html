@@ -153,6 +153,7 @@
               <a href="../../#faq">常見問題</a>
               <a href="../../#start">快速開始</a>
               <a href="../" aria-current="true">教學文件</a>
+              <a href="../../eval/">評測</a>
               <a href="https://harnessrelay.substack.com/">部落格</a>
             </nav>
           </details>
@@ -196,6 +197,10 @@
             <li><a href="../install/">安裝</a></li>
             <li><a href="../agents/">加入成員</a></li>
             <li><a href="../first-chat/">第一次對話</a></li>
+          </ul>
+          <p class="doc-nav-title">AI 協作心法</p>
+          <ul>
+            <li><a href="../ai-collaboration/">思維轉型與四階段</a></li>
           </ul>
           <p class="doc-nav-title">和團隊一起工作</p>
           <ul>
@@ -366,6 +371,7 @@
                       <li><a href="#background-jobs">背景工作</a></li>
                       <li><a href="#interactive-replies">互動式回覆</a></li>
                       <li><a href="#token-cost-optimization">省 Token 優化</a></li>
+                      <li><a href="#action-guard">動作安全護欄</a></li>
                       <li><a href="#hooks">Hooks</a></li>
                       <li><a href="#default-team-checks">團隊檢查預設</a></li>
                     </ol>
@@ -719,7 +725,7 @@
             <h2 id="library-title">工具庫</h2>
             <p>按上方的<b>前往成員設定</b>，選擇成員即可調整<a href="#own-setup">它自行載入的工具</a>。</p>
             <p>
-              <b>設定 → 工具 → 工具庫</b>有八列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆，<a href="#token-cost-optimization"><b>省 Token 優化</b></a>則會自動削減重複輸入 token（三者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
+              <b>設定 → 工具 → 工具庫</b>有九列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆，<a href="#token-cost-optimization"><b>省 Token 優化</b></a>則會自動削減重複輸入 token（三者皆預設開啟）；<a href="#action-guard"><b>動作安全護欄</b></a>則可為高風險工具與指令加上強制人工確認紅線與稽核紀錄。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
             </p>
             <p><a href="../../../assets/media/docs/tools-library-desktop-zh-TW.webp">工具庫桌面版畫面</a> · <a href="../../../assets/media/docs/tools-library-phone-zh-TW.webp">工具庫手機版畫面</a></p>
           </section>
@@ -738,7 +744,7 @@
 
           <section id="memory" aria-labelledby="memory-title">
             <h2 id="memory-title">記憶</h2>
-            <p>每位成員在每個對話裡都會拿到的筆記，例如你的偏好與專案慣例：可以給<b>所有成員</b>，或寫在各程式自己的分頁裡（包含已連線的<a href="../agents/#custom-acp">自訂 ACP 成員</a>），只給用那個程式的成員。</p>
+            <p>每位成員在每個對話裡都會拿到的筆記，例如你的偏好與專案慣例：可以給<b>所有成員</b>，或寫在各程式自己的選項裡（包含已連線的<a href="../agents/#custom-acp">自訂 ACP 成員</a>），只給用那個程式的成員。</p>
           </section>
 
           <section id="background-jobs" aria-labelledby="background-jobs-title">
@@ -817,6 +823,24 @@
               </li>
               <li>
                 <b>哪些問題最能省 Token</b>：反覆「修改 → 重讀同批檔案 → 跑測試／grep」的多輪除錯與重構迴圈、跨檔 grep 與符號查詢（10 檔以上），以及在支援路由上進行的多工具呼叫長回合（已壓縮的工具輸出會在後續每次 API 請求持續沿用，實測可減少約 10%–44% 累積工具輸出字元且不破壞 Prompt Cache）；單輪純問答、首次讀取全新檔案或論文 PDF／圖片檢視為主的對話，因重複純文字工具輸出不多，壓縮效果有限（但 <code>workspace_index</code> 與工具庫按需掛載仍照常生效）。
+              </li>
+            </ul>
+          </section>
+
+          <section id="action-guard" aria-labelledby="action-guard-title">
+            <h2 id="action-guard-title">動作安全護欄</h2>
+            <p>
+              打開<b>設定 → 工具 → 工具庫 → 動作安全護欄</b>，就能用萬用字元規則（例如 <code>*refund*</code>、<code>*deploy*</code>、<code>*mail*send*</code> 或 <code>*browser_click*</code>）為高風險動作劃出紅線。護欄規則只會收緊安全性，絕不會放寬工具原本的防護等級：
+            </p>
+            <ul>
+              <li>
+                <b>優先於「替我核准」與「總是允許」</b>：在編輯模式下，凡是符合啟用中「一律須人工確認」規則的工具或指令，即使已開啟<b>替我核准</b>或該對話存有<b>總是允許</b>規則，也一定會暫停等你親自同意。
+              </li>
+              <li>
+                <b>內建工具於完全存取同樣生效</b>：針對 Harness Relay 內建工具（瀏覽器、郵件、行事曆、雲端硬碟等），即使對話開啟「完全存取」，命中護欄仍會強制停下來詢問。底層 CLI 原生指令與第三方 MCP 在完全存取下不經審核流程，重要任務建議使用「編輯模式 + 替我核准」。
+              </li>
+              <li>
+                <b>操作稽核紀錄</b>：展開下方的<b>近期操作稽核紀錄</b>，可隨時查閱護欄變更、攔截紀錄、待送出匣簽核與外部通道事件，或一鍵複製為 JSON 留存。
               </li>
             </ul>
           </section>
@@ -1010,7 +1034,7 @@
           <section id="runtime-limits" aria-labelledby="runtime-limits-title">
             <h2 id="runtime-limits-title">執行上限與環境參數</h2>
             <p>
-              打開 <b>設定 → 進階 → 執行上限與環境參數</b>，可以直接客製化影響團隊人數、自動組隊規模、單回合逾時、團隊檢查自動修正次數、各 CLI 帳號數、背景工作，模型失敗的回合要重試或切換幾次、Harness Relay 停止時中斷的對話要自動接續幾次，以及自動化失敗的事件怎麼重送、等你回答多久就提醒的上限。上限分成四組，和工具庫的列一樣收合（<b>團隊與問答</b>、<b>失敗與重新啟動</b>、<b>自動化</b>、<b>背景工作</b>）：點一下展開，或在設定裡搜尋一項上限的名稱或環境變數，直接打開它所在的組。儲存後立即生效，不需要重新啟動伺服器，而且這裡儲存的值會優先於啟動時的環境變數。每一列都會標示目前生效值的來源（<b>已自訂</b>、<b>來自環境變數</b>或<b>預設值</b>），也可以單獨還原任一項或一次全部還原。
+              打開 <b>設定 → 進階 → 執行上限與環境參數</b>，可以直接客製化影響團隊人數、自動組隊規模、單回合逾時、團隊檢查自動修正次數、各 CLI 帳號數、背景工作，模型失敗的回合要重試或切換幾次、Harness Relay 停止時中斷的對話要自動接續幾次，以及自動化失敗的事件怎麼重送、等你回答多久就提醒的上限。上限分成五組，和工具庫的列一樣收合（<b>團隊與問答</b>、<b>專案</b>、<b>失敗與重新啟動</b>、<b>自動化</b>、<b>背景工作</b>）：點一下展開，或在設定裡搜尋一項上限的名稱或環境變數，直接打開它所在的組。變動後立即儲存並生效，不需要重新啟動伺服器，而且這裡的值會優先於啟動時的環境變數。每一列都會標示目前生效值的來源（<b>已自訂</b>、<b>來自環境變數</b>或<b>預設值</b>），也可以單獨還原任一項或一次全部還原。
             </p>
             <table class="doc-table">
               <thead>

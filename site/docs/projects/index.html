@@ -156,6 +156,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="../../eval/">Evals</a>
               <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
@@ -199,6 +200,10 @@
             <li><a href="../install/">Install</a></li>
             <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
+          </ul>
+          <p class="doc-nav-title">AI collaboration</p>
+          <ul>
+            <li><a href="../ai-collaboration/">Mindset and habits</a></li>
           </ul>
           <p class="doc-nav-title">Work with your team</p>
           <ul>
@@ -298,11 +303,11 @@
               and the project’s page shows its plan: how it would go about the goal, any key assumptions, collapsible <b>Technical defaults chosen by the team</b> (skippable for non-technical readers), any user-facing <b>Questions for you</b> (each with a one-click <b>Explain plainly</b> button that opens a read-only Ask-the-Project breakdown without waking tasks), and each task’s title, what it handles and its
               first message. Untick the tasks you don’t want. To change one yourself, click the pencil at its top right, edit its
               title, what it handles, its first message and what it depends on, and click <b>Save</b> (renamed, the tasks that depend
-              on it follow, and so can the messages that name it, never inside another task’s title); write what should change and click <b>Plan again</b>; or click <b>Clarify with the lead member</b> to open (or return to and continue in) the project’s single read-only clarification chat seeded with the plan’s direction, assumptions, and open questions before planning again. When it
+              on it follow, and so can the messages that name it, never inside another task’s title); write what should change and click <b>Plan again</b>; or click <b>Clarify with the lead member</b> to open (or return to and continue in) the project’s single clarification chat seeded with the plan’s direction, assumptions, and open questions before planning again. When it
               looks right, click <b>Start</b>.
             </li>
             <li>
-              <b>Clarify requirements first (default for new projects)</b>: under <b>How it starts</b>, <b>Clarify requirements with the lead member first</b> is selected by default so you can align on scope, non-goals, constraints and acceptance criteria before splitting tasks (and you can set per-project <b>Technical explanation depth</b> in <b>More settings</b> or <b>Project settings</b>). Harness Relay opens a read-only 1-on-1 chat with the lead member (automatically following switches to your Lead member in Settings, without modifying files, showing a team-switch bar, or triggering per-turn task review). Answer the lead member’s clarifying questions first—or click <b>Leave technical details to the team</b> on the bar so the lead member picks safe technical defaults for you—and task planning and <b>Finalize goal &amp; plan tasks</b> unlock once you have replied. When you’re ready, click <b>Finalize goal &amp; plan tasks</b> above the composer to run synthesis directly in the background without opening a blocking dialog—you can keep working here or switch screens while it runs (only clicking <b>Stop</b> on the bar cancels it). A slim top status bar tracks progress across screens, and when it finishes (or fails) Harness Relay updates the bar to <b>Review &amp; save</b> without popping up a modal unasked and alerts you in the strip, the notification inbox and browser/push notifications (if you edit a question and resend it—or retry a reply—any running, ready, or failed brief summary bar, unread brief notification, and open brief dialog close automatically so stale results never linger); clicking any of them opens the review dialog with the synthesized goal and formatted <b>Preview</b> of the detailed requirements brief ready to review (no Markdown needed—switch to <b>Edit</b> with a simple formatting toolbar, or <b>Remove</b> and <b>Undo</b> anytime), then save and plan tasks; on the project page, click the <b>Requirements brief</b> chip to read it formatted in place. Once the brief is saved and a plan is waiting for review, the discovery bar switches to <b>Review plan</b> (plus a secondary <b>Update goal &amp; brief</b> button); once execution tasks have started, the discovery bar marks clarification complete and routes directly to <b>Open project adjustments</b> on the project page (centering the adjustments panel on screen across every device size) while hiding the chat input and re-run controls once idle so scope changes stay in one place.
+              <b>Clarify requirements first (default for new projects)</b>: under <b>How it starts</b>, <b>Clarify requirements with the lead member first</b> is selected by default so you can align on scope, non-goals, constraints and acceptance criteria before splitting tasks (and you can set per-project <b>Technical explanation depth</b> in <b>More settings</b> or <b>Project settings</b>). Harness Relay opens a 1-on-1 chat with the lead member defaulting to <b>Approve for me</b> in an isolated project worktree (so routine inspection commands are auto-reviewed against the project goal without interrupting you, capped by the project’s permission and falling back to <b>Read-only</b> if the folder refuses edit mode; never sharing changes into the project folder, automatically following switches to your Lead member in Settings, without showing a team-switch bar or triggering per-turn task review). Answer the lead member’s clarifying questions first—or click <b>Leave technical details to the team</b> on the bar so the lead member picks safe technical defaults for you—and task planning and <b>Finalize goal &amp; plan tasks</b> unlock once you have replied. When you’re ready, click <b>Finalize goal &amp; plan tasks</b> above the composer to run synthesis directly in the background without opening a blocking dialog—you can keep working here or switch screens while it runs (only clicking <b>Stop</b> on the bar cancels it). A slim top status bar tracks progress across screens, and when it finishes (or fails) Harness Relay updates the bar to <b>Review &amp; save</b> without popping up a modal unasked and alerts you in the strip, the notification inbox and browser/push notifications (if you edit a question and resend it—or retry a reply—any running, ready, or failed brief summary bar, unread brief notification, and open brief dialog close automatically so stale results never linger); clicking any of them opens the review dialog with the synthesized goal and formatted <b>Preview</b> of the detailed requirements brief ready to review (no Markdown needed—switch to <b>Edit</b> with a simple formatting toolbar, or <b>Remove</b> and <b>Undo</b> anytime), then save and plan tasks; on the project page, click the <b>Requirements brief</b> chip to read it formatted in place. Once the brief is saved and a plan is waiting for review, the discovery bar switches to <b>Review plan</b> (plus a secondary <b>Update goal &amp; brief</b> button); once execution tasks have started, the discovery bar marks clarification complete and routes directly to <b>Open project adjustments</b> on the project page (centering the adjustments panel on screen across every device size) while hiding the chat input and re-run controls once idle so scope changes stay in one place.
             </li>
             <li>
               <b>Task review</b>: below <b>How it starts</b>, choose how the project goes on once a task is done. With
@@ -411,7 +416,7 @@
           <h2 id="tasks-title">Manage tasks</h2>
           <ul>
             <li>
-              <b>Tasks</b> opens on <b>Map</b>; <b>List</b> shows each task’s purpose, assigned cards (with status counts and
+              <b>Tasks</b> opens on <b>Map</b>; switch to <b>Office</b> for the project’s live 2.5D isometric Virtual Office, or <b>List</b> to see each task’s purpose, assigned cards (with status counts and
               status pills—click any card to jump to and highlight it on the board below), and waiting messages in a row of
               its own. Choose <b>New task</b> to add one. To change what a task covers, choose <b>Edit task purpose</b> in
               its <b>⋯</b> menu, on its row or in the task details drawer once you select the task on the map. The current purpose appears in a
@@ -642,6 +647,11 @@
               curves and directional arrows, focus highlighting on hover or selection, <b>Compact / Detailed</b> density,
               zoom controls, <b>Fit</b> to view, drag-to-pan, and a <b>Fullscreen</b> canvas (with a side-by-side details
               pane on desktop and stacked relation cards plus a one-tap fullscreen graph and bottom sheet on phones).
+            </li>
+            <li>
+              <b>Project Virtual Office:</b> switch a project’s task view between <b>Map</b>, <b>Office</b>, and
+              <b>List</b> to watch all task conversations inside this project’s dedicated 2.5D isometric suite—an exact
+              subset of the unified <a href="../avatars/#virtual-office">Virtual Office</a> (<code>#/office</code>).
             </li>
           </ul>
         </section>

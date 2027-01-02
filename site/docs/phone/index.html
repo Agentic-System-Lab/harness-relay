@@ -156,6 +156,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="../../eval/">Evals</a>
               <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
@@ -199,6 +200,10 @@
             <li><a href="../install/">Install</a></li>
             <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
+          </ul>
+          <p class="doc-nav-title">AI collaboration</p>
+          <ul>
+            <li><a href="../ai-collaboration/">Mindset and habits</a></li>
           </ul>
           <p class="doc-nav-title">Work with your team</p>
           <ul>
@@ -272,6 +277,7 @@
               </ol>
             </details>
           </li>
+          <li><a href="#app-previews">Preview apps on your phone</a></li>
           <li><a href="#security">Who can reach it</a></li>
           <li><a href="#trouble">If something goes wrong</a></li>
           <li>
@@ -336,7 +342,7 @@
             </li>
             <li>
               <b>Signing a member in from the phone</b>: pick a method that shows a link or a code. Codex's
-              <b>ChatGPT browser sign-in</b> opens a browser on the computer, so use <b>ChatGPT device code</b> instead.
+              <b>ChatGPT browser sign-in</b> and Grok's <b>xAI browser sign-in</b> open a browser on the computer, so switch to <b>ChatGPT device code</b> or <b>xAI device code</b> instead.
             </li>
           </ul>
         </section>
@@ -400,6 +406,49 @@
             <code>tailscale serve</code> yourself and start Harness Relay with the address's name. The
             <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md">phone guide on GitHub</a>
             has the commands, and how to keep it running on a Mac or a Linux server.
+          </p>
+        </section>
+
+        <section id="app-previews" aria-labelledby="app-previews-title">
+          <h2 id="app-previews-title">Preview apps on your phone</h2>
+          <p>
+            On the computer running Harness Relay, previews open automatically on a fresh <code>p-….localhost</code> address with no setup.
+            On a phone, <code>localhost</code> points at the phone itself — and to keep previewed pages isolated from your chat sign-in,
+            opening <b>App preview</b> from a phone or another device needs a dedicated HTTPS domain separate from your chat address
+            (the standard Tailscale <code>.ts.net</code> setup covers the chat only).
+          </p>
+          <ol class="doc-steps">
+            <li>
+              <b>Recommended — One-click auto setup (DuckDNS or Cloudflare)</b>: open
+              <b>Settings → Advanced → Remote app previews</b>, stay on <b>One-click auto setup</b>, choose
+              <b>DuckDNS (Free, ~2 min)</b> or <b>Cloudflare (Own domain)</b>, enter your domain and API token, and click
+              <b>Set up automatically</b>. Harness Relay points wildcard DNS to this computer's private Tailscale IPv4
+              (never exposed to the public internet), obtains and auto-renews a real wildcard Let's Encrypt TLS
+              certificate via ACME DNS-01, and starts a built-in preview-only HTTPS listener (default port
+              <code>8444</code>) with no extra software to install. Tokens and private keys are stored encrypted and
+              never given to agents.
+            </li>
+            <li>
+              <b>Or manual setup</b>: switch to <b>Manual domain</b> in <b>Settings → Advanced → Remote app previews</b>
+              and enter your dedicated preview domain (for example <code>preview.example.net</code>, without
+              <code>https://</code> or <code>*.</code>, on a different root domain from your chat address; or set
+              <code>RELAY_PREVIEW_DOMAIN</code> before starting), then configure wildcard DNS, a wildcard TLS
+              certificate, and a Host-preserving reverse proxy (turning off HTML rewriting such as Cloudflare Rocket
+              Loader or Web Analytics auto-injection).
+            </li>
+            <li>
+              <b>Verify and reload</b>: click <b>Test 3-step setup</b> in Settings to automatically verify wildcard DNS,
+              wildcard HTTPS certificate validity, and Host-preserving reachability back to Relay, then click
+              <b>Reload page</b> so your browser allows frames from the new preview domain. If the panel asks you to
+              verify the preview, allow partitioned cookies for the embedded page and reopen it.
+            </li>
+          </ol>
+          <p>
+            Need a separate domain? Try <a href="https://www.duckdns.org/">DuckDNS</a> (free, no credit card, native
+            wildcards), <a href="https://www.cloudflare.com/products/registrar/">Cloudflare Registrar</a> (at-cost
+            pricing, built-in DNS), or <a href="https://porkbun.com/">Porkbun</a>. While remote setup is not complete,
+            previews continue to work on the computer running Harness Relay. For reverse-proxy and Docker details, see
+            <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#app-previews">remote app preview setup on GitHub</a>.
           </p>
         </section>
 

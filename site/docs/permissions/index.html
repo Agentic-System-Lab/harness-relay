@@ -156,6 +156,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="../../eval/">Evals</a>
               <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
@@ -199,6 +200,10 @@
             <li><a href="../install/">Install</a></li>
             <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
+          </ul>
+          <p class="doc-nav-title">AI collaboration</p>
+          <ul>
+            <li><a href="../ai-collaboration/">Mindset and habits</a></li>
           </ul>
           <p class="doc-nav-title">Work with your team</p>
           <ul>
@@ -428,8 +433,9 @@
             and says <b>Lead member reviewing…</b>: you can still decide yourself with <b>Allow without waiting</b> or
             <b>Decline</b>. What it approves goes ahead, the card saying <b>Approved for you by the lead member</b> and
             why. What it finds potentially unsafe, or could not review, waits for you with its reason; one it found
-            potentially unsafe can then be allowed this once only, never always. Pushing and publishing always wait
-            for you, and <b>Approve for me</b> does not auto-approve unattended automation runs. Each review takes a few seconds of the lead member's model.
+            potentially unsafe can then be allowed this once only, never always. Pushing, publishing and any matching
+            <a href="../tools/#action-guard"><b>Action guard</b></a> rule always wait for you (overriding both <b>Approve for me</b> and
+            saved <b>Always allow</b> rules), and <b>Approve for me</b> does not auto-approve unattended automation runs. Each review takes a few seconds of the lead member's model.
           </p>
           <p>
             A member's program can stop waiting for an answer while it goes on (its own rule or hook decided, say): the
@@ -457,7 +463,8 @@
           </ul>
           <p>
             Until you answer, the conversation is marked <b>Needs your decision</b> and you are notified, as for an approval; the
-            member does not wait, so you can send it later. <a href="../tools/">Tools: browser, mail and calendar</a>
+            member does not wait, so you can send it later. Pending outbox items across every conversation are also gathered at the
+            top of the bell <b>Inbox → Needs attention</b> tab, where you can approve or discard them individually or in batch, or jump straight back to any chat. <a href="../tools/">Tools: browser, mail and calendar</a>
           </p>
           <h3 id="not-sent">The summary is there, but the mail has not been sent</h3>
           <p>If the card is still there, nothing has been sent. Only <b>Confirm and send</b> sends it, from your account. With <b>Not now</b>, it is not sent, and the summary file stays.</p>

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { CoachingSnapshot } from '../../shared/types';
+import { api } from '../api';
 import { useT } from '../i18n';
 import {
   RECOMMENDED_TOOLS_ANCHOR,
@@ -21,6 +23,8 @@ export interface TopicLink {
   section?: SettingsSection;
   item?: SettingsItem;
   anchor?: string;
+  /** Shows the interactive team workflow playbooks UI on the Home page. */
+  homeWorkflows?: boolean;
 }
 
 /**
@@ -30,10 +34,12 @@ export interface TopicLink {
 export const TOPIC_LINKS: Partial<Record<TopicId, TopicLink | readonly TopicLink[]>> = {
   agents: { href: settingsHref('overview'), section: 'overview' },
   apps: { href: settingsHref('apps'), section: 'apps', anchor: RECOMMENDED_TOOLS_ANCHOR },
+  mindset: { href: hashFor({ page: 'home' }), homeWorkflows: true },
   chat: { href: hashFor({ page: 'new' }) },
-  team: { href: itemHref('jobs'), item: 'jobs' },
+  team: [{ href: hashFor({ page: 'office', scope: { kind: 'all' } }) }, { href: itemHref('jobs'), item: 'jobs' }],
   replies: { href: settingsHref('tts'), section: 'tts' },
   automations: { href: hashFor({ page: 'schedule' }) },
+  tasks: { href: hashFor({ page: 'newProject' }) },
   phone: { href: settingsHref('home-screen'), section: 'home-screen' },
   computer: { href: itemHref('computer'), item: 'computer' },
   customize: [
@@ -73,9 +79,26 @@ function firstTopic(): number {
  * shown. Opened on a first visit, from the question the page asks about the topics left (TourNudge)
  * and from Settings. On a phone it is a sheet at the bottom showing the topic or, with All topics, the list.
  */
-export function Onboarding({ onClose }: { onClose: () => void }) {
+export function Onboarding({
+  onClose,
+  initialTopic,
+  onShowHomeWorkflows,
+}: {
+  onClose: () => void;
+  /** Optional topic to jump straight to when opening the tour (e.g. 'mindset'). */
+  initialTopic?: TopicId;
+  /** Reveals the interactive team workflow playbooks UI on the Home page. */
+  onShowHomeWorkflows?: () => void;
+}) {
   const t = useT();
-  const [i, setI] = useState(firstTopic);
+  const [i, setI] = useState(() => {
+    if (initialTopic) {
+      const idx = TOUR_STEPS.findIndex((s) => s.id === initialTopic);
+      if (idx >= 0) return idx;
+    }
+    return firstTopic();
+  });
+  const [coaching, setCoaching] = useState<CoachingSnapshot | null>(null);
   const [state, setState] = useState(stored);
   /** On a phone, the sheet shows the topic or the list (a wide screen shows both). */
   const [view, setView] = useState<'topic' | 'list'>('topic');
@@ -97,6 +120,21 @@ export function Onboarding({ onClose }: { onClose: () => void }) {
     markRead(step.id);
     setState(stored());
   }, [step.id]);
+
+  // Live behavioral milestone status when viewing the AI collaboration mindset topic.
+  useEffect(() => {
+    if (step.id !== 'mindset' || coaching) return;
+    let live = true;
+    api
+      .coaching()
+      .then((snap) => {
+        if (live) setCoaching(snap);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [step.id, coaching]);
 
   // Each topic starts at its top.
   useLayoutEffect(() => {
@@ -201,28 +239,63 @@ export function Onboarding({ onClose }: { onClose: () => void }) {
               <TourArt key={step.id} topic={step.id} />
               <h3 id="tour-topic-title">{text.title}</h3>
               <p>{text.body}</p>
+              {step.id === 'mindset' && (
+                <details className="tour-milestones">
+                  <summary className="tour-milestones-progress small">
+                    <span>{t.coaching.tourProgress(coaching?.completedCount ?? 0, coaching?.stages.length ?? 4)}</span>
+                    <span className="tour-milestones-chevron" aria-hidden="true">
+                      <ChevronIcon size={14} />
+                    </span>
+                  </summary>
+                  <ol className="tour-milestones-list">
+                    {(['delegate', 'orchestrate', 'trust', 'compound'] as const).map((stageId, idx) => {
+                      const done = coaching?.stages.find((s) => s.id === stageId)?.done ?? false;
+                      const stageCopy = t.coaching.stages[stageId];
+                      return (
+                        <li key={stageId} className={done ? 'done' : undefined}>
+                          <span className={`tour-mark ${done ? 'read' : ''}`} aria-hidden="true">
+                            {done ? <CheckIcon size={12} /> : idx + 1}
+                          </span>
+                          <div>
+                            <strong>{stageCopy.title}</strong>
+                            <span className="small muted">{stageCopy.summary}</span>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </details>
+              )}
             </div>
             <div className={`tour-foot ${scrolls ? 'scrolls' : ''}`}>
-              {links.map((link, n) =>
-                actions[n] ? (
-                  <a
-                    key={link.href}
-                    className="ghost small-button tour-go"
-                    href={link.href}
-                    onClick={() => {
-                      if (link.anchor) revealAnchor(link.anchor);
-                      else if (link.item) revealItem(link.item);
-                      else if (link.section) scrollToSection(link.section);
-                      onClose();
-                    }}
-                  >
-                    {actions[n]}
-                  </a>
-                ) : null,
-              )}
-              <button ref={primary} type="button" className="primary small-button" onClick={() => (last ? onClose() : show(i + 1))}>
-                {last ? t.tour.done : t.tour.next}
-              </button>
+              <div className="tour-foot-links">
+                {links.map((link, n) =>
+                  actions[n] ? (
+                    <a
+                      key={link.href}
+                      className="ghost small-button tour-go"
+                      href={link.href}
+                      onClick={() => {
+                        if (link.homeWorkflows) onShowHomeWorkflows?.();
+                        else if (link.anchor) revealAnchor(link.anchor);
+                        else if (link.item) revealItem(link.item);
+                        else if (link.section) scrollToSection(link.section);
+                        onClose();
+                      }}
+                    >
+                      {actions[n]}
+                    </a>
+                  ) : null,
+                )}
+              </div>
+              <div className="tour-foot-nav">
+                <button type="button" className="ghost small-button tour-prev" disabled={i === 0} onClick={() => show(i - 1)}>
+                  {t.tour.previous}
+                </button>
+                <button ref={primary} type="button" className="primary small-button" onClick={() => (last ? onClose() : show(i + 1))}>
+                  {last ? t.tour.done : t.tour.next}
+                </button>
+              </div>
             </div>
           </section>
         </div>

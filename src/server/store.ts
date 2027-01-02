@@ -14,7 +14,9 @@ import { crossProjectRequestAutoApplies } from '../shared/crossProject';
 import { discoveryBarMode, discoveryIsCompleted } from '../shared/projectDiscovery';
 import { workspaceAskHasContent } from '../shared/workspaceAsk';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
+import { COACHING_SPLIT_PROJECT_MIN_TURNS, isCoherentMultiStepChat } from '../shared/coaching';
 import { parseCompactionUsage } from '../shared/compaction';
+import type { AttentionSkillReviewSource } from '../shared/attention';
 import {
   applyReorder,
   compareConversationFamilies,
@@ -38,6 +40,7 @@ import type {
   AgentConfig,
   AgentSessionState,
   AgentWorktree,
+  CoachingSignals,
   FileChange,
   MessageChanges,
   ChatMessage,
@@ -57,8 +60,20 @@ import type {
   AlertKind,
   ActiveBriefSynthesis,
   DetachedJobRecord,
+  DistilledSkill,
+  DistilledSkillProposal,
+  DistilledSkillState,
+  DistilledSkillTelemetry,
+  DistilledSkillVersion,
+  ExperienceDreamRun,
+  ExperienceEpisodeDigest,
+  ExperienceEvidenceSource,
+  ExperiencePattern,
+  ExperiencePatternState,
+  ExperienceScope,
   ExpiredApprovalRecord,
   InboxItem,
+  ShadowEvalResult,
   LinkedProjectSummary,
   ProjectLink,
   ProjectLinkRelation,
@@ -158,6 +173,7 @@ import type {
   UiReplyRef,
   UiSpec,
   WorkspaceAskHistoryEntry,
+  WorkspaceAskListItem,
   WorkspaceAskMessage,
   WorkspaceAskMessageStatus,
   WorkspaceAskRoute,
@@ -1463,6 +1479,24 @@ function hasPendingPolicyHandoff(messages: readonly ChatMessage[]): boolean {
   return false;
 }
 
+/**
+ * Whether any agent's latest reply in the current round (since the latest user message) ended with an error,
+ * was not kept quiet, and has no pending automatic `usage_reset` retry timer.
+ */
+function hasFailedRoundReply(messages: readonly ChatMessage[], limitRetryIds: ReadonlySet<string>): boolean {
+  const seenAgents = new Set<string>();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.author.kind === 'user') break;
+    if (m.author.kind !== 'agent') continue;
+    const key = m.author.agentId ?? '';
+    if (seenAgents.has(key)) continue;
+    seenAgents.add(key);
+    if (m.status === 'error' && !m.silent && !limitRetryIds.has(m.id)) return true;
+  }
+  return false;
+}
+
 /** The latest agent reply's id and status, from memory when the conversation is open (it may be streaming). */
 function statusOf(
   live: Conversation | undefined,
@@ -2308,6 +2342,44 @@ export class Store {
           .all() as { conversation_id: string }[]
       ).map((r) => r.conversation_id),
     );
+    // Conversations where at least one member's latest reply in the current round ended with an error,
+    // was not kept quiet, and has no pending automatic `usage_reset` retry timer.
+    // Pre-filtering on non-silent error messages avoids a full GROUP BY scan when the DB has no errors.
+    const failedRoundReplies = new Set(
+      (
+        this.stmt(
+          `SELECT DISTINCT m.conversation_id
+           FROM (
+             SELECT DISTINCT conversation_id
+             FROM messages
+             WHERE author_kind = 'agent' AND status = 'error' AND (silent IS NULL OR silent = '')
+           ) err_convs
+           JOIN messages m ON m.conversation_id = err_convs.conversation_id
+           WHERE m.author_kind = 'agent'
+             AND m.status = 'error'
+             AND (m.silent IS NULL OR m.silent = '')
+             AND m.seq > COALESCE(
+               (SELECT MAX(u.seq) FROM messages u WHERE u.conversation_id = m.conversation_id AND u.author_kind = 'user'),
+               -1
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM messages newer
+               WHERE newer.conversation_id = m.conversation_id
+                 AND newer.author_kind = 'agent'
+                 AND COALESCE(newer.agent_id, '') = COALESCE(m.agent_id, '')
+                 AND newer.seq > m.seq
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM durable_timers t
+               WHERE t.conversation_id = m.conversation_id
+                 AND t.kind = 'usage_reset'
+                 AND t.status IN ('pending', 'claimed')
+                 AND json_valid(t.payload)
+                 AND json_extract(t.payload, '$.messageId') = m.id
+             )`,
+        ).all() as { conversation_id: string }[]
+      ).map((r) => r.conversation_id),
+    );
     const schedules = new Map(
       (
         this.db.prepare('SELECT conversation_id, enabled, next_run_at, last_result, time_zone, repeat, watch FROM schedules').all() as Pick<
@@ -2389,6 +2461,10 @@ export class Store {
           : 'initial';
         const completedDiscovery = discoveryIsCompleted(isDiscovery, discMode, isRunning || isWaiting || hasQueued);
         const { blocked: rawBlocked, ...restStatus } = statusOf(live, lastStatus.get(r.id));
+        const rawFailedReply = live
+          ? hasFailedRoundReply(live.messages, new Set(this.durable.limitRetries(r.id).keys()))
+          : failedRoundReplies.has(r.id);
+        const failedReply = !completedDiscovery && rawFailedReply;
         return {
           id: r.id,
           title: live?.title ?? r.title,
@@ -2404,6 +2480,7 @@ export class Store {
           ...(!completedDiscovery && reviewUndone ? { reviewUndone } : {}),
           ...(!completedDiscovery && reviewUnshared ? { reviewUnshared: true } : {}),
           ...restStatus,
+          ...(failedReply ? { failedReply: true } : restStatus.lastStatus === 'error' ? { failedReply: false } : {}),
           ...(!completedDiscovery && rawBlocked ? { blocked: true } : {}),
           ...(!completedDiscovery && (live ? hasPendingPolicyHandoff(live.messages) : pendingPolicyHandoffs.has(r.id))
             ? { policyHandoff: true }
@@ -2430,6 +2507,230 @@ export class Store {
         };
       })
       .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /**
+   * Read-only metadata used by `Orchestrator.virtualOffice()` (`GET /api/office`) so the
+   * unified virtual office can render every conversation's agents, outfits, and live speaking/handoff cues
+   * with cached SQL statements and without full-conversation deserialization.
+   * `activeConvIds` scopes the streaming tool-name lookup strictly to currently running conversations
+   * (skipped entirely when no run is active).
+   */
+  virtualOfficeMeta(activeConvIds?: Iterable<string>): {
+    settings: Map<string, { mode: Mode; permission: Permission }>;
+    agents: Map<string, { id: string; name: string; provider: Provider; role: string; isLead?: boolean }[]>;
+    agentStatus: Map<string, Map<string, MessageStatus>>;
+    recentSpeakers: Map<string, { lastSpeakerId?: string; handoffFromId?: string }>;
+    streamingTools: Map<string, Map<string, string>>;
+  } {
+    const settings = new Map<string, { mode: Mode; permission: Permission }>();
+    for (const r of this.stmt('SELECT id, mode, permission FROM conversations').all() as {
+      id: string;
+      mode: Mode;
+      permission: Permission;
+    }[]) {
+      settings.set(r.id, { mode: r.mode, permission: r.permission });
+    }
+
+    const agents = new Map<string, { id: string; name: string; provider: Provider; role: string; isLead?: boolean }[]>();
+    for (const a of this.stmt(
+      'SELECT conversation_id, agent_id, name, provider, role, follows_lead FROM conversation_agents ORDER BY conversation_id, position',
+    ).all() as {
+      conversation_id: string;
+      agent_id: string;
+      name: string;
+      provider: Provider;
+      role: string;
+      follows_lead: number | null;
+    }[]) {
+      const list = agents.get(a.conversation_id) ?? [];
+      list.push({
+        id: a.agent_id,
+        name: a.name,
+        provider: a.provider,
+        role: a.role,
+        ...(a.follows_lead ? { isLead: true } : {}),
+      });
+      agents.set(a.conversation_id, list);
+    }
+
+    // Single combined scan for both latest per-agent message status and latest 2 speakers per conversation.
+    const agentStatus = new Map<string, Map<string, MessageStatus>>();
+    const recentSpeakers = new Map<string, { lastSpeakerId?: string; handoffFromId?: string }>();
+    for (const r of this.stmt(
+      `SELECT m.conversation_id, m.agent_id, m.status, l.seq AS last_seq
+       FROM messages m
+       JOIN (
+         SELECT conversation_id, agent_id, MAX(seq) AS seq
+         FROM messages
+         WHERE author_kind = 'agent' AND agent_id IS NOT NULL
+         GROUP BY conversation_id, agent_id
+       ) l ON l.conversation_id = m.conversation_id AND l.agent_id = m.agent_id AND l.seq = m.seq
+       ORDER BY m.conversation_id, l.seq DESC`,
+    ).all() as { conversation_id: string; agent_id: string; status: MessageStatus; last_seq: number }[]) {
+      let byAgent = agentStatus.get(r.conversation_id);
+      if (!byAgent) {
+        byAgent = new Map();
+        agentStatus.set(r.conversation_id, byAgent);
+      }
+      byAgent.set(r.agent_id, r.status);
+
+      const entry = recentSpeakers.get(r.conversation_id);
+      if (!entry) {
+        recentSpeakers.set(r.conversation_id, { lastSpeakerId: r.agent_id });
+      } else if (!entry.handoffFromId && entry.lastSpeakerId !== r.agent_id) {
+        entry.handoffFromId = r.agent_id;
+      }
+    }
+
+    // Query streaming tool names (`p.tool_name`) only for currently running conversations not already in `this.cache`.
+    const streamingTools = new Map<string, Map<string, string>>();
+    const activeIds = activeConvIds ? [...new Set(activeConvIds)] : [];
+    const activeSet = new Set(activeIds);
+
+    // Overlay in-memory cached conversations so buffered streaming writes (1s flush) are immediately visible.
+    for (const [convId, conv] of this.cache) {
+      settings.set(convId, { mode: conv.settings.mode, permission: conv.settings.permission });
+      agents.set(
+        convId,
+        conv.agents.map((a) => ({
+          id: a.id,
+          name: a.name,
+          provider: a.provider,
+          role: a.role,
+          ...(a.followsLead ? { isLead: true } : {}),
+        })),
+      );
+      const byAgent = new Map<string, MessageStatus>();
+      const speakers: string[] = [];
+      let toolsByAgent: Map<string, string> | undefined;
+      for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
+        const m = conv.messages[i]!;
+        if (m.author.kind !== 'agent' || !m.author.agentId) continue;
+        const aid = m.author.agentId;
+        if (!byAgent.has(aid)) byAgent.set(aid, m.status);
+        if (speakers.length < 2 && !speakers.includes(aid)) speakers.push(aid);
+        if (activeSet.has(convId) && m.status === 'streaming' && !toolsByAgent?.has(aid)) {
+          for (let p = m.parts.length - 1; p >= 0; p -= 1) {
+            const part = m.parts[p]!;
+            if (part.type === 'tool') {
+              toolsByAgent ??= new Map();
+              toolsByAgent.set(aid, part.name);
+              break;
+            }
+          }
+        }
+      }
+      if (byAgent.size > 0) agentStatus.set(convId, byAgent);
+      else agentStatus.delete(convId);
+      if (speakers.length > 0) {
+        recentSpeakers.set(convId, {
+          lastSpeakerId: speakers[0],
+          ...(speakers[1] ? { handoffFromId: speakers[1] } : {}),
+        });
+      } else {
+        recentSpeakers.delete(convId);
+      }
+      if (toolsByAgent && toolsByAgent.size > 0) streamingTools.set(convId, toolsByAgent);
+    }
+
+    const uncachedActiveIds = activeIds.filter((id) => !this.cache.has(id));
+    if (uncachedActiveIds.length > 0) {
+      const placeholders = uncachedActiveIds.map(() => '?').join(', ');
+      for (const r of this.db
+        .prepare(
+          `SELECT m.conversation_id, m.agent_id, p.tool_name
+           FROM messages m
+           JOIN message_parts p ON p.message_id = m.id
+           WHERE m.conversation_id IN (${placeholders})
+             AND m.author_kind = 'agent' AND m.status = 'streaming' AND m.agent_id IS NOT NULL
+             AND p.type = 'tool' AND p.tool_name IS NOT NULL
+           ORDER BY m.seq ASC, p.idx ASC`,
+        )
+        .all(...uncachedActiveIds) as { conversation_id: string; agent_id: string; tool_name: string | null }[]) {
+        if (!r.tool_name) continue;
+        let byAgent = streamingTools.get(r.conversation_id);
+        if (!byAgent) {
+          byAgent = new Map();
+          streamingTools.set(r.conversation_id, byAgent);
+        }
+        byAgent.set(r.agent_id, r.tool_name);
+      }
+    }
+
+    return { settings, agents, agentStatus, recentSpeakers, streamingTools };
+  }
+
+  /**
+   * Returns agent IDs whose latest message in the current round (since the latest user message)
+   * ended with a non-silent error and has no pending automatic `usage_reset` retry timer.
+   * Called only for conversations currently in `reply-error` attention state.
+   */
+  currentRoundErrorAgents(convIds: readonly string[]): Map<string, Set<string>> {
+    const result = new Map<string, Set<string>>();
+    const uncached: string[] = [];
+    for (const id of convIds) {
+      const cached = this.cache.get(id);
+      if (!cached) {
+        uncached.push(id);
+        continue;
+      }
+      const seen = new Set<string>();
+      const failed = new Set<string>();
+      for (let i = cached.messages.length - 1; i >= 0; i -= 1) {
+        const m = cached.messages[i]!;
+        if (m.author.kind === 'user') break;
+        if (m.author.kind !== 'agent') continue;
+        const key = m.author.agentId ?? '';
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (m.status === 'error' && !m.silent && m.limitRetryAt === undefined && m.author.agentId) {
+          failed.add(m.author.agentId);
+        }
+      }
+      if (failed.size > 0) result.set(id, failed);
+    }
+    if (uncached.length > 0) {
+      const placeholders = uncached.map(() => '?').join(', ');
+      for (const r of this.db
+        .prepare(
+          `SELECT DISTINCT m.conversation_id, m.agent_id
+           FROM messages m
+           WHERE m.conversation_id IN (${placeholders})
+             AND m.author_kind = 'agent'
+             AND m.agent_id IS NOT NULL
+             AND m.status = 'error'
+             AND (m.silent IS NULL OR m.silent = '')
+             AND m.seq > COALESCE(
+               (SELECT MAX(u.seq) FROM messages u WHERE u.conversation_id = m.conversation_id AND u.author_kind = 'user'),
+               -1
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM messages newer
+               WHERE newer.conversation_id = m.conversation_id
+                 AND newer.author_kind = 'agent'
+                 AND newer.agent_id = m.agent_id
+                 AND newer.seq > m.seq
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM durable_timers t
+               WHERE t.conversation_id = m.conversation_id
+                 AND t.kind = 'usage_reset'
+                 AND t.status IN ('pending', 'claimed')
+                 AND json_valid(t.payload)
+                 AND json_extract(t.payload, '$.messageId') = m.id
+             )`,
+        )
+        .all(...uncached) as { conversation_id: string; agent_id: string }[]) {
+        let set = result.get(r.conversation_id);
+        if (!set) {
+          set = new Set();
+          result.set(r.conversation_id, set);
+        }
+        set.add(r.agent_id);
+      }
+    }
+    return result;
   }
 
   get(id: string): Conversation | undefined {
@@ -3914,7 +4215,8 @@ export class Store {
         'UPDATE conversations SET cwd = ?, extra_cwds = ?, task_unshared = CASE WHEN ? THEN 1 ELSE COALESCE(task_unshared, 0) END WHERE id = ?',
       );
       for (const { conv, copied, worktree, worktrees } of chats) {
-        folder.run(root, extraJson, copied ? 1 : 0, conv.id);
+        const markUnshared = copied && conv.taskRole !== 'discovery';
+        folder.run(root, extraJson, markUnshared ? 1 : 0, conv.id);
         for (const wt of worktrees ?? (worktree ? [worktree] : [])) {
           this.saveWorktree(conv.id, TEAM_WORKTREE, wt);
         }
@@ -5337,6 +5639,9 @@ export class Store {
     });
     const workspaceAskInterrupted = t().workspaceAskInterrupted;
     transaction(this.db, () => {
+      const affected = this.db.prepare(`SELECT DISTINCT thread_id FROM workspace_ask_messages WHERE status = 'streaming'`).all() as {
+        thread_id: string;
+      }[];
       const res = this.db
         .prepare(
           `UPDATE workspace_ask_messages
@@ -5345,7 +5650,8 @@ export class Store {
         )
         .run(workspaceAskInterrupted);
       if (Number(res.changes) > 0) {
-        this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at, ?) WHERE id = 1').run(interruptedAt);
+        const updateThread = this.db.prepare('UPDATE workspace_ask_threads SET updated_at = MAX(updated_at, ?) WHERE id = ?');
+        for (const row of affected) updateThread.run(interruptedAt, row.thread_id);
       }
     });
     const sideInterrupted = t().sideFollowUpInterrupted;
@@ -5410,20 +5716,23 @@ export class Store {
         briefs.set(b.conversation_id, parsed.state);
       }
     }
-    return kept.map((r) => ({
-      id: r.id,
-      title: this.cache.get(r.id)?.title ?? r.title,
-      ...(r.task_purpose
-        ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
-        : {}),
-      ...(parseTaskRole(r.task_role) ? { role: parseTaskRole(r.task_role) } : {}),
-      ...(briefs.has(r.id) ? { briefSynthesisState: briefs.get(r.id) } : {}),
-      ...(root && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root
-        ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
-        : {}),
-      ...(depends.get(r.id)?.length ? { dependsOn: depends.get(r.id) } : {}),
-      ...(r.held ? { held: true as const, ...(r.opening_error ? { openingError: r.opening_error } : {}) } : {}),
-    }));
+    return kept.map((r) => {
+      const role = parseTaskRole(r.task_role);
+      return {
+        id: r.id,
+        title: this.cache.get(r.id)?.title ?? r.title,
+        ...(r.task_purpose
+          ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
+          : {}),
+        ...(role ? { role } : {}),
+        ...(briefs.has(r.id) ? { briefSynthesisState: briefs.get(r.id) } : {}),
+        ...(root && role !== 'discovery' && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root
+          ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
+          : {}),
+        ...(depends.get(r.id)?.length ? { dependsOn: depends.get(r.id) } : {}),
+        ...(r.held ? { held: true as const, ...(r.opening_error ? { openingError: r.opening_error } : {}) } : {}),
+      };
+    });
   }
 
   /** Sets or clears a conversation's special project role (`'discovery'` or `null`). */
@@ -7341,17 +7650,60 @@ export class Store {
 
   // Global Ask-the-Lead background Q&A -------------------------------------------------------
 
-  /** Reads the persisted global Ask-the-Lead thread and all its messages in sequence order. */
-  workspaceAskThread(fallbackLead: { provider: Provider; name: string }): WorkspaceAskThread {
-    const state = this.db.prepare('SELECT lead_provider, lead_name, updated_at FROM workspace_ask_state WHERE id = 1').get() as
-      { lead_provider: Provider; lead_name: string; updated_at: number } | undefined;
+  /** Lists all persisted global Ask-the-Lead threads ordered by newest `updatedAt` first. */
+  workspaceAskList(): WorkspaceAskListItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT
+           t.id,
+           t.created_at,
+           t.updated_at,
+           (SELECT text FROM workspace_ask_messages WHERE thread_id = t.id AND role = 'user' ORDER BY seq ASC LIMIT 1) AS first_text,
+           (SELECT attachments_json FROM workspace_ask_messages WHERE thread_id = t.id AND role = 'user' ORDER BY seq ASC LIMIT 1) AS first_attachments_json,
+           (SELECT COUNT(*) FROM workspace_ask_messages WHERE thread_id = t.id AND role = 'user') AS turns,
+           (SELECT status FROM workspace_ask_messages WHERE thread_id = t.id AND role = 'agent' ORDER BY seq DESC LIMIT 1) AS latest_status
+         FROM workspace_ask_threads t
+         ORDER BY t.updated_at DESC, t.created_at DESC, t.id DESC`,
+      )
+      .all() as {
+      id: string;
+      created_at: number;
+      updated_at: number;
+      first_text: string | null;
+      first_attachments_json: string | null;
+      turns: number;
+      latest_status: WorkspaceAskMessageStatus | null;
+    }[];
+    return rows.map((r) => {
+      const firstAttachments = r.first_attachments_json
+        ? parseJson<AttachmentPart[] | undefined>(r.first_attachments_json, undefined)
+        : undefined;
+      const question = r.first_text?.trim() || firstAttachments?.map((a) => a.name).join(', ') || '';
+      return {
+        id: r.id,
+        question,
+        status: r.latest_status ?? 'done',
+        turns: Number(r.turns) || 1,
+        createdAt: Number(r.created_at),
+        updatedAt: Number(r.updated_at),
+      };
+    });
+  }
+
+  /** Reads one persisted global Ask-the-Lead thread by ID, or `undefined` if not found. */
+  workspaceAskThreadById(threadId: string): WorkspaceAskThread | undefined {
+    const row = this.db
+      .prepare('SELECT id, lead_provider, lead_name, created_at, updated_at FROM workspace_ask_threads WHERE id = ?')
+      .get(threadId) as { id: string; lead_provider: Provider; lead_name: string; created_at: number; updated_at: number } | undefined;
+    if (!row) return undefined;
     const msgs = this.db
       .prepare(
         `SELECT id, seq, role, text, attachments_json, status, error, notices_json, routes_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
          FROM workspace_ask_messages
+         WHERE thread_id = ?
          ORDER BY seq ASC`,
       )
-      .all() as {
+      .all(threadId) as {
       id: string;
       seq: number;
       role: 'user' | 'agent';
@@ -7395,23 +7747,80 @@ export class Store {
       };
     });
     return {
-      leadProvider: state?.lead_provider ?? fallbackLead.provider,
-      leadName: state?.lead_name ?? fallbackLead.name,
-      updatedAt: state?.updated_at ?? 0,
+      id: row.id,
+      leadProvider: row.lead_provider,
+      leadName: row.lead_name,
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
       messages,
     };
   }
 
-  /** Whether a global Ask-the-Lead background run is currently streaming. */
-  workspaceAskRunning(): boolean {
+  /**
+   * Reads the most recently updated persisted global Ask-the-Lead thread (preferring any streaming thread
+   * when opening the panel), or an empty placeholder thread when no threads exist.
+   */
+  workspaceAskThread(fallbackLead: { provider: Provider; name: string }, threadId?: string): WorkspaceAskThread {
+    if (threadId) {
+      const found = this.workspaceAskThreadById(threadId);
+      if (found) return found;
+      return {
+        leadProvider: fallbackLead.provider,
+        leadName: fallbackLead.name,
+        updatedAt: 0,
+        messages: [],
+      };
+    }
+    const streaming = this.db
+      .prepare(
+        `SELECT t.id
+         FROM workspace_ask_threads t
+         WHERE EXISTS (SELECT 1 FROM workspace_ask_messages m WHERE m.thread_id = t.id AND m.status = 'streaming')
+         ORDER BY t.updated_at DESC, t.created_at DESC, t.id DESC
+         LIMIT 1`,
+      )
+      .get() as { id: string } | undefined;
+    const latest =
+      streaming ??
+      (this.db.prepare('SELECT id FROM workspace_ask_threads ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 1').get() as
+        { id: string } | undefined);
+    if (latest) {
+      const found = this.workspaceAskThreadById(latest.id);
+      if (found) return found;
+    }
+    return {
+      leadProvider: fallbackLead.provider,
+      leadName: fallbackLead.name,
+      updatedAt: 0,
+      messages: [],
+    };
+  }
+
+  /** Whether any global Ask-the-Lead background run (or one specific thread) is currently streaming. */
+  workspaceAskRunning(threadId?: string): boolean {
+    if (threadId) {
+      return Boolean(
+        this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE thread_id = ? AND status = 'streaming' LIMIT 1`).get(threadId),
+      );
+    }
     return Boolean(this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get());
   }
 
   /** Returns the current status of a specific message in global Ask-the-Lead, if present. */
-  workspaceAskMessageStatus(messageId: string): WorkspaceAskMessageStatus | undefined {
-    const row = this.db.prepare('SELECT status FROM workspace_ask_messages WHERE id = ?').get(messageId) as
-      { status: WorkspaceAskMessageStatus } | undefined;
+  workspaceAskMessageStatus(messageId: string, threadId?: string): WorkspaceAskMessageStatus | undefined {
+    const row = threadId
+      ? (this.db.prepare('SELECT status FROM workspace_ask_messages WHERE id = ? AND thread_id = ?').get(messageId, threadId) as
+          { status: WorkspaceAskMessageStatus } | undefined)
+      : (this.db.prepare('SELECT status FROM workspace_ask_messages WHERE id = ?').get(messageId) as
+          { status: WorkspaceAskMessageStatus } | undefined);
     return row?.status;
+  }
+
+  /** Resolves the owning `thread_id` of a global Ask-the-Lead message, if present. */
+  workspaceAskThreadIdForMessage(messageId: string): string | undefined {
+    const row = this.db.prepare('SELECT thread_id FROM workspace_ask_messages WHERE id = ?').get(messageId) as
+      { thread_id: string } | undefined;
+    return row?.thread_id;
   }
 
   /** Finds a single persisted attachment descriptor by ID in global Ask-the-Lead messages. */
@@ -7427,9 +7836,11 @@ export class Store {
     return undefined;
   }
 
-  /** Returns completed (question, answer) pairs in global Ask-the-Lead prior to `beforeAgentMessageId`. */
-  workspaceAskHistory(beforeAgentMessageId?: string): WorkspaceAskHistoryEntry[] {
-    const msgs = this.db.prepare('SELECT id, role, text, attachments_json, status FROM workspace_ask_messages ORDER BY seq ASC').all() as {
+  /** Returns completed (question, answer) pairs in one global Ask-the-Lead thread prior to `beforeAgentMessageId`. */
+  workspaceAskHistory(threadId: string, beforeAgentMessageId?: string): WorkspaceAskHistoryEntry[] {
+    const msgs = this.db
+      .prepare('SELECT id, role, text, attachments_json, status FROM workspace_ask_messages WHERE thread_id = ? ORDER BY seq ASC')
+      .all(threadId) as {
       id: string;
       role: 'user' | 'agent';
       text: string;
@@ -7461,58 +7872,117 @@ export class Store {
   }
 
   /**
-   * Appends a user question + streaming lead answer placeholder to the persisted global Ask-the-Lead thread.
-   * Returns `'busy'` if an answer is already streaming.
+   * Creates a new persisted global Ask-the-Lead thread with its initial user question and streaming
+   * agent placeholder atomically.
    */
-  appendWorkspaceAskTurn(opts: {
+  createWorkspaceAskThread(opts: {
+    threadId?: string;
     question: string;
     attachments?: AttachmentPart[];
     leadProvider: Provider;
     leadName: string;
     lang?: Lang;
     now?: number;
-  }): { ok: true; thread: WorkspaceAskThread; agentMessageId: string } | { ok: false; reason: 'busy' } {
+  }): { thread: WorkspaceAskThread; agentMessageId: string } {
     const now = opts.now ?? Date.now();
     return transaction(this.db, () => {
-      const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
+      const threadId = opts.threadId ?? randomUUID();
+      const userMsgId = randomUUID();
+      const agentMsgId = randomUUID();
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_threads (id, lead_provider, lead_name, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(threadId, opts.leadProvider, opts.leadName, now, now);
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_messages (id, thread_id, seq, role, text, attachments_json, status, error, routes_json, created_at)
+           VALUES (?, ?, 1, 'user', ?, ?, 'done', NULL, NULL, ?)`,
+        )
+        .run(userMsgId, threadId, opts.question, opts.attachments?.length ? JSON.stringify(opts.attachments) : null, now);
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_messages (id, thread_id, seq, role, text, attachments_json, status, error, routes_json, resumes, lang, created_at)
+           VALUES (?, ?, 2, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
+        )
+        .run(agentMsgId, threadId, nul(opts.lang), now);
+      const thread = this.workspaceAskThreadById(threadId)!;
+      return { thread, agentMessageId: agentMsgId };
+    });
+  }
+
+  /**
+   * Appends a user question + streaming lead answer placeholder to a persisted global Ask-the-Lead thread
+   * (or creates a brand-new thread when `threadId` is omitted). Returns `'not-found'` if `threadId` does not
+   * exist, or `'busy'` if that thread already has a streaming answer.
+   */
+  appendWorkspaceAskTurn(opts: {
+    threadId?: string;
+    question: string;
+    attachments?: AttachmentPart[];
+    leadProvider: Provider;
+    leadName: string;
+    lang?: Lang;
+    now?: number;
+  }): { ok: true; thread: WorkspaceAskThread; agentMessageId: string } | { ok: false; reason: 'busy' | 'not-found' } {
+    if (!opts.threadId) {
+      const created = this.createWorkspaceAskThread(opts);
+      return { ok: true as const, ...created };
+    }
+    const threadId = opts.threadId;
+    const now = opts.now ?? Date.now();
+    return transaction(this.db, () => {
+      const existing = this.db.prepare('SELECT id FROM workspace_ask_threads WHERE id = ?').get(threadId) as { id: string } | undefined;
+      if (!existing) return { ok: false as const, reason: 'not-found' as const };
+      const streaming = this.db
+        .prepare(`SELECT 1 FROM workspace_ask_messages WHERE thread_id = ? AND status = 'streaming' LIMIT 1`)
+        .get(threadId);
       if (streaming) return { ok: false as const, reason: 'busy' as const };
-      const seqRow = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM workspace_ask_messages').get() as { n: number };
+      const seqRow = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM workspace_ask_messages WHERE thread_id = ?').get(threadId) as {
+        n: number;
+      };
       const nextSeq = Number(seqRow.n);
       const userMsgId = randomUUID();
       const agentMsgId = randomUUID();
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at)
-           VALUES (1, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             lead_provider = excluded.lead_provider,
-             lead_name = excluded.lead_name,
-             updated_at = MAX(workspace_ask_state.updated_at + 1, excluded.updated_at)`,
+          `UPDATE workspace_ask_threads
+           SET lead_provider = ?, lead_name = ?, updated_at = MAX(updated_at + 1, ?)
+           WHERE id = ?`,
         )
-        .run(opts.leadProvider, opts.leadName, now);
+        .run(opts.leadProvider, opts.leadName, now, threadId);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, created_at)
-           VALUES (?, ?, 'user', ?, ?, 'done', NULL, NULL, ?)`,
+          `INSERT INTO workspace_ask_messages (id, thread_id, seq, role, text, attachments_json, status, error, routes_json, created_at)
+           VALUES (?, ?, ?, 'user', ?, ?, 'done', NULL, NULL, ?)`,
         )
-        .run(userMsgId, nextSeq + 1, opts.question, opts.attachments?.length ? JSON.stringify(opts.attachments) : null, now);
+        .run(userMsgId, threadId, nextSeq + 1, opts.question, opts.attachments?.length ? JSON.stringify(opts.attachments) : null, now);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, resumes, lang, created_at)
-           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
+          `INSERT INTO workspace_ask_messages (id, thread_id, seq, role, text, attachments_json, status, error, routes_json, resumes, lang, created_at)
+           VALUES (?, ?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
         )
-        .run(agentMsgId, nextSeq + 2, nul(opts.lang), now);
-      const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
+        .run(agentMsgId, threadId, nextSeq + 2, nul(opts.lang), now);
+      const thread = this.workspaceAskThreadById(threadId)!;
       return { ok: true as const, thread, agentMessageId: agentMsgId };
     });
   }
 
   /**
-   * Edits an earlier user question in the persisted global Ask-the-Lead thread, drops its previous answer
-   * and any subsequent turns, preserves any attachments kept on the edited message, and appends a fresh
-   * streaming lead placeholder.
+   * Edits an earlier user question in a persisted global Ask-the-Lead thread, drops its previous answer
+   * and any subsequent turns in that thread, preserves any attachments kept on the edited message, and
+   * appends a fresh streaming lead placeholder.
    */
-  editWorkspaceAskTurn(opts: { messageId: string; question: string; leadProvider: Provider; leadName: string; lang?: Lang; now?: number }):
+  editWorkspaceAskTurn(opts: {
+    threadId?: string;
+    messageId: string;
+    question: string;
+    leadProvider: Provider;
+    leadName: string;
+    lang?: Lang;
+    now?: number;
+  }):
     | {
         ok: true;
         thread: WorkspaceAskThread;
@@ -7523,11 +7993,19 @@ export class Store {
     | { ok: false; reason: 'busy' | 'notFound' | 'empty' } {
     const now = opts.now ?? Date.now();
     return transaction(this.db, () => {
-      const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
-      if (streaming) return { ok: false as const, reason: 'busy' as const };
-      const target = this.db.prepare('SELECT seq, role, attachments_json FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
-        { seq: number; role: string; attachments_json: string | null } | undefined;
+      const target = opts.threadId
+        ? (this.db
+            .prepare('SELECT thread_id, seq, role, attachments_json FROM workspace_ask_messages WHERE id = ? AND thread_id = ?')
+            .get(opts.messageId, opts.threadId) as
+            { thread_id: string; seq: number; role: string; attachments_json: string | null } | undefined)
+        : (this.db.prepare('SELECT thread_id, seq, role, attachments_json FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
+            { thread_id: string; seq: number; role: string; attachments_json: string | null } | undefined);
       if (!target || target.role !== 'user') return { ok: false as const, reason: 'notFound' as const };
+      const threadId = target.thread_id;
+      const streaming = this.db
+        .prepare(`SELECT 1 FROM workspace_ask_messages WHERE thread_id = ? AND status = 'streaming' LIMIT 1`)
+        .get(threadId);
+      if (streaming) return { ok: false as const, reason: 'busy' as const };
       const keptAttachments = target.attachments_json
         ? (parseJson<AttachmentPart[] | undefined>(target.attachments_json, undefined) ?? [])
         : [];
@@ -7536,25 +8014,24 @@ export class Store {
       }
       const seq = Number(target.seq);
       const droppedRows = this.db
-        .prepare('SELECT attachments_json FROM workspace_ask_messages WHERE seq > ? AND attachments_json IS NOT NULL')
-        .all(seq) as { attachments_json: string }[];
+        .prepare('SELECT attachments_json FROM workspace_ask_messages WHERE thread_id = ? AND seq > ? AND attachments_json IS NOT NULL')
+        .all(threadId, seq) as { attachments_json: string }[];
       const keptIds = new Set(keptAttachments.map((a) => a.id));
       const droppedAttachments = droppedRows
         .flatMap((r) => parseJson<AttachmentPart[] | undefined>(r.attachments_json, undefined) ?? [])
         .filter((a) => !keptIds.has(a.id));
       const agentMsgId = randomUUID();
-      this.db.prepare('DELETE FROM workspace_ask_messages WHERE seq > ?').run(seq);
-      this.db.prepare('UPDATE workspace_ask_messages SET text = ?, created_at = ? WHERE id = ?').run(opts.question, now, opts.messageId);
+      this.db.prepare('DELETE FROM workspace_ask_messages WHERE thread_id = ? AND seq > ?').run(threadId, seq);
+      this.db
+        .prepare('UPDATE workspace_ask_messages SET text = ?, created_at = ? WHERE id = ? AND thread_id = ?')
+        .run(opts.question, now, opts.messageId, threadId);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at)
-           VALUES (1, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             lead_provider = excluded.lead_provider,
-             lead_name = excluded.lead_name,
-             updated_at = MAX(workspace_ask_state.updated_at + 1, excluded.updated_at)`,
+          `UPDATE workspace_ask_threads
+           SET lead_provider = ?, lead_name = ?, updated_at = MAX(updated_at + 1, ?)
+           WHERE id = ?`,
         )
-        .run(opts.leadProvider, opts.leadName, now);
+        .run(opts.leadProvider, opts.leadName, now, threadId);
       this.db
         .prepare(
           `UPDATE notifications SET read_at = ?
@@ -7563,21 +8040,22 @@ export class Store {
         .run(now);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, resumes, lang, created_at)
-           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
+          `INSERT INTO workspace_ask_messages (id, thread_id, seq, role, text, attachments_json, status, error, routes_json, resumes, lang, created_at)
+           VALUES (?, ?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
         )
-        .run(agentMsgId, seq + 1, nul(opts.lang), now);
-      const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
+        .run(agentMsgId, threadId, seq + 1, nul(opts.lang), now);
+      const thread = this.workspaceAskThreadById(threadId)!;
       return { ok: true as const, thread, agentMessageId: agentMsgId, keptAttachments, droppedAttachments };
     });
   }
 
   /**
-   * Atomically replaces a failed/stopped agent answer in global Ask-the-Lead with a fresh streaming
+   * Atomically replaces a failed/stopped agent answer in a global Ask-the-Lead thread with a fresh streaming
    * placeholder (new ID, `resumes = 0`) at the exact same `seq`, preserving the preceding user question,
-   * all attachments, and any other turns.
+   * all attachments, and any other turns in that thread.
    */
   retryWorkspaceAskTurn(opts: {
+    threadId?: string;
     messageId: string;
     leadProvider: Provider;
     leadName: string;
@@ -7588,18 +8066,30 @@ export class Store {
     | { ok: false; reason: 'busy' | 'notFound' | 'notRetryable' } {
     const now = opts.now ?? Date.now();
     return transaction(this.db, () => {
-      const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
-      if (streaming) return { ok: false as const, reason: 'busy' as const };
-      const target = this.db.prepare('SELECT seq, role, status FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
-        { seq: number; role: string; status: WorkspaceAskMessageStatus } | undefined;
+      const target = opts.threadId
+        ? (this.db
+            .prepare('SELECT thread_id, seq, role, status FROM workspace_ask_messages WHERE id = ? AND thread_id = ?')
+            .get(opts.messageId, opts.threadId) as
+            { thread_id: string; seq: number; role: string; status: WorkspaceAskMessageStatus } | undefined)
+        : (this.db.prepare('SELECT thread_id, seq, role, status FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
+            { thread_id: string; seq: number; role: string; status: WorkspaceAskMessageStatus } | undefined);
       if (!target) return { ok: false as const, reason: 'notFound' as const };
+      const threadId = target.thread_id;
+      const streaming = this.db
+        .prepare(`SELECT 1 FROM workspace_ask_messages WHERE thread_id = ? AND status = 'streaming' LIMIT 1`)
+        .get(threadId);
+      if (streaming) return { ok: false as const, reason: 'busy' as const };
       if (target.role !== 'agent' || (target.status !== 'error' && target.status !== 'aborted')) {
         return { ok: false as const, reason: 'notRetryable' as const };
       }
       const seq = Number(target.seq);
       const userRow = this.db
-        .prepare(`SELECT text, attachments_json FROM workspace_ask_messages WHERE role = 'user' AND seq < ? ORDER BY seq DESC LIMIT 1`)
-        .get(seq) as { text: string; attachments_json: string | null } | undefined;
+        .prepare(
+          `SELECT text, attachments_json FROM workspace_ask_messages
+           WHERE thread_id = ? AND role = 'user' AND seq < ?
+           ORDER BY seq DESC LIMIT 1`,
+        )
+        .get(threadId, seq) as { text: string; attachments_json: string | null } | undefined;
       if (!userRow) return { ok: false as const, reason: 'notRetryable' as const };
       const attachments = userRow.attachments_json
         ? (parseJson<AttachmentPart[] | undefined>(userRow.attachments_json, undefined) ?? [])
@@ -7608,17 +8098,14 @@ export class Store {
         return { ok: false as const, reason: 'notRetryable' as const };
       }
       const agentMsgId = randomUUID();
-      this.db.prepare('DELETE FROM workspace_ask_messages WHERE id = ?').run(opts.messageId);
+      this.db.prepare('DELETE FROM workspace_ask_messages WHERE id = ? AND thread_id = ?').run(opts.messageId, threadId);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at)
-           VALUES (1, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             lead_provider = excluded.lead_provider,
-             lead_name = excluded.lead_name,
-             updated_at = MAX(workspace_ask_state.updated_at + 1, excluded.updated_at)`,
+          `UPDATE workspace_ask_threads
+           SET lead_provider = ?, lead_name = ?, updated_at = MAX(updated_at + 1, ?)
+           WHERE id = ?`,
         )
-        .run(opts.leadProvider, opts.leadName, now);
+        .run(opts.leadProvider, opts.leadName, now, threadId);
       this.db
         .prepare(
           `UPDATE notifications SET read_at = ?
@@ -7627,53 +8114,71 @@ export class Store {
         .run(now);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, notices_json, routes_json, resumes, lang, created_at)
-           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, NULL, 0, ?, ?)`,
+          `INSERT INTO workspace_ask_messages (id, thread_id, seq, role, text, attachments_json, status, error, notices_json, routes_json, resumes, lang, created_at)
+           VALUES (?, ?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, NULL, 0, ?, ?)`,
         )
-        .run(agentMsgId, seq, nul(opts.lang), now);
-      const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
+        .run(agentMsgId, threadId, seq, nul(opts.lang), now);
+      const thread = this.workspaceAskThreadById(threadId)!;
       return { ok: true as const, thread, agentMessageId: agentMsgId, question: userRow.text, attachments };
     });
   }
 
-  /** Returns any streaming global Ask-the-Lead agent message left behind by a server stop/crash. */
-  interruptedWorkspaceAsk():
-    { agentMessageId: string; question: string; attachments: AttachmentPart[]; resumes: number; lang?: Lang } | undefined {
-    const row = this.db
+  /** Returns all streaming global Ask-the-Lead agent messages left behind by a server stop/crash. */
+  interruptedWorkspaceAsks(): {
+    threadId: string;
+    agentMessageId: string;
+    question: string;
+    attachments: AttachmentPart[];
+    resumes: number;
+    lang?: Lang;
+  }[] {
+    const rows = this.db
       .prepare(
-        `SELECT id, seq, resumes, lang
+        `SELECT id, thread_id, seq, resumes, lang
          FROM workspace_ask_messages
          WHERE role = 'agent' AND status = 'streaming'
-         ORDER BY seq DESC LIMIT 1`,
+         ORDER BY created_at ASC, seq ASC`,
       )
-      .get() as { id: string; seq: number; resumes: number; lang: string | null } | undefined;
-    if (!row) return undefined;
-    const user = this.db
-      .prepare(`SELECT text, attachments_json FROM workspace_ask_messages WHERE role = 'user' AND seq < ? ORDER BY seq DESC LIMIT 1`)
-      .get(Number(row.seq)) as { text: string; attachments_json: string | null } | undefined;
-    const attachments = user?.attachments_json ? (parseJson<AttachmentPart[] | undefined>(user.attachments_json, undefined) ?? []) : [];
-    return {
-      agentMessageId: row.id,
-      question: user?.text ?? '',
-      attachments,
-      resumes: Number(row.resumes) || 0,
-      ...(row.lang === 'en' || row.lang === 'zh-TW' ? { lang: row.lang } : {}),
-    };
+      .all() as { id: string; thread_id: string; seq: number; resumes: number; lang: string | null }[];
+    const userStmt = this.db.prepare(
+      `SELECT text, attachments_json FROM workspace_ask_messages
+       WHERE thread_id = ? AND role = 'user' AND seq < ?
+       ORDER BY seq DESC LIMIT 1`,
+    );
+    return rows.map((row) => {
+      const user = userStmt.get(row.thread_id, Number(row.seq)) as { text: string; attachments_json: string | null } | undefined;
+      const attachments = user?.attachments_json ? (parseJson<AttachmentPart[] | undefined>(user.attachments_json, undefined) ?? []) : [];
+      return {
+        threadId: row.thread_id,
+        agentMessageId: row.id,
+        question: user?.text ?? '',
+        attachments,
+        resumes: Number(row.resumes) || 0,
+        ...(row.lang === 'en' || row.lang === 'zh-TW' ? { lang: row.lang } : {}),
+      };
+    });
+  }
+
+  /** Legacy helper returning the first interrupted global Ask-the-Lead run, if any. */
+  interruptedWorkspaceAsk():
+    | { threadId: string; agentMessageId: string; question: string; attachments: AttachmentPart[]; resumes: number; lang?: Lang }
+    | undefined {
+    return this.interruptedWorkspaceAsks()[0];
   }
 
   /** Atomically increments `resumes` and appends a restart notice on a streaming global Ask-the-Lead agent message. */
   bumpWorkspaceAskResume(messageId: string, notice: string, now = Date.now()): boolean {
     return transaction(this.db, () => {
       const row = this.db
-        .prepare(`SELECT notices_json FROM workspace_ask_messages WHERE id = ? AND role = 'agent' AND status = 'streaming'`)
-        .get(messageId) as { notices_json: string | null } | undefined;
+        .prepare(`SELECT thread_id, notices_json FROM workspace_ask_messages WHERE id = ? AND role = 'agent' AND status = 'streaming'`)
+        .get(messageId) as { thread_id: string; notices_json: string | null } | undefined;
       if (!row) return false;
       const prev = row.notices_json ? (parseJson<string[] | undefined>(row.notices_json, undefined) ?? []) : [];
       const res = this.db
         .prepare(`UPDATE workspace_ask_messages SET resumes = resumes + 1, notices_json = ? WHERE id = ? AND status = 'streaming'`)
         .run(JSON.stringify([...prev, notice]), messageId);
       if (Number(res.changes) === 0) return false;
-      this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
+      this.db.prepare('UPDATE workspace_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?').run(now, row.thread_id);
       return true;
     });
   }
@@ -7682,15 +8187,15 @@ export class Store {
   appendWorkspaceAskNotice(messageId: string, notice: string, now = Date.now()): boolean {
     return transaction(this.db, () => {
       const row = this.db
-        .prepare(`SELECT notices_json FROM workspace_ask_messages WHERE id = ? AND role = 'agent' AND status = 'streaming'`)
-        .get(messageId) as { notices_json: string | null } | undefined;
+        .prepare(`SELECT thread_id, notices_json FROM workspace_ask_messages WHERE id = ? AND role = 'agent' AND status = 'streaming'`)
+        .get(messageId) as { thread_id: string; notices_json: string | null } | undefined;
       if (!row) return false;
       const prev = row.notices_json ? (parseJson<string[] | undefined>(row.notices_json, undefined) ?? []) : [];
       const res = this.db
         .prepare(`UPDATE workspace_ask_messages SET notices_json = ? WHERE id = ? AND status = 'streaming'`)
         .run(JSON.stringify([...prev, notice]), messageId);
       if (Number(res.changes) === 0) return false;
-      this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
+      this.db.prepare('UPDATE workspace_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?').run(now, row.thread_id);
       return true;
     });
   }
@@ -7708,6 +8213,9 @@ export class Store {
     now = Date.now(),
   ): boolean {
     return transaction(this.db, () => {
+      const owner = this.db.prepare(`SELECT thread_id FROM workspace_ask_messages WHERE id = ? AND status = 'streaming'`).get(messageId) as
+        { thread_id: string } | undefined;
+      if (!owner) return false;
       const res = this.db
         .prepare(
           `UPDATE workspace_ask_messages
@@ -7733,14 +8241,37 @@ export class Store {
           messageId,
         );
       if (Number(res.changes) === 0) return false;
-      this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
+      this.db.prepare('UPDATE workspace_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?').run(now, owner.thread_id);
       return true;
     });
   }
 
-  /** Marks any streaming agent message in global Ask-the-Lead as `'aborted'` (keeping any partial streamed text) and returns the updated thread. */
+  /** Marks any streaming agent message in one global Ask-the-Lead thread as `'aborted'` (keeping partial text). */
+  stopWorkspaceAskThread(threadId: string, now = Date.now(), partialText?: string): WorkspaceAskThread | undefined {
+    return transaction(this.db, () => {
+      const exists = this.db.prepare('SELECT 1 FROM workspace_ask_threads WHERE id = ?').get(threadId);
+      if (!exists) return undefined;
+      const res = this.db
+        .prepare(
+          `UPDATE workspace_ask_messages
+           SET status = 'aborted',
+               text = CASE WHEN ? IS NOT NULL AND length(?) > 0 THEN ? ELSE text END
+           WHERE thread_id = ? AND role = 'agent' AND status = 'streaming'`,
+        )
+        .run(nul(partialText), nul(partialText), nul(partialText), threadId);
+      if (Number(res.changes) > 0) {
+        this.db.prepare('UPDATE workspace_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?').run(now, threadId);
+      }
+      return this.workspaceAskThreadById(threadId);
+    });
+  }
+
+  /** Marks any streaming agent message in global Ask-the-Lead as `'aborted'` (keeping partial text) and returns the updated thread. */
   stopWorkspaceAsk(fallbackLead: { provider: Provider; name: string }, now = Date.now(), partialText?: string): WorkspaceAskThread {
     return transaction(this.db, () => {
+      const affected = this.db
+        .prepare(`SELECT DISTINCT thread_id FROM workspace_ask_messages WHERE role = 'agent' AND status = 'streaming'`)
+        .all() as { thread_id: string }[];
       const res = this.db
         .prepare(
           `UPDATE workspace_ask_messages
@@ -7750,13 +8281,46 @@ export class Store {
         )
         .run(nul(partialText), nul(partialText), nul(partialText));
       if (Number(res.changes) > 0) {
-        this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
+        const upd = this.db.prepare('UPDATE workspace_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?');
+        for (const row of affected) upd.run(now, row.thread_id);
       }
-      return this.workspaceAskThread(fallbackLead);
+      return this.workspaceAskThread(fallbackLead, affected[0]?.thread_id);
     });
   }
 
-  /** Clears all persisted global Ask-the-Lead messages unless a run is currently streaming. */
+  /**
+   * Deletes one persisted global Ask-the-Lead thread along with all its messages, returning any
+   * attachment descriptors that the caller must remove from disk. Marks unread workspace-ask
+   * notifications read when no threads remain.
+   */
+  deleteWorkspaceAskThread(
+    threadId: string,
+    now = Date.now(),
+  ): { ok: true; attachments: AttachmentPart[]; remainingCount: number } | { ok: false; reason: 'not-found' } {
+    return transaction(this.db, () => {
+      const exists = this.db.prepare('SELECT 1 FROM workspace_ask_threads WHERE id = ?').get(threadId);
+      if (!exists) return { ok: false as const, reason: 'not-found' as const };
+      const attRows = this.db
+        .prepare('SELECT attachments_json FROM workspace_ask_messages WHERE thread_id = ? AND attachments_json IS NOT NULL')
+        .all(threadId) as { attachments_json: string }[];
+      const attachments = attRows.flatMap((r) => parseJson<AttachmentPart[] | undefined>(r.attachments_json, undefined) ?? []);
+      this.db.prepare('DELETE FROM workspace_ask_messages WHERE thread_id = ?').run(threadId);
+      this.db.prepare('DELETE FROM workspace_ask_threads WHERE id = ?').run(threadId);
+      const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM workspace_ask_threads').get() as { n: number };
+      const remainingCount = Number(n);
+      if (remainingCount === 0) {
+        this.db
+          .prepare(
+            `UPDATE notifications SET read_at = ?
+             WHERE read_at IS NULL AND conversation_id IS NULL AND group_id IS NULL AND kind IN ('workspaceAsk', 'workspaceAskError')`,
+          )
+          .run(now);
+      }
+      return { ok: true as const, attachments, remainingCount };
+    });
+  }
+
+  /** Clears all persisted global Ask-the-Lead threads and messages unless any run is currently streaming. */
   clearWorkspaceAsk(
     fallbackLead: { provider: Provider; name: string },
     now = Date.now(),
@@ -7765,7 +8329,7 @@ export class Store {
       const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
       if (streaming) return { ok: false as const, reason: 'busy' as const };
       this.db.prepare('DELETE FROM workspace_ask_messages').run();
-      this.db.prepare('DELETE FROM workspace_ask_state').run();
+      this.db.prepare('DELETE FROM workspace_ask_threads').run();
       this.db
         .prepare(
           `UPDATE notifications SET read_at = ?
@@ -10103,6 +10667,638 @@ export class Store {
       .prepare("INSERT INTO app_settings (key, value) VALUES ('suggestions', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(json);
   }
+
+  /**
+   * Read-only behavioral signals aggregated from SQLite to evaluate AI collaboration coaching
+   * milestones and just-in-time workflow nudges (`src/shared/coaching.ts`, `GET /api/coaching`).
+   */
+  coachingSignals(conversationId?: string): CoachingSignals {
+    if (this.dirty.size) {
+      for (const id of [...this.dirty.keys()]) this.flush(id);
+    }
+    const row = this.stmt(
+      `SELECT
+        (SELECT COUNT(DISTINCT conversation_id) FROM messages WHERE author_kind = 'agent' AND status = 'done') AS completed_chats,
+        (SELECT COUNT(DISTINCT m.conversation_id)
+           FROM messages m
+           JOIN conversations c ON c.id = m.conversation_id
+          WHERE m.author_kind = 'agent' AND m.status = 'done' AND c.permission IN ('edit', 'full')) AS editable_completed_chats,
+        (SELECT COUNT(DISTINCT m.conversation_id)
+           FROM message_parts p
+           JOIN messages m ON m.id = p.message_id
+          WHERE p.type = 'attachment') AS chats_with_attachments,
+        (SELECT COUNT(DISTINCT mc.message_id)
+           FROM message_changes mc
+           JOIN messages m ON m.id = mc.message_id
+          WHERE m.author_kind = 'agent' AND m.status = 'done') AS replies_with_file_changes,
+        (SELECT COUNT(*) FROM (
+           SELECT conversation_id
+             FROM messages
+            WHERE author_kind = 'agent' AND status = 'done' AND agent_id IS NOT NULL
+            GROUP BY conversation_id
+           HAVING COUNT(DISTINCT agent_id) >= 2
+        )) AS multi_member_chats,
+        (SELECT COUNT(DISTINCT conversation_id)
+           FROM messages
+          WHERE author_kind = 'system'
+            AND status = 'done'
+            AND review IS NOT NULL
+            AND json_valid(review)
+            AND json_extract(review, '$.status') = 'ready') AS reviewed_chats,
+        (SELECT COUNT(*) FROM conversations WHERE branch IS NOT NULL AND branch != '') AS branched_chats,
+        (SELECT COUNT(*) FROM side_follow_up_threads) AS side_follow_up_count,
+        (SELECT COUNT(*) FROM memories WHERE state = 'active') AS memory_count,
+        (SELECT COUNT(*)
+           FROM memories
+          WHERE state = 'active'
+            AND (pinned = 'user' OR (json_valid(author) AND json_extract(author, '$.kind') = 'user'))) AS user_memory_count,
+        (SELECT COUNT(*) FROM presets) AS custom_template_count,
+        (SELECT COUNT(*) FROM schedules) AS schedule_count,
+        (SELECT COUNT(*) FROM conversation_groups WHERE task_since IS NOT NULL) AS project_count`,
+    ).get() as Record<string, number>;
+
+    // Evaluate standalone long-chat coherence: only count non-project, non-schedule chats with >= 8 user turns
+    // whose turns actually form a coherent, related multi-step thread (not 8 unrelated scratchpad questions).
+    const candidateRows = this.stmt(
+      `SELECT m.conversation_id AS id
+         FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+         LEFT JOIN conversation_groups g ON g.id = c.group_id
+        WHERE m.author_kind = 'user'
+          AND (g.task_since IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM schedules sc WHERE sc.conversation_id = c.id)
+        GROUP BY m.conversation_id
+       HAVING COUNT(*) >= ?`,
+    ).all(COACHING_SPLIT_PROJECT_MIN_TURNS) as { id: string }[];
+
+    const userTurnsStmt = this.stmt(
+      `SELECT COALESCE(
+                (SELECT GROUP_CONCAT(p.text, ' ')
+                   FROM message_parts p
+                  WHERE p.message_id = m.id AND p.type = 'text'),
+                ''
+              ) AS text
+         FROM messages m
+        WHERE m.conversation_id = ? AND m.author_kind = 'user'
+        ORDER BY m.seq ASC`,
+    );
+
+    let longStandaloneChats = 0;
+    for (const cand of candidateRows) {
+      const turns = (userTurnsStmt.all(cand.id) as { text: string }[]).map((r) => r.text);
+      if (isCoherentMultiStepChat(turns)) longStandaloneChats += 1;
+    }
+
+    let currentChatUserTurns: number | undefined;
+    let currentChatInProject: boolean | undefined;
+    let currentChatCoherent: boolean | undefined;
+    if (conversationId) {
+      const convRow = this.stmt(
+        `SELECT CASE WHEN g.task_since IS NOT NULL THEN 1 ELSE 0 END AS in_project
+           FROM conversations c
+           LEFT JOIN conversation_groups g ON g.id = c.group_id
+          WHERE c.id = ?`,
+      ).get(conversationId) as { in_project: number } | undefined;
+      if (convRow) {
+        const turns = (userTurnsStmt.all(conversationId) as { text: string }[]).map((r) => r.text);
+        currentChatUserTurns = turns.length;
+        currentChatInProject = Boolean(convRow.in_project);
+        currentChatCoherent = isCoherentMultiStepChat(turns);
+      }
+    }
+
+    return {
+      completedChats: Number(row?.completed_chats ?? 0),
+      editableCompletedChats: Number(row?.editable_completed_chats ?? 0),
+      chatsWithAttachments: Number(row?.chats_with_attachments ?? 0),
+      repliesWithFileChanges: Number(row?.replies_with_file_changes ?? 0),
+      multiMemberChats: Number(row?.multi_member_chats ?? 0),
+      reviewedChats: Number(row?.reviewed_chats ?? 0),
+      branchedChats: Number(row?.branched_chats ?? 0),
+      sideFollowUpCount: Number(row?.side_follow_up_count ?? 0),
+      longStandaloneChats,
+      memoryCount: Number(row?.memory_count ?? 0),
+      userMemoryCount: Number(row?.user_memory_count ?? 0),
+      customTemplateCount: Number(row?.custom_template_count ?? 0),
+      scheduleCount: Number(row?.schedule_count ?? 0),
+      projectCount: Number(row?.project_count ?? 0),
+      ...(currentChatUserTurns !== undefined ? { currentChatUserTurns } : {}),
+      ...(currentChatInProject !== undefined ? { currentChatInProject } : {}),
+      ...(currentChatCoherent !== undefined ? { currentChatCoherent } : {}),
+    };
+  }
+
+  // --- Experience distillation (periodic skill dreaming) ---------------------------------------
+
+  experienceMeta(): string | undefined {
+    return (this.db.prepare("SELECT value FROM app_settings WHERE key = 'experience_distillation'").get() as { value: string } | undefined)
+      ?.value;
+  }
+
+  saveExperienceMeta(json: string): void {
+    this.db
+      .prepare(
+        "INSERT INTO app_settings (key, value) VALUES ('experience_distillation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(json);
+  }
+
+  experienceWrites<T>(fn: () => T): T {
+    return transaction(this.db, fn);
+  }
+
+  distilledSkills(): DistilledSkill[] {
+    const rows = this.db.prepare('SELECT * FROM experience_skills ORDER BY updated_at DESC').all() as unknown as DistilledSkillRow[];
+    return rows.map(toDistilledSkill);
+  }
+
+  distilledSkill(id: string): DistilledSkill | undefined {
+    const row = this.db.prepare('SELECT * FROM experience_skills WHERE id = ?').get(id) as unknown as DistilledSkillRow | undefined;
+    return row ? toDistilledSkill(row) : undefined;
+  }
+
+  distilledSkillByPath(skillPath: string): DistilledSkill | undefined {
+    const row = this.db.prepare('SELECT * FROM experience_skills WHERE skill_path = ?').get(skillPath) as unknown as
+      DistilledSkillRow | undefined;
+    return row ? toDistilledSkill(row) : undefined;
+  }
+
+  saveDistilledSkill(s: DistilledSkill): void {
+    const normCwd = s.scope === 'project' && s.cwd ? (s.normalizedCwd ?? normalizeMemoryPath(s.cwd)) : undefined;
+    this.db
+      .prepare(
+        `INSERT INTO experience_skills (
+          id, slug, name, description, when_to_use, do_not_use_when, body, scope, cwd, normalized_cwd,
+          state, skill_path, content_hash, user_edited, evidence_count, evidence_json, shadow_eval_json,
+          telemetry_json, proposal_json, current_version, declined_reason, created_at, updated_at, archived_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          slug = excluded.slug,
+          name = excluded.name,
+          description = excluded.description,
+          when_to_use = excluded.when_to_use,
+          do_not_use_when = excluded.do_not_use_when,
+          body = excluded.body,
+          scope = excluded.scope,
+          cwd = excluded.cwd,
+          normalized_cwd = excluded.normalized_cwd,
+          state = excluded.state,
+          skill_path = excluded.skill_path,
+          content_hash = excluded.content_hash,
+          user_edited = excluded.user_edited,
+          evidence_count = excluded.evidence_count,
+          evidence_json = excluded.evidence_json,
+          shadow_eval_json = excluded.shadow_eval_json,
+          telemetry_json = excluded.telemetry_json,
+          proposal_json = excluded.proposal_json,
+          current_version = excluded.current_version,
+          declined_reason = excluded.declined_reason,
+          updated_at = excluded.updated_at,
+          archived_at = excluded.archived_at`,
+      )
+      .run(
+        s.id,
+        s.slug,
+        s.name,
+        s.description,
+        s.whenToUse,
+        s.doNotUseWhen,
+        s.body,
+        s.scope,
+        nul(s.scope === 'project' ? s.cwd : undefined),
+        nul(normCwd),
+        s.state,
+        nul(s.skillPath),
+        nul(s.contentHash),
+        s.userEdited ? 1 : 0,
+        s.evidenceCount,
+        JSON.stringify(s.evidenceSources ?? []),
+        nul(s.shadowEval ? JSON.stringify(s.shadowEval) : undefined),
+        JSON.stringify(s.telemetry ?? { attachedCount: 0, usedCount: 0, dismissedCount: 0 }),
+        nul(s.proposal ? JSON.stringify(s.proposal) : undefined),
+        s.currentVersion,
+        nul(s.declinedReason),
+        s.createdAt,
+        s.updatedAt,
+        nul(s.archivedAt),
+      );
+  }
+
+  deleteDistilledSkill(id: string): void {
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM experience_skill_versions WHERE skill_id = ?').run(id);
+      this.db.prepare('DELETE FROM experience_skills WHERE id = ?').run(id);
+    });
+  }
+
+  distilledSkillVersions(skillId: string, limit = 15): DistilledSkillVersion[] {
+    const rows = this.db
+      .prepare('SELECT * FROM experience_skill_versions WHERE skill_id = ? ORDER BY version DESC LIMIT ?')
+      .all(skillId, limit) as unknown as DistilledSkillVersionRow[];
+    return rows.map(toDistilledSkillVersion);
+  }
+
+  allDistilledSkillVersions(limitPerSkill = 15): Record<string, DistilledSkillVersion[]> {
+    const rows = this.db
+      .prepare('SELECT * FROM experience_skill_versions ORDER BY skill_id, version DESC')
+      .all() as unknown as DistilledSkillVersionRow[];
+    const out: Record<string, DistilledSkillVersion[]> = {};
+    for (const r of rows) {
+      const list = out[r.skill_id] ?? [];
+      if (list.length < limitPerSkill) {
+        list.push(toDistilledSkillVersion(r));
+        out[r.skill_id] = list;
+      }
+    }
+    return out;
+  }
+
+  saveDistilledSkillVersion(v: DistilledSkillVersion): void {
+    this.db
+      .prepare(
+        `INSERT INTO experience_skill_versions (
+          id, skill_id, version, name, description, when_to_use, do_not_use_when, body, content_hash, author, reason, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        v.id,
+        v.skillId,
+        v.version,
+        v.name,
+        v.description,
+        v.whenToUse,
+        v.doNotUseWhen,
+        v.body,
+        v.contentHash,
+        v.author,
+        nul(v.reason),
+        v.createdAt,
+      );
+  }
+
+  pruneDistilledSkillVersions(skillId: string, keep: number): void {
+    this.db
+      .prepare(
+        `DELETE FROM experience_skill_versions
+         WHERE skill_id = ?
+           AND id NOT IN (SELECT id FROM experience_skill_versions WHERE skill_id = ? ORDER BY version DESC LIMIT ?)`,
+      )
+      .run(skillId, skillId, keep);
+  }
+
+  experiencePatterns(): ExperiencePattern[] {
+    const rows = this.db.prepare('SELECT * FROM experience_patterns ORDER BY last_seen_at DESC').all() as unknown as ExperiencePatternRow[];
+    return rows.map(toExperiencePattern);
+  }
+
+  experiencePattern(id: string): ExperiencePattern | undefined {
+    const row = this.db.prepare('SELECT * FROM experience_patterns WHERE id = ?').get(id) as unknown as ExperiencePatternRow | undefined;
+    return row ? toExperiencePattern(row) : undefined;
+  }
+
+  saveExperiencePattern(p: ExperiencePattern): void {
+    const normCwd = p.scope === 'project' && p.cwd ? (p.normalizedCwd ?? normalizeMemoryPath(p.cwd)) : undefined;
+    this.db
+      .prepare(
+        `INSERT INTO experience_patterns (
+          id, title, summary, scope, cwd, normalized_cwd, evidence_count, evidence_json, state, created_at, updated_at, last_seen_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          title = excluded.title,
+          summary = excluded.summary,
+          scope = excluded.scope,
+          cwd = excluded.cwd,
+          normalized_cwd = excluded.normalized_cwd,
+          evidence_count = excluded.evidence_count,
+          evidence_json = excluded.evidence_json,
+          state = excluded.state,
+          updated_at = excluded.updated_at,
+          last_seen_at = excluded.last_seen_at`,
+      )
+      .run(
+        p.id,
+        p.title,
+        p.summary,
+        p.scope,
+        nul(p.scope === 'project' ? p.cwd : undefined),
+        nul(normCwd),
+        p.evidenceCount,
+        JSON.stringify(p.evidenceSources ?? []),
+        p.state,
+        p.createdAt,
+        p.updatedAt,
+        p.lastSeenAt,
+      );
+  }
+
+  deleteExperiencePattern(id: string): void {
+    this.db.prepare('DELETE FROM experience_patterns WHERE id = ?').run(id);
+  }
+
+  experienceDreamRuns(limit = 20): ExperienceDreamRun[] {
+    const rows = this.db
+      .prepare('SELECT * FROM experience_dream_runs ORDER BY started_at DESC LIMIT ?')
+      .all(limit) as unknown as ExperienceDreamRunRow[];
+    return rows.map(toExperienceDreamRun);
+  }
+
+  recordExperienceDreamRun(r: ExperienceDreamRun): void {
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          `INSERT INTO experience_dream_runs (
+            id, started_at, ended_at, auto, dry_run, scanned_chats, scanned_outside, scanned_memories,
+            observed, created, auto_refined, proposed_refines, retired, shadow_blocked, summary, error
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          r.id,
+          r.startedAt,
+          r.endedAt,
+          r.auto ? 1 : 0,
+          r.dryRun ? 1 : 0,
+          r.scannedChats,
+          r.scannedOutside,
+          r.scannedMemories,
+          r.observed,
+          r.created,
+          r.autoRefined,
+          r.proposedRefines,
+          r.retired,
+          r.shadowBlocked,
+          nul(r.summary),
+          nul(r.error),
+        );
+      this.db
+        .prepare(
+          'DELETE FROM experience_dream_runs WHERE id NOT IN (SELECT id FROM experience_dream_runs ORDER BY started_at DESC LIMIT 60)',
+        )
+        .run();
+    });
+  }
+
+  experienceDigests(limit = 80): ExperienceEpisodeDigest[] {
+    const rows = this.db
+      .prepare('SELECT * FROM experience_digests ORDER BY source_updated DESC LIMIT ?')
+      .all(limit) as unknown as ExperienceDigestRow[];
+    return rows.map(toExperienceDigest);
+  }
+
+  saveExperienceDigest(d: ExperienceEpisodeDigest): void {
+    const normCwd = d.cwd ? (d.normalizedCwd ?? normalizeMemoryPath(d.cwd)) : undefined;
+    this.db
+      .prepare(
+        `INSERT INTO experience_digests (
+          source_key, source_kind, source_id, title, cwd, normalized_cwd, digest_text, source_updated, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(source_key) DO UPDATE SET
+          title = excluded.title,
+          cwd = excluded.cwd,
+          normalized_cwd = excluded.normalized_cwd,
+          digest_text = excluded.digest_text,
+          source_updated = excluded.source_updated`,
+      )
+      .run(d.sourceKey, d.sourceKind, d.sourceId, d.title, nul(d.cwd), nul(normCwd), d.digestText, d.sourceUpdated, d.createdAt);
+    this.db
+      .prepare(
+        'DELETE FROM experience_digests WHERE source_key NOT IN (SELECT source_key FROM experience_digests ORDER BY source_updated DESC LIMIT 300)',
+      )
+      .run();
+  }
+
+  /** Pending distilled skills and proposals waiting for user confirmation in Notifications -> Needs attention. */
+  pendingSkillReviewItems(): AttentionSkillReviewSource[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM experience_skills
+         WHERE state = 'pending' OR (state = 'active' AND proposal_json IS NOT NULL)
+         ORDER BY updated_at ASC`,
+      )
+      .all() as unknown as DistilledSkillRow[];
+    return rows.map((r) => {
+      const s = toDistilledSkill(r);
+      const proposalKind: 'new' | 'refine' | 'retire' = s.state === 'pending' ? 'new' : s.proposal?.op === 'retire' ? 'retire' : 'refine';
+      const scopeTag = s.scope === 'project' && s.cwd ? `[${s.cwd.split(/[\\/]/).filter(Boolean).pop() ?? s.cwd}] ` : '';
+      const detail =
+        proposalKind === 'new'
+          ? `${scopeTag}${s.description}`
+          : `${scopeTag}${s.proposal?.reason || s.proposal?.description || s.description}`;
+      return {
+        id: s.id,
+        name: s.name,
+        proposalKind,
+        scope: s.scope,
+        ...(s.cwd ? { cwd: s.cwd } : {}),
+        detail,
+        at: s.proposal?.at ?? s.updatedAt,
+      };
+    });
+  }
+}
+
+interface DistilledSkillRow {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  when_to_use: string;
+  do_not_use_when: string;
+  body: string;
+  scope: string;
+  cwd: string | null;
+  normalized_cwd: string | null;
+  state: string;
+  skill_path: string | null;
+  content_hash: string | null;
+  user_edited: number;
+  evidence_count: number;
+  evidence_json: string;
+  shadow_eval_json: string | null;
+  telemetry_json: string;
+  proposal_json: string | null;
+  current_version: number;
+  declined_reason: string | null;
+  created_at: number;
+  updated_at: number;
+  archived_at: number | null;
+}
+
+const DISTILLED_SKILL_STATES: readonly DistilledSkillState[] = ['pending', 'active', 'archived', 'declined'];
+
+function toDistilledSkill(r: DistilledSkillRow): DistilledSkill {
+  const evidence = parseJson<unknown>(r.evidence_json, []);
+  const telemetryRaw = parseJson<Partial<DistilledSkillTelemetry>>(r.telemetry_json, {});
+  const shadowEval = r.shadow_eval_json ? parseJson<ShadowEvalResult | undefined>(r.shadow_eval_json, undefined) : undefined;
+  const proposal = r.proposal_json ? parseJson<DistilledSkillProposal | undefined>(r.proposal_json, undefined) : undefined;
+  const scope: ExperienceScope = r.scope === 'project' ? 'project' : 'global';
+  return {
+    id: r.id,
+    slug: r.slug,
+    name: r.name,
+    description: r.description,
+    whenToUse: r.when_to_use,
+    doNotUseWhen: r.do_not_use_when,
+    body: r.body,
+    scope,
+    ...(scope === 'project' && r.cwd ? { cwd: r.cwd } : {}),
+    ...(scope === 'project' && r.normalized_cwd ? { normalizedCwd: r.normalized_cwd } : {}),
+    state: (DISTILLED_SKILL_STATES as readonly string[]).includes(r.state) ? (r.state as DistilledSkillState) : 'archived',
+    ...(r.skill_path ? { skillPath: r.skill_path } : {}),
+    ...(r.content_hash ? { contentHash: r.content_hash } : {}),
+    userEdited: Boolean(r.user_edited),
+    evidenceCount: Number(r.evidence_count ?? 0),
+    evidenceSources: Array.isArray(evidence) ? (evidence as ExperienceEvidenceSource[]) : [],
+    ...(shadowEval ? { shadowEval } : {}),
+    telemetry: {
+      attachedCount: Number(telemetryRaw.attachedCount ?? 0),
+      usedCount: Number(telemetryRaw.usedCount ?? 0),
+      dismissedCount: Number(telemetryRaw.dismissedCount ?? 0),
+      ...(typeof telemetryRaw.lastAttachedAt === 'number' ? { lastAttachedAt: telemetryRaw.lastAttachedAt } : {}),
+      ...(typeof telemetryRaw.lastUsedAt === 'number' ? { lastUsedAt: telemetryRaw.lastUsedAt } : {}),
+      ...(typeof telemetryRaw.lastDismissedAt === 'number' ? { lastDismissedAt: telemetryRaw.lastDismissedAt } : {}),
+    },
+    ...(proposal ? { proposal } : {}),
+    currentVersion: Number(r.current_version ?? 1),
+    ...(r.declined_reason ? { declinedReason: r.declined_reason } : {}),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    ...(r.archived_at !== null ? { archivedAt: r.archived_at } : {}),
+  };
+}
+
+interface DistilledSkillVersionRow {
+  id: string;
+  skill_id: string;
+  version: number;
+  name: string;
+  description: string;
+  when_to_use: string;
+  do_not_use_when: string;
+  body: string;
+  content_hash: string;
+  author: string;
+  reason: string | null;
+  created_at: number;
+}
+
+function toDistilledSkillVersion(r: DistilledSkillVersionRow): DistilledSkillVersion {
+  const author = r.author === 'user' || r.author === 'rollback' ? r.author : 'lead';
+  return {
+    id: r.id,
+    skillId: r.skill_id,
+    version: r.version,
+    name: r.name,
+    description: r.description,
+    whenToUse: r.when_to_use,
+    doNotUseWhen: r.do_not_use_when,
+    body: r.body,
+    contentHash: r.content_hash,
+    author,
+    ...(r.reason ? { reason: r.reason } : {}),
+    createdAt: r.created_at,
+  };
+}
+
+interface ExperiencePatternRow {
+  id: string;
+  title: string;
+  summary: string;
+  scope: string;
+  cwd: string | null;
+  normalized_cwd: string | null;
+  evidence_count: number;
+  evidence_json: string;
+  state: string;
+  created_at: number;
+  updated_at: number;
+  last_seen_at: number;
+}
+
+const EXPERIENCE_PATTERN_STATES: readonly ExperiencePatternState[] = ['observing', 'promoted', 'dismissed'];
+
+function toExperiencePattern(r: ExperiencePatternRow): ExperiencePattern {
+  const evidence = parseJson<unknown>(r.evidence_json, []);
+  const scope: ExperienceScope = r.scope === 'project' ? 'project' : 'global';
+  return {
+    id: r.id,
+    title: r.title,
+    summary: r.summary,
+    scope,
+    ...(scope === 'project' && r.cwd ? { cwd: r.cwd } : {}),
+    ...(scope === 'project' && r.normalized_cwd ? { normalizedCwd: r.normalized_cwd } : {}),
+    evidenceCount: Number(r.evidence_count ?? 1),
+    evidenceSources: Array.isArray(evidence) ? (evidence as ExperienceEvidenceSource[]) : [],
+    state: (EXPERIENCE_PATTERN_STATES as readonly string[]).includes(r.state) ? (r.state as ExperiencePatternState) : 'dismissed',
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    lastSeenAt: r.last_seen_at,
+  };
+}
+
+interface ExperienceDreamRunRow {
+  id: string;
+  started_at: number;
+  ended_at: number;
+  auto: number;
+  dry_run: number;
+  scanned_chats: number;
+  scanned_outside: number;
+  scanned_memories: number;
+  observed: number;
+  created: number;
+  auto_refined: number;
+  proposed_refines: number;
+  retired: number;
+  shadow_blocked: number;
+  summary: string | null;
+  error: string | null;
+}
+
+function toExperienceDreamRun(r: ExperienceDreamRunRow): ExperienceDreamRun {
+  return {
+    id: r.id,
+    startedAt: r.started_at,
+    endedAt: r.ended_at,
+    auto: Boolean(r.auto),
+    dryRun: Boolean(r.dry_run),
+    scannedChats: r.scanned_chats,
+    scannedOutside: r.scanned_outside,
+    scannedMemories: r.scanned_memories,
+    observed: r.observed,
+    created: r.created,
+    autoRefined: r.auto_refined,
+    proposedRefines: r.proposed_refines,
+    retired: r.retired,
+    shadowBlocked: r.shadow_blocked,
+    ...(r.summary ? { summary: r.summary } : {}),
+    ...(r.error ? { error: r.error } : {}),
+  };
+}
+
+interface ExperienceDigestRow {
+  source_key: string;
+  source_kind: string;
+  source_id: string;
+  title: string;
+  cwd: string | null;
+  normalized_cwd: string | null;
+  digest_text: string;
+  source_updated: number;
+  created_at: number;
+}
+
+function toExperienceDigest(r: ExperienceDigestRow): ExperienceEpisodeDigest {
+  return {
+    sourceKey: r.source_key,
+    sourceKind: r.source_kind === 'outside' ? 'outside' : 'chat',
+    sourceId: r.source_id,
+    title: r.title,
+    ...(r.cwd ? { cwd: r.cwd } : {}),
+    ...(r.normalized_cwd ? { normalizedCwd: r.normalized_cwd } : {}),
+    digestText: r.digest_text,
+    sourceUpdated: r.source_updated,
+    createdAt: r.created_at,
+  };
 }
 
 interface SuggestionRow {

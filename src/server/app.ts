@@ -12,6 +12,7 @@ import { streamSSE } from 'hono/streaming';
 import { AUTH_KEY_HEADER, RELAY_FOLDER, SIGNED_OUT, browserLabel, mobileBrowserLabel } from '../shared/auth';
 import { CODE_TTL_MS, HOST_SESSION_COOKIE, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from './auth';
 import { AppPreviews, isPreviewHost } from './appPreviews';
+import { PreviewTlsManager } from './previewTls';
 import {
   appProblems,
   changedPreviewTarget,
@@ -43,6 +44,7 @@ import {
   CUSTOM_ACP_LIMITS,
   HANDOFF_LIMITS,
   LEAD_SKILL_AGENT_ID,
+  MEETING_LIMITS,
   SKILL_MENU_LIMITS,
   STOP_HELD,
   applyConvPermissionToAgents,
@@ -61,6 +63,7 @@ import { commandFiles, dropPin, takePin } from './fixedCommands';
 import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from './recommendedScripts';
 import { createRecommendedCliManager, isManagedCliSlug, type RecommendedCliManager } from './recommendedCliInstall';
 import { canInstallRecommendedCli, canRemoveRecommendedCli, recommendedToolById } from '../shared/recommendedTools';
+import { buildCoachingSnapshot, isCoachingStage } from '../shared/coaching';
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
@@ -229,6 +232,9 @@ import { createFolder, deletePath, rootReadOnly, saveText, uploadFile } from './
 import { zipStream } from './zip';
 import { copyGrokTrust, restoreGrokTrustAll, trustGrokFolderAll } from './grokTrust';
 import { NativeSetupService, listedFile, nativeForClient } from './native';
+import { ChannelTunnelService } from './channelTunnel';
+import { WorkspaceOpsService } from './workspaceOps';
+import { registerWorkspaceOpsRoutes } from './workspaceOpsRoutes';
 import type { Hub } from './hub';
 import { byteRange, contentDisposition, mediaRoots, mediaType, resolveDownload, resolveMedia, resolveSideFollowUpMedia } from './media';
 import { titleFrom } from '../shared/conversationTitle';
@@ -312,6 +318,10 @@ import {
   validateSuggestionDecline,
   validateSuggestionRead,
   validateSuggestionSettings,
+  validateExperienceDecline,
+  validateExperienceRollback,
+  validateExperienceSettings,
+  validateExperienceSkillPatch,
   validConnectorId,
   validOAuthProvider,
   validOAuthUses,
@@ -370,6 +380,10 @@ export interface AppDeps {
   openDryRun?: OpenDryRunService;
   /** Local meeting notes; created on demand when not given. */
   meetings?: MeetingService;
+  /** Universal workspace operations (Action Guard, Inbound Channels, Ops Audit); created when not given. */
+  ops?: WorkspaceOpsService;
+  /** Isolated public webhook ingress & one-click tunnel manager; created when not given. */
+  channelTunnel?: ChannelTunnelService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
   clis?: CliInstaller;
   /** Isolated one-click installer/remover for recommended official CLIs; created when not given. */
@@ -431,6 +445,9 @@ export interface AppDeps {
   limits?: ServerLimits;
   /** Which limit keys were set by the startup environment (tests passing `limits` infer differing keys when omitted). */
   envLimits?: Partial<ServerLimits>;
+  /** Dedicated HTTPS preview domain from startup environment (`RELAY_PREVIEW_DOMAIN`; overridden by Settings → Advanced). */
+  previewDomain?: string;
+  previewTls?: PreviewTlsManager;
   /** Puts a problem report's screenshots on GitHub as a secret gist, and deletes it again (`gh`; fakes in tests). */
   screenshotGists?: {
     upload(files: GistUpload[]): Promise<ReportScreenshots>;
@@ -655,6 +672,8 @@ export function createApp({
   probeCustomAcp = probeCustomAcpHarness,
   openDryRun = new OpenDryRunService({ settings, providers }),
   meetings = new MeetingService(store.database, voice, hub),
+  ops = new WorkspaceOpsService(store.database, store),
+  channelTunnel = new ChannelTunnelService(),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
   recommendedCli = createRecommendedCliManager(),
   sandboxSetup = new SandboxSetup({ changed: () => providers.invalidate() }),
@@ -686,6 +705,8 @@ export function createApp({
   desktopLang,
   limits,
   envLimits,
+  previewDomain,
+  previewTls,
   push,
   alerts,
   scheduler,
@@ -713,6 +734,9 @@ export function createApp({
 }: AppDeps): Hono {
   const app = new Hono();
   const baseLimits = limits ?? limitsOf(CONFIG);
+  const basePreviewDomain = previewDomain !== undefined ? previewDomain : CONFIG.previewDomain;
+  const effectivePreviewDomain = () => settings.previewDomain(basePreviewDomain);
+  const effectivePreviewHttpsPort = () => previewTls?.activeHttpsPort(effectivePreviewDomain());
   const envLimitSet: Partial<ServerLimits> =
     envLimits ??
     (limits ? Object.fromEntries(SERVER_LIMIT_KEYS.filter((k) => limits[k] !== DEFAULT_LIMITS[k]).map((k) => [k, limits[k]])) : ENV_LIMITS);
@@ -801,7 +825,12 @@ export function createApp({
   app.use('*', async (c, next) => {
     if (isShuttingDown?.()) return c.json({ error: 'Server is shutting down' }, 503);
     const host = (c.req.header('host') ?? '').toLowerCase();
-    if (isPreviewHost(host, CONFIG.previewDomain)) {
+    if (isPreviewHost(host, effectivePreviewDomain())) {
+      const probe = previewTls?.matchProbe(c.req.path, host, c.req.method);
+      if (probe) {
+        c.header('cache-control', 'no-store');
+        return c.json(probe);
+      }
       const peer = (c.env as Partial<HttpBindings> | undefined)?.incoming?.socket.remoteAddress;
       const local =
         (peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1') &&
@@ -832,8 +861,12 @@ export function createApp({
     }
     // User-facing server text follows the UI language — also in runs this request starts.
     return withLang(parseLang(c.req.header('x-relay-lang'), c.req.header('accept-language')), async () => {
-      // A schedule's webhook takes its own token instead (checked by its route), for programs, not browsers.
-      if (auth && !OPEN.has(`${c.req.method} ${c.req.path}`) && !(c.req.method === 'POST' && HOOK_PATH.test(c.req.path))) {
+      // A schedule's webhook or an inbound channel takes its own token instead (checked by its route), for programs, not browsers.
+      if (
+        auth &&
+        !OPEN.has(`${c.req.method} ${c.req.path}`) &&
+        !(c.req.method === 'POST' && (HOOK_PATH.test(c.req.path) || CHANNEL_INGEST_PATH.test(c.req.path)))
+      ) {
         const session = auth.check(sessionCookieOf(c), requestKey(c));
         if (!session) return c.json({ error: desktopApp ? t().signedOutDesktop : t().signedOut, code: SIGNED_OUT }, 401);
         sessions.set(c.req.raw, session);
@@ -860,6 +893,8 @@ export function createApp({
   const callbackMisses: number[] = [];
   /** A schedule's webhook (`POST /api/hooks/:id`): its route checks the token it was given. */
   const HOOK_PATH = /^\/api\/hooks\/[^/]+$/;
+  /** An inbound channel's webhook (`POST /api/channels/:id/ingest`): its route checks its SHA-256 Bearer token. */
+  const CHANNEL_INGEST_PATH = /^\/api\/channels\/[^/]+\/ingest$/;
   /** When each webhook was last called, by conversation: at most one call per `TRACKING_LIMITS.hookIntervalMs`. */
   const hookCalls = new Map<string, number>();
   /** The session each request came from. */
@@ -1210,6 +1245,7 @@ export function createApp({
       chatTitles?: unknown;
       focusReading?: unknown;
       techDepth?: unknown;
+      coachingMode?: unknown;
       quietRuns?: unknown;
       memberAvatars?: unknown;
       checksDefault?: unknown;
@@ -1219,6 +1255,7 @@ export function createApp({
     if (b.techDepth !== undefined && (typeof b.techDepth !== 'string' || !(TECH_DEPTHS as readonly string[]).includes(b.techDepth))) {
       throw new HttpError(400, t().invalidField('techDepth'));
     }
+    if (b.coachingMode !== undefined && typeof b.coachingMode !== 'boolean') throw new HttpError(400, t().invalidField('coachingMode'));
     if (b.quietRuns !== undefined && typeof b.quietRuns !== 'boolean') throw new HttpError(400, t().invalidField('quietRuns'));
     if (b.memberAvatars !== undefined && typeof b.memberAvatars !== 'boolean') throw new HttpError(400, t().invalidField('memberAvatars'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
@@ -1275,6 +1312,7 @@ export function createApp({
     if (typeof b.techDepth === 'string' && (TECH_DEPTHS as readonly string[]).includes(b.techDepth)) {
       settings.setTechDepth(b.techDepth as TechDepth);
     }
+    if (typeof b.coachingMode === 'boolean') settings.setCoachingMode(b.coachingMode);
     if (typeof b.quietRuns === 'boolean') settings.setQuietRuns(b.quietRuns);
     if (typeof b.memberAvatars === 'boolean') settings.setMemberAvatars(b.memberAvatars);
     if (home !== undefined && home !== settings.agentHome) {
@@ -2153,6 +2191,37 @@ export function createApp({
     return c.json({ read });
   });
 
+  // Experience distillation (src/server/experience.ts): periodic skill dreaming and review lifecycle.
+  const experience = orchestrator.experience;
+  app.get('/api/experience', (c) => c.json(experience.view()));
+  app.put('/api/experience/settings', async (c) => c.json(experience.updateSettings(validateExperienceSettings(await body<unknown>(c)))));
+  app.post('/api/experience/dream', async (c) => {
+    const b = await body<{ dryRun?: unknown }>(c).catch(() => ({}) as { dryRun?: unknown });
+    if (b && b.dryRun === true) {
+      const preview = await experience.dryRunDream();
+      return c.json({ preview, view: experience.view() });
+    }
+    return c.json(experience.dreamNow());
+  });
+  app.post('/api/experience/skills/:id/approve', (c) => c.json(experience.approveSkill(c.req.param('id'))));
+  app.post('/api/experience/skills/:id/decline', async (c) => {
+    const { reason } = validateExperienceDecline(await body<unknown>(c).catch(() => ({})));
+    return c.json(experience.declineSkill(c.req.param('id'), reason));
+  });
+  app.patch('/api/experience/skills/:id', async (c) =>
+    c.json(experience.editSkill(c.req.param('id'), validateExperienceSkillPatch(await body<unknown>(c)))),
+  );
+  app.post('/api/experience/skills/:id/archive', (c) => c.json(experience.archiveSkill(c.req.param('id'))));
+  app.post('/api/experience/skills/:id/restore', (c) => c.json(experience.restoreSkill(c.req.param('id'))));
+  app.post('/api/experience/skills/:id/rollback', async (c) => {
+    const { version } = validateExperienceRollback(await body<unknown>(c));
+    return c.json(experience.rollbackSkill(c.req.param('id'), version));
+  });
+  app.post('/api/experience/skills/:id/feedback', (c) => c.json(experience.recordFalseTrigger(c.req.param('id'))));
+  app.delete('/api/experience/skills/:id', (c) => c.json(experience.removeSkill(c.req.param('id'))));
+  app.post('/api/experience/patterns/:id/promote', (c) => c.json(experience.promotePattern(c.req.param('id'))));
+  app.post('/api/experience/patterns/:id/dismiss', (c) => c.json(experience.dismissPattern(c.req.param('id'))));
+
   // Read the selected provider account's status. Hosted service credentials are managed by the provider.
   app.post('/api/apps/:app/hosted/:provider', async (c) => {
     const app = c.req.param('app');
@@ -2394,6 +2463,62 @@ export function createApp({
       orchestrator.admission.updateLimit(res.effective.globalMaxConcurrentRuns);
     }
     return c.json(res);
+  });
+
+  // Settings → Advanced → Remote app previews: live dedicated HTTPS domain override (wins over RELAY_PREVIEW_DOMAIN)
+  // plus one-click DuckDNS/Cloudflare automatic DNS + ACME TLS setup and 3-step automated verification.
+  const previewParentHosts = (c: Context): string[] => {
+    let originHost = '';
+    const originHeader = c.req.header('origin');
+    if (originHeader) {
+      try {
+        originHost = new URL(originHeader).host;
+      } catch {
+        /* ignore malformed Origin */
+      }
+    }
+    return [c.req.header('host') ?? '', originHost].filter(Boolean);
+  };
+  app.get('/api/settings/preview-domain', async (c) =>
+    c.json(previewTls ? await previewTls.fullView(basePreviewDomain) : settings.previewDomainView(basePreviewDomain)),
+  );
+  app.put('/api/settings/preview-domain', async (c) => {
+    if (previewTls?.isBusy()) throw new HttpError(409, t().previewAutoBusy);
+    const b = await body<{ domain?: unknown }>(c);
+    const res = settings.setPreviewDomain(b.domain, {
+      envDomain: basePreviewDomain,
+      parentHosts: previewParentHosts(c),
+    });
+    if ('error' in res) throw new HttpError(400, res.error);
+    await previewTls?.onManualDomainChange(res.effective);
+    return c.json(previewTls ? await previewTls.fullView(basePreviewDomain) : res);
+  });
+  app.post('/api/settings/preview-domain/auto', async (c) => {
+    if (!previewTls) throw new HttpError(503, 'Automatic preview TLS is unavailable in this server mode.');
+    const b = await body<{ provider?: unknown; domain?: unknown; token?: unknown; port?: unknown }>(c);
+    const view = await previewTls.setup(
+      {
+        provider: b.provider as 'duckdns' | 'cloudflare',
+        domain: typeof b.domain === 'string' ? b.domain : '',
+        ...(typeof b.token === 'string' ? { token: b.token } : {}),
+        ...(typeof b.port === 'number' ? { port: b.port } : {}),
+      },
+      { envDomain: basePreviewDomain, parentHosts: previewParentHosts(c) },
+    );
+    return c.json(view);
+  });
+  app.post('/api/settings/preview-domain/auto/renew', async (c) => {
+    if (!previewTls) throw new HttpError(503, 'Automatic preview TLS is unavailable in this server mode.');
+    return c.json(await previewTls.renew(basePreviewDomain, previewParentHosts(c)));
+  });
+  app.delete('/api/settings/preview-domain/auto', async (c) => {
+    if (!previewTls) throw new HttpError(503, 'Automatic preview TLS is unavailable in this server mode.');
+    return c.json(await previewTls.disable(basePreviewDomain));
+  });
+  app.post('/api/settings/preview-domain/check', async (c) => {
+    if (!previewTls) throw new HttpError(503, 'Automatic preview verification is unavailable in this server mode.');
+    const domain = effectivePreviewDomain();
+    return c.json(await previewTls.check(domain, effectivePreviewHttpsPort()));
   });
 
   // Which Harness Relay this is, and on what, for a problem report the user sends by email.
@@ -2874,14 +2999,18 @@ export function createApp({
     return c.json({ segment: meetings.toggleStar(id, segId, starred) });
   });
 
-  app.post('/api/conversations/:id/meeting/import', async (c) => {
-    const id = c.req.param('id');
-    const conv = getConv(id);
-    const b = await body<{ text?: unknown; title?: unknown }>(c);
-    if (typeof b.text !== 'string') throw new HttpError(400, t().meetingImportEmpty);
-    const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim() : conv.title;
-    return c.json({ meeting: meetings.importTranscript(id, b.text, title) });
-  });
+  app.post(
+    '/api/conversations/:id/meeting/import',
+    bodyLimit({ maxSize: MEETING_LIMITS.maxImportBytes * 6 + 64 * 1024, onError: (c) => c.json({ error: t().invalidField('text') }, 413) }),
+    async (c) => {
+      const id = c.req.param('id');
+      const conv = getConv(id);
+      const b = await body<{ text?: unknown; title?: unknown }>(c);
+      if (typeof b.text !== 'string') throw new HttpError(400, t().meetingImportEmpty);
+      const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim() : conv.title;
+      return c.json({ meeting: meetings.importTranscript(id, b.text, title) });
+    },
+  );
 
   app.post('/api/conversations/:id/meeting/summarize', async (c) => {
     const id = c.req.param('id');
@@ -3559,6 +3688,8 @@ export function createApp({
 
   // Cross-project links, Lead-to-Lead relays, and global cross-project map (Phase 1 - 3).
   app.get('/api/projects/map', (c) => c.json(orchestrator.projectsMap()));
+  // Unified Agent Virtual Office read-only snapshot (all groups, projects, conversations & live states).
+  app.get('/api/office', (c) => c.json(orchestrator.virtualOffice()));
   app.get('/api/groups/:id/task/links', (c) => {
     const group = getTaskGroup(c.req.param('id'));
     return c.json({ links: store.projectLinks(group.id), linkedProjects: orchestrator.linkedProjectsOf(group.id) });
@@ -4258,9 +4389,20 @@ export function createApp({
 
   // Global read-only background Q&A against the entire Harness Relay workspace via the lead member:
   // never touches host files, mutates workspace state, or wakes any chat, automation, or project task.
+  app.get('/api/workspace/asks', (c) => c.json(orchestrator.workspaceAskThreads()));
+
+  app.get('/api/workspace/asks/:askId', (c) => c.json(orchestrator.workspaceAskThread(c.req.param('askId'))));
+
   app.get('/api/workspace/ask', (c) => c.json(orchestrator.workspaceAskThread()));
 
-  app.get('/api/workspace/ask/events', (c) => {
+  app.get('/api/coaching', (c) => {
+    const rawConvId = c.req.query('conversationId')?.trim();
+    const convId = rawConvId && rawConvId.length <= 128 ? rawConvId : undefined;
+    return c.json(buildCoachingSnapshot(settings.coachingMode, store.coachingSignals(convId)));
+  });
+
+  const streamWorkspaceAskEvents = (c: Parameters<typeof streamSSE>[0], threadId?: string) => {
+    if (threadId !== undefined) orchestrator.workspaceAskThread(threadId);
     const SSE_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
     const SSE_MAX_QUEUE_EVENTS = 500;
     const res = streamSSE(c, async (stream) => {
@@ -4289,10 +4431,20 @@ export function createApp({
         queuedBytes += bytes;
         notify();
       };
-      const unsubscribe = orchestrator.subscribeWorkspaceAsk((ev) => {
-        if (closed) return;
-        enqueue(JSON.stringify(ev));
-      });
+      const unsubscribe = orchestrator.subscribeWorkspaceAsk(
+        (ev) => {
+          if (closed) return;
+          enqueue(JSON.stringify(ev));
+        },
+        {
+          ...(threadId !== undefined ? { threadId } : {}),
+          onClose: () => {
+            closed = true;
+            unsubscribe();
+            notify();
+          },
+        },
+      );
       const unsubRevoke = watchSessionRevoke(c, () => {
         closed = true;
         unsubscribe();
@@ -4304,8 +4456,16 @@ export function createApp({
         notify();
       });
       try {
-        const initial = JSON.stringify({ type: 'thread', thread: orchestrator.workspaceAskThread() });
+        let initialThread: ReturnType<typeof orchestrator.workspaceAskThread>;
+        try {
+          initialThread = orchestrator.workspaceAskThread(threadId);
+        } catch {
+          return;
+        }
+        const initial = JSON.stringify({ type: 'thread', thread: initialThread });
         if (!closed && !stream.aborted) await stream.writeSSE({ data: initial });
+        const initialThreads = JSON.stringify({ type: 'threads', threads: orchestrator.workspaceAskThreads() });
+        if (!closed && !stream.aborted) await stream.writeSSE({ data: initialThreads });
         while (!stream.aborted && !closed) {
           if (queue.length) {
             const next = queue.shift()!;
@@ -4337,13 +4497,38 @@ export function createApp({
     });
     res.headers.set('cache-control', 'no-store');
     return res;
-  });
+  };
+
+  app.get('/api/workspace/ask/events', (c) => streamWorkspaceAskEvents(c));
+
+  app.get('/api/workspace/asks/:askId/events', (c) => streamWorkspaceAskEvents(c, c.req.param('askId')));
 
   app.post('/api/workspace/ask', async (c) => {
-    const b = await body<{ question?: unknown; attachments?: AttachmentUpload[] }>(c);
+    const b = await body<{ question?: unknown; threadId?: unknown; attachments?: AttachmentUpload[]; coachingStage?: unknown }>(c);
+    const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
+    if (b.threadId !== undefined && (typeof b.threadId !== 'string' || !b.threadId.trim())) {
+      throw new HttpError(400, t().invalidField('threadId'));
+    }
+    const threadId = typeof b.threadId === 'string' ? b.threadId.trim() : undefined;
+    const stage =
+      b.coachingStage === undefined || b.coachingStage === null
+        ? undefined
+        : isCoachingStage(b.coachingStage)
+          ? b.coachingStage
+          : (() => {
+              throw new HttpError(400, t().invalidField('coachingStage'));
+            })();
+    const v = voice.status();
+    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }, b.attachments, stage, threadId));
+  });
+
+  app.put('/api/workspace/asks/:askId/messages/:messageId', async (c) => {
+    const b = await body<{ question?: unknown }>(c);
     const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
     const v = voice.status();
-    return c.json(orchestrator.startWorkspaceAsk(question, { mode: v.mode, ready: v.ready }, b.attachments));
+    return c.json(
+      orchestrator.editWorkspaceAsk(c.req.param('messageId'), question, { mode: v.mode, ready: v.ready }, c.req.param('askId')),
+    );
   });
 
   app.put('/api/workspace/ask/messages/:messageId', async (c) => {
@@ -4351,6 +4536,11 @@ export function createApp({
     const question = taskText(b.question, 'question', WORKSPACE_ASK_LIMITS.questionChars, false);
     const v = voice.status();
     return c.json(orchestrator.editWorkspaceAsk(c.req.param('messageId'), question, { mode: v.mode, ready: v.ready }));
+  });
+
+  app.post('/api/workspace/asks/:askId/messages/:messageId/retry', (c) => {
+    const v = voice.status();
+    return c.json(orchestrator.retryWorkspaceAsk(c.req.param('messageId'), { mode: v.mode, ready: v.ready }, c.req.param('askId')));
   });
 
   app.post('/api/workspace/ask/messages/:messageId/retry', (c) => {
@@ -4364,7 +4554,14 @@ export function createApp({
     return serveAttachment(c, workspaceAskAttachmentsDir(), workspaceAskAttachmentPath(part), part);
   });
 
+  app.post('/api/workspace/asks/:askId/stop', (c) => c.json(orchestrator.stopWorkspaceAsk(c.req.param('askId'))));
+
   app.post('/api/workspace/ask/stop', (c) => c.json(orchestrator.stopWorkspaceAsk()));
+
+  app.delete('/api/workspace/asks/:askId', (c) => {
+    orchestrator.deleteWorkspaceAsk(c.req.param('askId'));
+    return c.json({ ok: true });
+  });
 
   app.delete('/api/workspace/ask', (c) => c.json(orchestrator.clearWorkspaceAsk()));
 
@@ -5938,7 +6135,7 @@ export function createApp({
   });
   previewPost('/preview', async (c) => {
     const parent = previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const address = previewAddress(parent, servingPort(), CONFIG.previewDomain);
+    const address = previewAddress(parent, servingPort(), effectivePreviewDomain(), effectivePreviewHttpsPort());
     const input = await body<Partial<AppPreviewRequest>>(c);
     const { ownerId, conv, alive } = previewScope(c, input);
     const target = previewTarget(conv, input, (id) => store.get(id), settings);
@@ -7244,6 +7441,9 @@ export function createApp({
       }
     });
   });
+
+  orchestrator.workspaceOps ??= ops;
+  registerWorkspaceOpsRoutes(app, { ops, orchestrator, store, settings, hub, tunnel: channelTunnel });
 
   return app;
 }

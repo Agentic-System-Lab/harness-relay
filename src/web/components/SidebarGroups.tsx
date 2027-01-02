@@ -67,6 +67,7 @@ import {
   FolderPlusIcon,
   MeetingIcon,
   MoreIcon,
+  OfficeIcon,
   PencilIcon,
   PinIcon,
   PlusIcon,
@@ -975,6 +976,16 @@ export function SidebarGroups({
         icon: <PinIcon size={14} upright={isPinned} />,
         disabled: group.id in groupPins,
         onSelect: () => onPinGroup(group.id, !isPinned),
+      },
+      {
+        key: 'office',
+        label: project ? t.office.openProjectOffice : t.office.openGroupOffice,
+        icon: <OfficeIcon size={15} />,
+        onSelect: () =>
+          navigate({
+            page: 'office',
+            scope: project ? { kind: 'project', groupId: group.id } : { kind: 'group', groupId: group.id },
+          }),
       },
       // A new chat that joins the project before its first turn (New chat, with the project on it).
       ...(project

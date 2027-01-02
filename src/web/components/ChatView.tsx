@@ -141,6 +141,7 @@ import {
   FolderIcon,
   MeetingIcon,
   MoreIcon,
+  OfficeIcon,
   PanelIcon,
   PinIcon,
   PreviewIcon,
@@ -159,6 +160,9 @@ import { HtmlWidgetPanel } from './HtmlWidget';
 import { SideFollowUpPanel } from './SideFollowUpPanel';
 import { appendSideFollowUpDelta, upsertSideFollowUpMessage, upsertSideFollowUpThread, type SideFollowUpTarget } from '../sideFollowUp';
 import { buildDelegateReplyMessage, delegateAskAllowed, explainSideActionAllowed, resolveTechDepth } from '../../shared/communication';
+import { isCoherentMultiStepChat, selectCoachingNudge } from '../../shared/coaching';
+import type { CoachingNudgeKind, CoachingSnapshot } from '../../shared/types';
+import { dismissCoachingNudge, readDismissedNudges } from '../coaching';
 import { MessageItem } from './MessageItem';
 import { QuestionUsage } from './QuestionUsage';
 import { questionUsage } from '../questionUsage';
@@ -183,6 +187,7 @@ const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPrevie
 const ComputerPanel = lazyPart(() => import('./ComputerPanel').then((m) => m.ComputerPanel));
 const MeetingPanel = lazyPart(() => import('./MeetingPanel').then((m) => m.MeetingPanel));
 const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
+const ConversationVirtualOffice = lazyPart(() => import('./VirtualOfficeEmbeds').then((m) => m.ConversationVirtualOffice));
 const ScheduleDrawer = lazyPart(() => import('./ScheduleDrawer').then((m) => m.ScheduleDrawer));
 const ShareDialog = lazyPart(() => import('./ShareDialog').then((m) => m.ShareDialog));
 
@@ -346,6 +351,8 @@ interface Props {
   onPin: (id: string, pinned: boolean) => void;
   onChanged: () => void;
   onDeleted?: (id: string) => void;
+  onOpenMindsetTour?: () => void;
+  onStartCoachingPlaybook?: (playbook: import('../../shared/types').CoachingPlaybookId) => void;
 }
 
 /**
@@ -619,6 +626,8 @@ export function ChatView({
   onPin,
   onChanged,
   onDeleted,
+  onOpenMindsetTour,
+  onStartCoachingPlaybook,
 }: Props) {
   const { t, lang } = useI18n();
   const [state, dispatch] = useReducer(reducer, { conv: null, running: false, active: [], command: false, held: false, preparing: false });
@@ -694,6 +703,8 @@ export function ChatView({
   const [previewHidden, setPreviewHidden] = useState(false);
   // The chat's computer (Cua), in the panel the app preview takes: one or the other.
   const [computerOpen, setComputerOpen] = useState(false);
+  // Inline 2.5D virtual office studio for this conversation (subset of its parent project/group & unified HQ).
+  const [officeOpen, setOfficeOpen] = useState(false);
   // Local meeting notes side panel (shares the same right-hand slot with AppPreview, ComputerPanel and HtmlWidgetPanel).
   const [meeting, setMeeting] = useState<MeetingView | null>(null);
   const [meetingOpen, setMeetingOpen] = useState(() => Boolean(openMeeting));
@@ -1132,6 +1143,8 @@ export function ChatView({
   // the server says, so that a chat opens as it will stay; never seen here, every reply whole until then.
   const [focusOn, setFocusOn] = useState(() => focusReading(browserStorage()));
   const [globalTechDepth, setGlobalTechDepth] = useState<TechDepth>('plain');
+  const [coachingSnapshot, setCoachingSnapshot] = useState<CoachingSnapshot | null>(null);
+  const [dismissedNudges, setDismissedNudges] = useState<Set<CoachingNudgeKind>>(() => readDismissedNudges());
   useEffect(() => {
     let live = true;
     api.getSettings().then(
@@ -1149,6 +1162,20 @@ export function ChatView({
       live = false;
     };
   }, [id]);
+  const doneReplyCount = state.conv?.messages.filter((m) => m.author.kind === 'agent' && m.status === 'done').length ?? 0;
+  useEffect(() => {
+    if (!focusOn || state.running || doneReplyCount === 0) return;
+    let live = true;
+    api
+      .coaching(id)
+      .then((snap) => {
+        if (live) setCoachingSnapshot(snap);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [id, focusOn, state.running, doneReplyCount]);
   // What came in since the user last read this chat to its end in this browser, read as it opens and as
   // the page comes back in front: the note under the header (until dismissed) and the line where they
   // left off (until they send).
@@ -1537,7 +1564,9 @@ export function ChatView({
   const tRef = useRef(t);
   tRef.current = t;
   // A project's chat working in its folder: its team's result is shared with the project, not applied.
-  const projectFolder = chatProjectFolder(state.conv ?? undefined, conversations, groups);
+  // Discovery chats never share or apply worktree changes.
+  const isDiscoveryChat = state.conv?.taskRole === 'discovery';
+  const projectFolder = isDiscoveryChat ? undefined : chatProjectFolder(state.conv ?? undefined, conversations, groups);
   const projectFolderRef = useRef(projectFolder);
   projectFolderRef.current = projectFolder;
 
@@ -1557,7 +1586,7 @@ export function ChatView({
 
   const onApply = useCallback(async (agentId: string): Promise<string | void> => {
     const c = convRef.current;
-    if (!c) return;
+    if (!c || c.taskRole === 'discovery') return;
     try {
       if (agentId === TEAM_WORKTREE && projectFolderRef.current) {
         // Shared as the board's Share is: secrets, check-config drift and failed team checks each ask before override.
@@ -1770,8 +1799,11 @@ export function ChatView({
   const messages = state.conv?.messages;
   const worktrees = state.conv?.worktrees;
   const applyStates = useMemo(
-    () => findApplyStates(messages ?? [], worktrees ?? {}, projectFolder ? TEAM_WORKTREE : undefined),
-    [messages, worktrees, projectFolder],
+    () =>
+      isDiscoveryChat
+        ? new Map<string, ReturnType<typeof findApplyStates> extends Map<string, infer V> ? V : never>()
+        : findApplyStates(messages ?? [], worktrees ?? {}, projectFolder ? TEAM_WORKTREE : undefined),
+    [isDiscoveryChat, messages, worktrees, projectFolder],
   );
   // A string, so that it changes only when a card saves a command: a proposed schedule reads the commands again then.
   const commandsKey = useMemo(() => savedCommandsKey(messages ?? []), [messages]);
@@ -1838,7 +1870,7 @@ export function ChatView({
   }, []);
   const onApplyAnyway = useCallback(async (agentId: string, how: 'force' | 'confirm') => {
     const c = convRef.current;
-    if (!c) return;
+    if (!c || c.taskRole === 'discovery') return;
     if (agentId === TEAM_WORKTREE && projectFolderRef.current) {
       const k = tRef.current.taskGroup;
       let opts: { force?: boolean; skipChecks?: boolean; confirmChecks?: boolean } =
@@ -2089,14 +2121,36 @@ export function ChatView({
   // Focus reading's digest of the round: above the lead member's review when the list ends with it, so the
   // review's whole card comes after it; else after the last message (`digestBefore()`).
   const digestAt = focusOn ? digestBefore(conv.messages) : undefined;
+  const focusNeeds = focusOn ? needsYou({ messages: conv.messages, pause: conv.pause, running }) : [];
+  const activeCoachingNudge = (() => {
+    if (!focusOn || !coachingSnapshot) return null;
+    const userTurnTexts = conv.messages
+      .filter((m) => m.author.kind === 'user')
+      .map((m) => m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join(' '));
+    return selectCoachingNudge({
+      enabled: coachingSnapshot.enabled,
+      running,
+      hasPendingNeed: focusNeeds.length > 0,
+      signals: coachingSnapshot.signals,
+      dismissed: dismissedNudges,
+      conversationUserTurns: userTurnTexts.length,
+      conversationInProject: Boolean(taskGroup),
+      conversationCoherent: isCoherentMultiStepChat(userTurnTexts),
+    });
+  })();
   const focusDigest = focusOn ? (
     <FocusDigest
       convId={id}
       convTitle={conv.title}
-      items={needsYou({ messages: conv.messages, pause: conv.pause, running })}
+      items={focusNeeds}
       digest={roundDigest(conv.messages)}
       running={running}
       leadReview={Boolean(conv.settings.leadReview)}
+      coachingEnabled={Boolean(coachingSnapshot?.enabled)}
+      coachingNudge={activeCoachingNudge}
+      onDismissCoachingNudge={(kind) => setDismissedNudges(dismissCoachingNudge(kind))}
+      onOpenMindsetTour={onOpenMindsetTour}
+      onStartCoachingPlaybook={onStartCoachingPlaybook}
     />
   ) : null;
   const latestPlanId = conv.messages.findLast((m) => m.plan?.status === 'ready')?.id;
@@ -2375,6 +2429,16 @@ export function ChatView({
               <span className="button-label">{t.chat.teamSettings}</span>
             </button>
             <button
+              type="button"
+              className={`ghost small-button head-button office-head-button ${officeOpen ? 'on' : ''}`}
+              aria-pressed={officeOpen}
+              onClick={openFromHead(() => setOfficeOpen((open) => !open))}
+              title={t.office.chatButtonTitle}
+            >
+              <OfficeIcon size={16} />
+              <span className="button-label">{t.office.chatButton}</span>
+            </button>
+            <button
               className={`ghost small-button head-button preview-head-button ${previewShown ? 'on' : ''}`}
               aria-pressed={previewShown}
               disabled={!appPreview && !ready}
@@ -2575,6 +2639,19 @@ export function ChatView({
           </div>
         </div>
       </header>
+
+      {officeOpen && (
+        <Deferred inPage onClose={() => setOfficeOpen(false)}>
+          <ConversationVirtualOffice
+            conv={conv}
+            group={listed?.groupId ? groups?.find((g) => g.id === listed.groupId) : undefined}
+            activeAgentIds={active}
+            waitingApproval={decisions.length > 0 || Boolean(listed?.waiting)}
+            providers={providers}
+            onClose={() => setOfficeOpen(false)}
+          />
+        </Deferred>
+      )}
 
       {/* Neutral, its dot amber, or blue while a card waits for the user (one amber place on the screen). The draft stays. */}
       {!connected && !gone && (
@@ -3209,9 +3286,6 @@ export function ChatView({
             attachFile={attachFile}
           />
         )}
-        <p className="cwd-line muted small" title={cwdsOf(conv.settings).join('\n')}>
-          📁 {cwdsOf(conv.settings).join(' · ')}
-        </p>
       </div>
 
       {diff && <DiffModal title={diff.title} load={diff.load} onClose={() => setDiff(null)} />}

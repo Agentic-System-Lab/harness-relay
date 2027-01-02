@@ -369,6 +369,7 @@ export function attentionHref(item: Pick<AttentionItem, 'kind' | 'ref'>): string
   if (item.kind === 'brief' && item.ref.conversationId) {
     return hashFor({ page: 'chat', id: item.ref.conversationId, brief: true });
   }
+  if (item.kind === 'skill-review') return '#/settings/lead';
   if (item.ref.conversationId) return hashFor({ page: 'chat', id: item.ref.conversationId });
   if (item.ref.groupId) return hashFor({ page: 'task', id: item.ref.groupId });
   return '#/settings/lead';

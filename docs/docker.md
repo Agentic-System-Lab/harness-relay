@@ -116,7 +116,7 @@ The image has no agent CLI: you choose which to install. (For a machine without 
 - **From Settings** (recommended): **Settings → Members**, the CLI's card, **Install <CLI>**. Harness Relay puts it in the data volume (`/data/clis/<cli>`), so it stays across restarts and rebuilds, and can update or roll it back there ([Installing a CLI from Settings](user-guide.md#installing-a-cli-from-settings)).
 - **In the container's shell**: `docker compose exec relay bash`, then `npm install -g <package>` or a maker's installer. These go into the home volume (`/home/node/.npm-global`, `/home/node/.local/bin`), which is on the `PATH`, and stay too.
 
-**Signing in** happens in the container, where no browser opens. Pick the methods that show a link or a code, as from a phone ([Use it from your phone → step 3](remote-access.md#3-open-it-on-your-phone)): Codex's *ChatGPT device code*, not its browser sign-in; Copilot's *GitHub account (device code)*; and Antigravity's link. The CLIs keep their sign-ins in the home volume.
+**Signing in** happens in the container, where no browser opens. Pick the methods that show a link or a code, as from a phone ([Use it from your phone → step 3](remote-access.md#3-open-it-on-your-phone)): Codex's *ChatGPT device code* and Grok's *xAI device code*, not their browser sign-in options; Copilot's *GitHub account (device code)*; and Antigravity's link. The CLIs keep their sign-ins in the home volume.
 
 There is no system keyring in a container:
 

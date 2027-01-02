@@ -151,6 +151,7 @@ export function ShareDialog({ conv, upTo: replyId, chat, onClose }: Props) {
       const page = await sharePage({
         chat: el,
         messages: conv.messages,
+        pause: conv.pause,
         agents: conv.agents,
         providers,
         avatarsEnabled,

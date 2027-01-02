@@ -241,6 +241,20 @@
 .tts-card .segmented {
   flex-wrap: wrap;
   max-width: 100%;
+  min-width: 0;
+}
+
+.tts-card .segmented button {
+  flex: 1 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  white-space: normal;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .tts-card .voice-model-copy {
@@ -364,6 +378,15 @@
   }
 }
 
+@media (max-width: 560px) {
+  .tts-card .voice-models li {
+    flex-wrap: nowrap;
+  }
+  .tts-card .voice-model-copy {
+    flex: none;
+  }
+}
+
 @media (pointer: coarse) {
   .tts-strip-icon-btn {
     min-width: 44px;
@@ -376,6 +399,8 @@
   .tts-card .tts-rate-row button,
   .tts-card .segmented button,
   .tts-card .voice-model-actions button,
+  .tts-card .voice-job-head button,
+  .tts-card .voice-cloud-row .voice-link-btn,
   .tts-card .tts-ref-head button,
   .tts-card .tts-ref-actions button {
     min-width: 44px;

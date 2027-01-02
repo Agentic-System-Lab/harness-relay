@@ -834,3 +834,22 @@ describe('team checks in the briefing', async () => {
     expect(team.find((l) => l.includes('npm test'))).toContain("when the team's result is applied");
   });
 });
+
+describe('discovery workspace briefing', () => {
+  it('tells a discovery lead in a team worktree that its isolated worktree is never shared or applied', () => {
+    const discoveryConv: Conversation = {
+      ...conv,
+      taskRole: 'discovery',
+      settings: { ...conv.settings, permission: 'edit', approvals: 'auto' },
+    };
+    const prompt = buildBriefing(discoveryConv, team[0]!, {
+      kind: 'team',
+      project: true,
+      folders: [{ cwd: '/tmp/wt-disc', userCwd: '/tmp/project', branch: 'relay/disc', base: 'abcdef1234567890' }],
+    });
+    expect(prompt).toContain('requirements-clarification chat');
+    expect(prompt).toContain('never shared with the project or applied');
+    expect(prompt).not.toContain('reaches it when shared');
+    expect(prompt).not.toContain('the user may also apply the team');
+  });
+});

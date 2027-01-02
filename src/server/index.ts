@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { AppPreviews, isPreviewHost } from './appPreviews';
+import { PreviewTlsManager } from './previewTls';
 import { previewObserveTool } from './previewObserve';
 import { previewVerifyTool } from './previewVerify';
 import { memorySearchTool } from './memoryTools';
@@ -119,6 +120,8 @@ import { GitInstall } from './gitInstall';
 import { resolveWebAppDir, serveWebApp } from './web';
 import { NativeSetupService } from './native';
 import { plannerContext } from './planner';
+import { ChannelTunnelService } from './channelTunnel';
+import { WorkspaceOpsService } from './workspaceOps';
 
 // A failure in a background task (a run winding down, a stream write) must not take the server — and
 // every other conversation — down with it.
@@ -183,6 +186,8 @@ const tts = new TtsService(settings);
 const decisionManager = new DecisionModelManager(DATA_DIR);
 const ollama = new OllamaManager(DATA_DIR);
 const meetings = new MeetingService(db, voice, hub);
+const workspaceOps = new WorkspaceOpsService(db, store, secrets);
+const channelTunnel = new ChannelTunnelService();
 // Sends each conversation to AgentsView, when its address is set.
 const agentsView = new AgentsViewSync(() => settings.agentsViewUrl);
 const teams = new TeamsGraph();
@@ -287,6 +292,10 @@ const orchestrator = new Orchestrator(
 // Harness Relay's (the gateway), and the outbox of what they asked to send.
 const outbox = new Outbox(db);
 const gateway = new ToolGateway(DATA_DIR, relayTmpDir(), () => gatewayNode());
+gateway.actionGuard = (toolName, baseTier) => {
+  const res = workspaceOps.evaluateGuard(toolName, baseTier);
+  return res.matchedRule ? { tier: res.tier, label: res.matchedRule.label, reason: res.matchedRule.reason } : { tier: res.tier };
+};
 const browser = new BrowserService({
   dataDir: DATA_DIR,
   // The browser set in Settings, else RELAY_BROWSER's, else one found on this computer.
@@ -296,6 +305,7 @@ const browser = new BrowserService({
     ...relayPorts(),
     ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
     ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+    ...(channelTunnel.activeIngressPort() ? [channelTunnel.activeIngressPort()!] : []),
     ...(getWslHostBridge()?.activeForwarderPorts() ?? []),
   ],
   own: () => localAddresses(),
@@ -429,6 +439,7 @@ orchestrator.interactiveDeps = {
   askpass: (ask) => gateway.askpassGrant(ask) ?? (gateway.unavailable() === 'no-node' ? 'no-node' : 'off'),
 };
 orchestrator.outbox = outbox;
+orchestrator.workspaceOps = workspaceOps;
 orchestrator.reconcileOutbox();
 settings.tools.browserStatus = () => {
   const using = findBrowser({ configured: settings.tools.browserPath() ?? CONFIG.browser });
@@ -448,6 +459,7 @@ settings.tools.localChromeRelayPorts = () => [
   ...relayPorts(),
   ...(gateway.httpPort() ? [gateway.httpPort()!] : []),
   ...(costProxy?.listeningPort() ? [costProxy.listeningPort()!] : []),
+  ...(channelTunnel.activeIngressPort() ? [channelTunnel.activeIngressPort()!] : []),
   ...(getWslHostBridge()?.activeForwarderPorts() ?? []),
 ];
 // Available while it listens (over HTTP no Node.js is needed); without a Node.js, the CLIs that start its
@@ -554,6 +566,7 @@ orchestrator.onCommandOnly = (ev) => {
 };
 providers.onAuthCleared = (provider, account) => orchestrator.clearAuthExpired(provider, account, 'signed_in');
 orchestrator.suggestions.start();
+orchestrator.experience.start();
 // A conversation's event (a run starting or ending, a message): the watcher and the inbox read the states again.
 // Pure streaming text deltas cannot change sidebar alert or inbox state; ignoring them avoids waking both 1.5s pollers on every token.
 hub.subscribeAll((_convId, e) => {
@@ -695,8 +708,26 @@ if (parent) {
   });
 }
 const publisher = new AppPublisher(settings.publish, { owner: previewOwner });
+const previewTls = new PreviewTlsManager(db, settings, previews, {
+  secrets,
+  tailscale: {
+    status: () => {
+      const bin = findTailscale(process.env);
+      return bin ? new Tailscale(bin, process.env).status() : Promise.resolve({ running: false });
+    },
+    serveStatus: () => {
+      const bin = findTailscale(process.env);
+      return bin ? new Tailscale(bin, process.env).serveStatus() : Promise.resolve(undefined);
+    },
+    share: (p, https) => {
+      const bin = findTailscale(process.env);
+      return bin ? new Tailscale(bin, process.env).share(p, https) : Promise.resolve({ kind: 'failed', output: 'Tailscale not installed' });
+    },
+  },
+});
 const app = createApp({
   previews,
+  previewTls,
   publisher,
   teams,
   outlookPs,
@@ -714,6 +745,8 @@ const app = createApp({
   ollama,
   meetings,
   proactive,
+  ops: workspaceOps,
+  channelTunnel,
   clis,
   sandboxSetup,
   gitInstall,
@@ -766,7 +799,10 @@ const webResolved = resolveWebAppDir();
 if (webResolved.fellBackFromEnv) {
   console.warn(`[server] RELAY_WEB_DIR (${webResolved.envDir}) has no index.html; serving bundled web UI from ${webResolved.dir} instead.`);
 }
-const built = serveWebApp(app, webResolved.dir);
+const built = serveWebApp(app, webResolved.dir, () => {
+  const domain = settings.previewDomain(CONFIG.previewDomain);
+  return { domain, port: previewTls.activeHttpsPort(domain) };
+});
 if (!built) {
   if (!isDevRun()) {
     console.error(`[server] Web UI is not built (checked ${webResolved.dir}; RELAY_WEB_DIR=${process.env.RELAY_WEB_DIR ?? '(unset)'}).`);
@@ -891,6 +927,12 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
   inbox.start();
   // Reconnect a previously configured managed ollaya decision model in the background.
   void decisionManager.restore(settings);
+  // Restore built-in Tailscale-only preview HTTPS listener if DuckDNS/Cloudflare auto-TLS is configured.
+  void previewTls.startIfConfigured(CONFIG.previewDomain);
+  // Warm provider status cache on boot so Home and first-run spotlight know member readiness without a cold wait.
+  // E2E servers (`e2e/support/relay.ts`) configure `missingClis` via API right after listening, so they opt out
+  // with `RELAY_WARM_PROVIDERS=off` to avoid probing unrequested CLIs or adopting a lead before setup finishes.
+  if (process.env.RELAY_WARM_PROVIDERS !== 'off') void providers.statusAll().catch(() => undefined);
   // Reconnect or restart a managed local Ollama daemon if local Ollama models were connected.
   // In WSL2 desktop mode, briefly wait for the Windows loopback bridge so a Windows Ollama daemon
   // on 127.0.0.1:11434 is discovered on cold startup.
@@ -902,7 +944,7 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
 // A preview app's WebSockets (see `AppPreviews.upgrade`); no other route of this server upgrades.
 (server as import('node:http').Server).on('upgrade', (request, socket, head) => {
   const where = (request.headers.host ?? '').toLowerCase();
-  if (!isPreviewHost(where, CONFIG.previewDomain)) return socket.destroy();
+  if (!isPreviewHost(where, settings.previewDomain(CONFIG.previewDomain))) return socket.destroy();
   const peer = request.socket.remoteAddress;
   // On this computer, unless something in between forwarded it (as the app's middleware decides).
   const local =
@@ -959,7 +1001,9 @@ async function shutdown(code = 0): Promise<void> {
   ollama.stop();
   // Installs under way stop; each cleans up after itself (on Windows, the user's PATH put back).
   const installsStopped = Promise.all([
+    channelTunnel.stop(),
     previews.close(),
+    previewTls.stop(),
     publisher.close(),
     clis.shutdown(),
     sandboxSetup.shutdown(),

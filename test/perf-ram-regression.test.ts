@@ -13,6 +13,7 @@ import {
   EMBEDDING_MODEL,
   SEGMENTATION_MODEL,
   SHERPA_BUILDS,
+  SHERPA_TAG,
 } from '../src/server/diarization';
 import { Hub } from '../src/server/hub';
 import { LlmCostProxy, parseSseUsageLine } from '../src/server/llmCostProxy';
@@ -465,7 +466,7 @@ describe('performance and RAM regression suite', () => {
       settings.setVoice({ diarization: true });
       const dDir = join(dir, 'diarize');
       const build = SHERPA_BUILDS['darwin-arm64']!;
-      const binPath = join(dDir, 'engine', 'v2.0.3', build.bin);
+      const binPath = join(dDir, 'engine', SHERPA_TAG, build.bin);
       mkdirSync(join(dDir, 'models'), { recursive: true });
       mkdirSync(dirname(binPath), { recursive: true });
       writeFileSync(binPath, '#!/bin/sh\n');

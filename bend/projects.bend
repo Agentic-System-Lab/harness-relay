@@ -2118,6 +2118,7 @@ type AttentionRouteKind is Data:
   AttnLedgerReview{}
   AttnAdjustments{}
   AttnBrief{}
+  AttnSkillReview{}
   AttnOther{}
 
 type AttentionTarget is Data:
@@ -2126,6 +2127,7 @@ type AttentionTarget is Data:
   TargetPending{}
   TargetAdjustments{}
   TargetBrief{}
+  TargetLeadDistill{}
   TargetChat{}
   TargetProject{}
   TargetLeadSettings{}
@@ -2149,6 +2151,8 @@ def attention_target(
       TargetAdjustments{}
     case AttnBrief{} _ True{} _:
       TargetBrief{}
+    case AttnSkillReview{} _ _ _:
+      TargetLeadDistill{}
     case _ _ True{} _:
       TargetChat{}
     case _ True{} False{} _:
@@ -2712,3 +2716,99 @@ def ask_relay_dispatches(user_confirmed: Bool, target_linked: Bool, has_message:
       True{}
     case _ _ _:
       False{}
+
+# Mirrors `discoveryPermissionLevel()` in `src/shared/projectDiscovery.ts`:
+# A project requirements-clarification (`discovery`) chat defaults to Approve-for-me (`LevelAuto`:
+# Edit + lead-reviewed approvals in an isolated project worktree), falls back to `LevelReadOnly`
+# whenever edit mode is refused on the workspace folders (`edit_refused == True`), never exceeds
+# the project's configured permission level, and caps `LevelFull` at `LevelAuto`.
+type ProjectPermChoice is Data:
+  ProjectPermUnset{}
+  ProjectPermSet{level: P.PermissionLevel}
+
+def discovery_permission_level(
+  project_perm: ProjectPermChoice,
+  edit_refused: Bool
+) -> P.PermissionLevel:
+  match project_perm edit_refused:
+    case _ True{}:
+      P.LevelReadOnly{}
+    case ProjectPermUnset{} False{}:
+      P.LevelAuto{}
+    case ProjectPermSet{P.LevelReadOnly{}} False{}:
+      P.LevelReadOnly{}
+    case ProjectPermSet{P.LevelEdit{}} False{}:
+      P.LevelEdit{}
+    case ProjectPermSet{P.LevelAuto{}} False{}:
+      P.LevelAuto{}
+    case ProjectPermSet{P.LevelFull{}} False{}:
+      P.LevelAuto{}
+
+def perm_level_le(a: P.PermissionLevel, b: P.PermissionLevel) -> Bool:
+  match a b:
+    case P.LevelReadOnly{} _:
+      True{}
+    case P.LevelEdit{} P.LevelReadOnly{}:
+      False{}
+    case P.LevelEdit{} _:
+      True{}
+    case P.LevelAuto{} P.LevelReadOnly{}:
+      False{}
+    case P.LevelAuto{} P.LevelEdit{}:
+      False{}
+    case P.LevelAuto{} _:
+      True{}
+    case P.LevelFull{} P.LevelFull{}:
+      True{}
+    case P.LevelFull{} _:
+      False{}
+
+# Mirrors `projectChatSharesWork()` in `src/shared/projectDiscovery.ts` and `sharesWithProject()`
+# in `src/server/taskGroups.ts`: requirements-clarification (`discovery`) chats NEVER share
+# worktree changes into the project folder, even when running with Edit / Approve-for-me permission.
+def project_chat_shares_work(
+  is_discovery: Bool,
+  has_project_folder: Bool,
+  effective_perm: P.Permission
+) -> Bool:
+  match is_discovery has_project_folder effective_perm:
+    case False{} True{} P.Edit{}:
+      True{}
+    case False{} True{} P.Full{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `chatRequiresOwnWorktree()` in `src/shared/projectDiscovery.ts` and `Orchestrator` `ownWorktree`:
+# A writable discovery chat ALWAYS runs in its own isolated team worktree (even in a folderless project
+# whose `cwd` is `defaultCwd`), never writing directly to the user's working directory.
+def chat_requires_own_worktree(
+  is_suggestion: Bool,
+  has_project_folder: Bool,
+  is_discovery: Bool
+) -> Bool:
+  match is_suggestion has_project_folder is_discovery:
+    case True{} _ _:
+      True{}
+    case _ True{} _:
+      True{}
+    case _ _ True{}:
+      True{}
+    case False{} False{} False{}:
+      False{}
+
+# Mirrors `chatAllowsApplyWork()` in `src/shared/projectDiscovery.ts` and `Orchestrator.applyAgentWork()`:
+# Discovery chats NEVER apply worktree edits directly (neither team nor per-agent worktrees, foldered or
+# folderless), and project-folder team worktrees reach the project folder only through `shareWork()`.
+def chat_allows_apply_work(
+  is_discovery: Bool,
+  is_team_worktree: Bool,
+  has_project_folder: Bool
+) -> Bool:
+  match is_discovery is_team_worktree has_project_folder:
+    case True{} _ _:
+      False{}
+    case False{} True{} True{}:
+      False{}
+    case False{} _ _:
+      True{}

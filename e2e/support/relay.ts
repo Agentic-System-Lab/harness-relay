@@ -389,10 +389,13 @@ async function startRelayOnce(o: StartOptions): Promise<RelayServer> {
     RELAY_FOCUS_READING: 'off',
     RELAY_LONG_TERM_MEMORY: 'off',
     RELAY_SUGGESTIONS: 'off',
+    RELAY_EXPERIENCE_DISTILLATION: 'off',
     RELAY_BACKGROUND_JOBS: 'off',
     RELAY_PROACTIVE_NATIVE: 'off',
     RELAY_WORKSPACE_INDEX: 'off',
     RELAY_COST_PROXY: 'off',
+    // Wait until startRelay() configures `missingClis` below before probing CLIs or adopting the first lead.
+    RELAY_WARM_PROVIDERS: 'off',
     ...homes,
     GIT_AUTHOR_NAME: 'Relay E2E',
     GIT_AUTHOR_EMAIL: 'e2e@example.com',

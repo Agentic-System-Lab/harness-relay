@@ -122,6 +122,25 @@
 .handoff-code-text .d-hunk {
   color: var(--muted);
 }
+/* Settings → Advanced → Secrets and commands: cap the folders list height so many folders,
+   secrets, or fixed commands scroll vertically inside the card without stretching the page. */
+.handoff-folders-scroll {
+  max-height: min(360px, 50dvh);
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
+  padding: 2px 2px 2px 0;
+}
+.handoff-folders-scroll > .handoff-folder:last-child {
+  margin-bottom: 0;
+}
+.handoff-folder {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+.handoff-folder legend {
+  max-width: 100%;
+}
 .handoff-folder legend code {
   overflow-wrap: anywhere;
 }
@@ -141,16 +160,41 @@
   gap: 4px;
   min-width: 0;
 }
+.handoff-setting-row > .muted {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.handoff-setting-row .input-row input {
+  min-width: 0;
+  flex: 1 1 140px;
+}
 .handoff-setting-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
+.handoff-setting-head code,
+.handoff-setting-head strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .handoff-setting-actions {
   display: flex;
   gap: 6px;
   margin-left: auto;
+}
+@media (max-width: 600px) {
+  .handoff-folders-scroll {
+    max-height: min(300px, 50dvh);
+  }
+}
+@media (pointer: coarse) {
+  .handoff-setting-actions .small-button,
+  .handoff-setting-row .input-row .small-button,
+  .handoff-setting-row .input-row input {
+    min-height: 44px;
+  }
 }
 /* An interactive command's card: where it runs, its output, the line typed into it. */
 .handoff-card.handoff-interactive-dismissed {

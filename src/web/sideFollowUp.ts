@@ -445,3 +445,63 @@ export function cssPlacementValid(mount: ComponentMount, sheet: StylesheetLoad):
 export function styledBeforeFirstClick(mount: ComponentMount, sheet: StylesheetLoad): boolean {
   return mount === 'lazy' || stylesheetLoaded(sheet, false);
 }
+
+export type SettingsScrollCard = 'handoffs' | 'shares';
+
+export interface ScrollBoxSpec {
+  hasMaxHeight: boolean;
+  yAuto: boolean;
+  declaredX: OverflowXPolicy;
+  headerOutsideScroll: boolean;
+}
+
+/** Canonical bounded-height scroll box policy for Settings → Advanced list cards. Mirrors `bend/ui_layout.bend`. */
+export function settingsCardScrollPolicy(_card: SettingsScrollCard, _compact: boolean): ScrollBoxSpec {
+  return {
+    hasMaxHeight: true,
+    yAuto: true,
+    declaredX: 'hidden',
+    headerOutsideScroll: true,
+  };
+}
+
+/** Whether a Settings → Advanced scroll box upholds bounded vertical scrolling with no horizontal overflow. Mirrors `bend/ui_layout.bend`. */
+export function settingsScrollBoxValid(spec: ScrollBoxSpec): boolean {
+  return (
+    spec.hasMaxHeight && spec.yAuto && spec.headerOutsideScroll && scrollPaneHorizontalLocked('vertical-only', spec.yAuto, spec.declaredX)
+  );
+}
+
+/** Whether a Settings → Advanced card scrolls vertically: only when populated, overflowing, and backed by a valid bounded scroll box. Mirrors `bend/ui_layout.bend`. */
+export function settingsCardScrollsWhenOverflow(hasItems: boolean, contentExceedsCap: boolean, spec: ScrollBoxSpec): boolean {
+  return hasItems && contentExceedsCap && settingsScrollBoxValid(spec);
+}
+
+export type DropdownPickerKind = 'cli' | 'voice-language' | 'memory-scope';
+export type ViewportClass = 'narrow-phone' | 'phone' | 'tablet' | 'desktop';
+export type PickerControlKind = 'native-select' | 'horizontal-segmented';
+
+export interface PickerSpec {
+  control: PickerControlKind;
+  horizontalScroll: boolean;
+  touchHeight44: boolean;
+  preservesPausedGuard: boolean;
+}
+
+/** Canonical uniform dropdown-picker policy across every viewport size and pointer kind. Mirrors `bend/ui_layout.bend`. */
+export function dropdownPickerPolicy(_picker: DropdownPickerKind, _viewport: ViewportClass, pointer: PointerKind): PickerSpec {
+  return {
+    control: 'native-select',
+    horizontalScroll: false,
+    touchHeight44: pointer === 'coarse',
+    preservesPausedGuard: true,
+  };
+}
+
+/** Whether a picker implementation upholds the uniform dropdown, zero-horizontal-scroll, 44px coarse touch, and paused-guard contract. Mirrors `bend/ui_layout.bend`. */
+export function dropdownPickerValid(pointer: PointerKind, spec: PickerSpec): boolean {
+  if (spec.control !== 'native-select') return false;
+  if (spec.horizontalScroll) return false;
+  if (pointer === 'coarse' && !spec.touchHeight44) return false;
+  return spec.preservesPausedGuard;
+}

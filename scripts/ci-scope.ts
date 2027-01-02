@@ -169,6 +169,7 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     'scripts/e2e-budget.ts',
     'scripts/cli-check.ts',
     'scripts/cli-check/**',
+    'eval/**',
     // The READMEs' contributors.
     'scripts/contributors.ts',
     '.github/contributors.json',
@@ -233,6 +234,7 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     'e2e/live/**',
     'playwright.live.config.ts',
     'vitest.config.ts',
+    'eval/**',
     'scripts/**',
     '!scripts/sandbox-check.ts',
     '!scripts/e2e-budget.ts',

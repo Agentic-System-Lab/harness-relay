@@ -2471,6 +2471,42 @@ describe('accounts', () => {
     ]);
   });
 
+  it('lists browser sign-in first and device-code sign-in second for Codex and Grok over HTTP', async () => {
+    const { read, call, providers } = accountsApp();
+    expect((await (await read('/api/providers/codex/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual([
+      'browser',
+      'device',
+    ]);
+    expect((await (await read('/api/providers/grok/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual(['oauth', 'device']);
+    expect((await (await read('/api/providers/claude/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual([
+      'claudeai',
+      'console',
+    ]);
+    expect((await (await read('/api/providers/antigravity/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual(['google']);
+    expect((await (await read('/api/providers/copilot/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual(['device']);
+    expect((await (await read('/api/providers/muse/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual(['meta']);
+    expect(await (await read('/api/providers/opencode/login-methods')).json()).toEqual([]);
+
+    const start = vi.spyOn(providers, 'startLogin').mockImplementation((p, method, account = '') => ({
+      id: 'l-order',
+      provider: p,
+      account,
+      method: method ?? providers.loginMethods(p)[0]?.id ?? '',
+      state: 'running',
+      startedAt: 1,
+      output: '',
+      urls: [],
+      codes: [],
+      wantsInput: false,
+    }));
+    const codexDefault = await call('POST', '/api/providers/codex/login', {});
+    expect(await codexDefault.json()).toMatchObject({ provider: 'codex', method: 'browser' });
+    const grokDefault = await call('POST', '/api/providers/grok/login', {});
+    expect(await grokDefault.json()).toMatchObject({ provider: 'grok', method: 'oauth' });
+    expect(start).toHaveBeenCalledWith('codex', undefined, '');
+    expect(start).toHaveBeenCalledWith('grok', undefined, '');
+  });
+
   it('signs each account in and out on its own, and refuses accounts the CLI does not have', async () => {
     const { call, read, providers, logout } = accountsApp();
     const id = ((await (await call('POST', '/api/settings/providers/claude/accounts', { label: 'Work' })).json()) as { id: string }).id;
@@ -3092,7 +3128,7 @@ describe('a team design waiting for confirmation', () => {
     runners.claude = {
       provider: 'claude',
       async run(o) {
-        if (o.systemPrompt === REVISER_BRIEFING) {
+        if (o.systemPrompt === REVISER_BRIEFING || o.systemPrompt?.startsWith(`${REVISER_BRIEFING}\n\n`)) {
           const team = {
             agents: [
               { name: 'Alice', provider: 'claude' },

@@ -81,7 +81,7 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
     await expect(panel).toBeVisible();
     await expect(page.locator('.main > .app-preview-resize')).toBeVisible();
     await expect(panel).toContainText('Read-only');
-    await expect(panel.locator('.lead-ask-starter')).toHaveCount(4);
+    await expect(panel.locator('.lead-ask-starter')).toHaveCount(5);
     await expect(panel.locator('.mic-button')).toBeVisible();
 
     // Ask with e2e:askbadroute to verify server strips hallucinated / disallowed routes.
@@ -176,10 +176,11 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
     await expect(panel).toBeVisible();
     await expect(panel.locator('.lead-ask-route-item.gone')).toContainText('No longer available');
 
-    // Clear resets the persisted Q&A session cleanly and restores the 4 starter prompts.
-    await panel.locator('.lead-ask-clear').click();
+    // Deleting the only question thread removes it cleanly and restores the 5 starter prompts.
+    page.once('dialog', (d) => d.accept());
+    await panel.locator('.lead-ask-delete-btn').click();
     await expect(panel.locator('.side-follow-up-msg')).toHaveCount(0);
-    await expect(panel.locator('.lead-ask-starter')).toHaveCount(4);
+    await expect(panel.locator('.lead-ask-starter')).toHaveCount(5);
   });
 
   test('runs in the background after closing the panel, shows running & new-reply indicators on buttons, and notifies in Inbox', async ({
@@ -198,7 +199,7 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
     const input = panel.locator('.side-follow-up-composer textarea');
     await input.fill('Check background status e2e:slowask=2');
     await panel.locator('.side-follow-up-send').click();
-    await expect(panel.locator('.project-ask-typing')).toBeVisible();
+    await expect(panel.locator('.typing')).toBeVisible();
 
     await panel.locator('.side-follow-up-head .relay-dialog-close').click();
     await expect(panel).toBeHidden();
@@ -268,9 +269,9 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
     // Stop cancels an in-flight slow request cleanly and marks the reply stopped.
     await input.fill('Hold on e2e:slowask=10');
     await panel.locator('.side-follow-up-send').click();
-    await expect(panel.locator('.project-ask-typing')).toBeVisible();
+    await expect(panel.locator('.typing')).toBeVisible();
     await panel.locator('.side-follow-up-send.danger').click();
-    await expect(panel.locator('.project-ask-typing')).toBeHidden();
+    await expect(panel.locator('.typing')).toBeHidden();
     await expect(panel.locator('.side-follow-up-msg.agent').nth(1)).toContainText('Stopped');
 
     // Error shows inline error inside the agent message cleanly.
@@ -369,16 +370,25 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
       await expect(panel).toBeVisible();
       await expect(panel).toContainText(lang === 'zh-TW' ? '唯讀' : 'Read-only');
 
-      // Wait for the persisted thread snapshot to load before checking whether to clear prior history.
-      await expect(panel.locator('.lead-ask-starter, .lead-ask-clear').first()).toBeVisible();
-      const clearBtn = panel.locator('.lead-ask-clear');
-      if (await clearBtn.isVisible()) {
-        await clearBtn.click();
-        await expect(panel.locator('.lead-ask-starter').first()).toBeVisible();
+      // Wait for the persisted thread snapshot to load; create 2 threads on the first pass so the multi-question
+      // history switcher bar, + New question button, and Delete button are all verified across every viewport.
+      await expect(panel.locator('.lead-ask-starter, .lead-ask-delete-btn').first()).toBeVisible();
+      if ((await panel.locator('.lead-ask-history-pill').count()) < 2) {
+        if (await panel.locator('.lead-ask-delete-btn').isVisible()) {
+          await panel.locator('.lead-ask-new-btn').click();
+          await expect(panel.locator('.lead-ask-starter').first()).toBeVisible();
+        } else {
+          await panel.locator('.lead-ask-starter').first().click();
+          await expect(panel.locator('.lead-ask-route-card').first()).toBeVisible({ timeout: TURN_MS });
+          await expect(panel.locator('.side-follow-up-msg-foot').first()).toBeVisible({ timeout: TURN_MS });
+          await panel.locator('.lead-ask-new-btn').click();
+          await expect(panel.locator('.lead-ask-starter').nth(1)).toBeVisible();
+        }
+        await panel.locator('.lead-ask-starter').nth(1).click();
+        await expect(panel.locator('.side-follow-up-msg-foot').first()).toBeVisible({ timeout: TURN_MS });
       }
-      await panel.locator('.lead-ask-starter').first().click();
-      await expect(panel.locator('.lead-ask-route-card').first()).toBeVisible({ timeout: TURN_MS });
-      await expect(panel.locator('.side-follow-up-msg-foot').first()).toBeVisible({ timeout: TURN_MS });
+      await expect(panel.locator('.lead-ask-history')).toBeVisible();
+      await expect(panel.locator('.lead-ask-history-pill')).toHaveCount(2);
 
       for (const vp of [
         { width: 1280, height: 800 },
@@ -505,9 +515,10 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
       // Dropped turn 2 attachment is now gone (404).
       await expect(panel.locator('.side-follow-up-msg.user')).toHaveCount(1);
 
-      // 6. Clear removes all messages and uploaded attachments from disk (previous URL returns 404).
-      await panel.locator('.lead-ask-clear').click();
-      await expect(panel.locator('.lead-ask-starter')).toHaveCount(4);
+      // 6. Deleting the thread removes its messages and uploaded attachments from disk (previous URL returns 404).
+      page.once('dialog', (d) => d.accept());
+      await panel.locator('.lead-ask-delete-btn').click();
+      await expect(panel.locator('.lead-ask-starter')).toHaveCount(5);
       const goneRes = await page.request.get(`${relay.base}${fileHref}`);
       expect(goneRes.status()).toBe(404);
     } finally {
@@ -558,13 +569,116 @@ test.describe('Ask the Lead Member (side follow-up panel, background execution, 
     await expect(secondAgent.locator('.msg-error')).toHaveCount(0);
     await expect(panel.locator('.side-follow-up-msg.user').nth(1)).toContainText('Break once');
   });
+
+  test('supports multiple independent questions (+ New question, history pill switcher, concurrent runs, background unread dot, and deleting idle or streaming questions)', async ({
+    page,
+    relay,
+  }) => {
+    await seedRichWorkspace(relay);
+    await page.goto(relay.base);
+
+    const askBtn = page.locator('.sidebar-actions .sidebar-action-lead');
+    await askBtn.click();
+    const panel = page.locator('.lead-ask-panel.side-follow-up-panel');
+    await expect(panel).toBeVisible();
+
+    const input = panel.locator('.side-follow-up-composer textarea');
+
+    // 1. Ask Question 1 -> single thread hides history pill bar and shows + New question & Delete buttons.
+    await input.fill('First topic about Q3 Launch e2e:asknoroute');
+    await panel.locator('.side-follow-up-send').click();
+    await expect(panel.locator('.side-follow-up-msg.agent').first().locator('.side-follow-up-msg-foot')).toBeVisible({
+      timeout: TURN_MS,
+    });
+    await expect(panel.locator('.lead-ask-new-btn')).toBeVisible();
+    await expect(panel.locator('.lead-ask-delete-btn')).toBeVisible();
+    await expect(panel.locator('.lead-ask-history')).toHaveCount(0);
+
+    // 2. Click + New question -> opens fresh welcome mode with 5 starters, shows history bar with Question 1 pill, hides Delete.
+    await panel.locator('.lead-ask-new-btn').click();
+    await expect(panel.locator('.lead-ask-starter')).toHaveCount(5);
+    await expect(panel.locator('.lead-ask-delete-btn')).toHaveCount(0);
+    await expect(panel.locator('.lead-ask-history')).toBeVisible();
+    await expect(panel.locator('.lead-ask-history-pill')).toHaveCount(1);
+    await expect(panel.locator('.lead-ask-history-pill').first()).toContainText('First topic about Q3 Launch');
+
+    // 3. Start a slow Question 2 -> 2 pills appear; switch back to Question 1 while Question 2 streams in background.
+    await input.fill('Second slow topic e2e:slowask=4');
+    await panel.locator('.side-follow-up-send').click();
+    await expect(panel.locator('.typing')).toBeVisible();
+    await expect(panel.locator('.lead-ask-history-pill')).toHaveCount(2);
+
+    const pillQ2 = panel.locator('.lead-ask-history-pill').filter({ hasText: 'Second slow topic' });
+    const pillQ1 = panel.locator('.lead-ask-history-pill').filter({ hasText: 'First topic about Q3 Launch' });
+    await expect(pillQ2).toHaveAttribute('aria-current', 'true');
+    await expect(pillQ2.locator('.logo-spinner')).toBeVisible();
+
+    // Switch to Question 1 while Question 2 streams -> Question 1 renders cleanly and accepts a concurrent follow-up!
+    await pillQ1.click();
+    await expect(pillQ1).toHaveAttribute('aria-current', 'true');
+    await expect(panel.locator('.side-follow-up-msg.user').first()).toContainText('First topic about Q3 Launch');
+    await expect(pillQ2.locator('.logo-spinner')).toBeVisible();
+
+    await input.fill('Concurrent follow-up on topic 1 e2e:asknoroute');
+    await panel.locator('.side-follow-up-send').click();
+    await expect(panel.locator('.side-follow-up-msg.agent').nth(1)).toContainText('built on 1 prior Q&A turn(s)', {
+      timeout: TURN_MS,
+    });
+    await expect(pillQ1.locator('.lead-ask-pill-turns')).toContainText('2');
+
+    // 4. When Question 2 finishes in the background, its pill gets the unread dot; clicking it clears unread and shows Question 2.
+    await expect(pillQ2.locator('.lead-ask-pill-dot.unread')).toBeVisible({ timeout: TURN_MS });
+    await pillQ2.click();
+    await expect(pillQ2).toHaveAttribute('aria-current', 'true');
+    await expect(pillQ2.locator('.lead-ask-pill-dot.unread')).toHaveCount(0);
+    await expect(panel.locator('.side-follow-up-msg.user').first()).toContainText('Second slow topic');
+    await expect(panel.locator('.side-follow-up-msg.agent').first()).toContainText('Workspace Overview');
+
+    // 5. Reload preserves both threads and history switcher pills.
+    await page.reload();
+    await askBtn.click();
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.lead-ask-history-pill')).toHaveCount(2);
+
+    // 6. Cancel confirm dialog keeps thread; Accept deletes Question 2, switches to Question 1, and hides history bar (1 left).
+    await pillQ2.click();
+    await expect(pillQ2).toHaveAttribute('aria-current', 'true');
+    page.once('dialog', (d) => d.dismiss());
+    await panel.locator('.lead-ask-delete-btn').click();
+    await expect(panel.locator('.lead-ask-history-pill')).toHaveCount(2);
+
+    page.once('dialog', (d) => d.accept());
+    await panel.locator('.lead-ask-delete-btn').click();
+    await expect(panel.locator('.lead-ask-history')).toHaveCount(0);
+    await expect(panel.locator('.side-follow-up-msg.user').first()).toContainText('First topic about Q3 Launch');
+
+    // 7. Deleting an actively streaming Question 3 aborts it cleanly without reappearing.
+    await panel.locator('.lead-ask-new-btn').click();
+    await input.fill('Streaming delete target e2e:slowask=10');
+    await panel.locator('.side-follow-up-send').click();
+    await expect(panel.locator('.typing')).toBeVisible();
+    await expect(panel.locator('.lead-ask-delete-btn')).toBeEnabled();
+    page.once('dialog', (d) => d.accept());
+    await panel.locator('.lead-ask-delete-btn').click();
+    await expect(panel.locator('.lead-ask-history')).toHaveCount(0);
+    await expect(panel.locator('.side-follow-up-msg.user').first()).toContainText('First topic about Q3 Launch');
+
+    // 8. Deleting the last remaining thread returns to blank welcome state and persists empty across reload.
+    page.once('dialog', (d) => d.accept());
+    await panel.locator('.lead-ask-delete-btn').click();
+    await expect(panel.locator('.lead-ask-starter')).toHaveCount(5);
+    await page.reload();
+    await askBtn.click();
+    await expect(panel.locator('.lead-ask-starter')).toHaveCount(5);
+    await expect(panel.locator('.lead-ask-history')).toHaveCount(0);
+  });
 });
 
 test.describe('Ask the Lead Member — touch targets (mobile)', () => {
   const { defaultBrowserType: _unused, ...pixel7 } = devices['Pixel 7'];
   test.use(pixel7);
 
-  test('keeps sidebar trigger, starters, attach, voice mic, submit, and route cards at >= 44px touch height and closes overlay on route tap', async ({
+  test('keeps sidebar trigger, starters, history pills, attach, voice mic, submit, and route cards at >= 44px touch height and closes overlay on route tap', async ({
     page,
     relay,
   }) => {
@@ -597,27 +711,48 @@ test.describe('Ask the Lead Member — touch targets (mobile)', () => {
       const btns = [...panelEl.querySelectorAll<HTMLElement>('.side-follow-up-head-actions > button')].map((b) => {
         const rect = b.getBoundingClientRect();
         const after = getComputedStyle(b, '::after');
+        const left = parseFloat(after.left) || 0;
+        const right = parseFloat(after.right) || 0;
+        const afterWidth = parseFloat(after.width) || rect.width - left - right;
         return {
           height: rect.height,
           width: rect.width,
+          reachWidth: Math.max(rect.width, afterWidth),
+          reachLeft: rect.left + Math.min(0, left),
+          reachRight: rect.right - Math.min(0, right),
           afterHeight: parseFloat(after.height) || 0,
         };
       });
+      let overlaps = 0;
+      for (let i = 0; i + 1 < btns.length; i++) {
+        if (btns[i]!.reachRight > btns[i + 1]!.reachLeft + 0.5) overlaps++;
+      }
       return {
         doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         messages: msgs.scrollWidth - msgs.clientWidth,
         messagesOverflowX: getComputedStyle(msgs).overflowX,
         btns,
+        overlaps,
       };
     });
     expect(overflow.doc).toBeLessThanOrEqual(1);
     expect(overflow.messages).toBeLessThanOrEqual(1);
     expect(overflow.messagesOverflowX).toBe('hidden');
+    expect(overflow.btns).toHaveLength(3);
+    expect(overflow.overlaps).toBe(0);
     for (const b of overflow.btns) {
       expect(b.height).toBeLessThanOrEqual(30);
-      expect(b.width).toBeGreaterThanOrEqual(44);
+      expect(b.reachWidth).toBeGreaterThanOrEqual(44);
       expect(b.afterHeight).toBeGreaterThanOrEqual(44);
     }
+
+    // Tap + New question -> history pill bar appears with >= 44px touch height; tap pill to return to thread.
+    await panel.locator('.lead-ask-new-btn').click();
+    const historyPill = panel.locator('.lead-ask-history-pill').first();
+    await expect(historyPill).toBeVisible();
+    expect((await historyPill.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await historyPill.click();
+    await expect(routeCard).toBeVisible();
 
     // A failed follow-up shows a >= 44px touch Retry button that recovers on tap.
     await panel.locator('.side-follow-up-composer textarea').fill('Mobile retry check e2e:askfail=once');

@@ -48,6 +48,7 @@ import {
   attachmentLabel,
 } from '../shared/types';
 import { DESIGN_CLARIFY_QUESTIONS_MAX } from '../shared/designClarify';
+import { distilledSkillMatchesCwds } from '../shared/experience';
 import { MAX_PLAN_RECOMMENDATIONS, canAttachOnDemandTool, canProposeRecommendation, recommendedToolById } from '../shared/recommendedTools';
 import { unknownMentions } from '../shared/mentions';
 import { roundUsd } from '../shared/budget';
@@ -55,6 +56,7 @@ import { uiPlainText } from '../shared/ui';
 import { dataAttr, dataBody, dataLine } from './gateway';
 import { CONFIG } from './config';
 import { currentLang, t } from './i18n';
+import { normalizeMemoryCwds, normalizeMemoryPath } from './memoryScope';
 import { probeCompleteness, type NativeProblem } from './native';
 import { guideMark, guidesForLead, resolveRoleGuide, roleGuidesForLead, unlistedFamily } from './roleGuides';
 import { validateAgents } from './validate';
@@ -186,10 +188,12 @@ export function cliToolsForLead(setup: Pick<NativeSetup, 'skills' | 'mcpServers'
   };
 }
 
-/** The tool library's items members can be given, as the lead names them (unusable skills and unsigned-in OAuth apps are left out). */
+/** The tool library's items members can be given, as the lead names them (unusable skills, out-of-scope project skills, and unsigned-in OAuth apps are left out). */
 export function libraryForLead(
   view: Pick<ToolLibraryView, 'mcpServers' | 'skills' | 'memory'> & Partial<Pick<ToolLibraryView, 'relayTools' | 'gateway'>>,
+  convCwds?: readonly string[],
 ): LibraryItem[] {
+  const normConvCwds = convCwds ? normalizeMemoryCwds(convCwds) : undefined;
   const items: LibraryItem[] = [
     ...view.mcpServers
       .filter((m) => !m.app || m.oauth?.status === 'signed-in')
@@ -200,7 +204,13 @@ export function libraryForLead(
         ...(m.onDemand && !m.providers.length ? { onDemand: true } : {}),
       })),
     ...view.skills
-      .filter((sk) => !sk.problem)
+      .filter((sk) => {
+        if (sk.problem) return false;
+        if (sk.cwd && normConvCwds !== undefined) {
+          return distilledSkillMatchesCwds('project', normalizeMemoryPath(sk.cwd), normConvCwds);
+        }
+        return true;
+      })
       .map((sk) => ({
         name: `skill:${sk.name}`,
         key: toolKey('skill', sk.path),
@@ -571,7 +581,8 @@ export async function plannerContext(
   });
   let library: LibraryItem[] | undefined;
   try {
-    library = libraryForLead(src.library());
+    const convCwds = [cwd, ...(addDirs ?? [])].filter((c): c is string => Boolean(c));
+    library = libraryForLead(src.library(), convCwds);
   } catch (err) {
     console.warn('[planner] could not read the tool library:', (err as Error).message);
   }
@@ -646,6 +657,12 @@ export interface PlanConversation {
    * assembling a team (only for interactive, non-scheduled runs below the consecutive clarify cap).
    */
   allowClarify?: boolean;
+  /**
+   * Whether AI collaboration coaching mode is enabled (`SettingsStore.coachingMode`): when combined
+   * with `allowClarify`, instructs the lead member to act as a brief coach for noticeably vague
+   * requests by asking 2-3 option-backed questions and explaining in `reason` why clarifying helps.
+   */
+  coachingMode?: boolean;
 }
 
 /** A project as the lead reads it when it designs the team of one of its chats. */
@@ -1188,6 +1205,7 @@ export function buildPlannerPrompt(
       ? 'The user asked a new question in this conversation.'
       : 'The user started a new conversation with this question.';
   const canClarify = Boolean(!scheduled && conv.allowClarify);
+  const briefCoach = Boolean(canClarify && conv.coachingMode);
   const options = canKeep
     ? `keep the current team, use one of the templates below as it is, adapt one of them to this question, design a new team from scratch${canClarify ? ', or ask the user brief clarifying questions first when critical details are missing' : ''}`
     : `use one of the templates below as it is, adapt one of them to this question, design a new team from scratch${canClarify ? ', or ask the user brief clarifying questions first when critical details are missing' : ''}`;
@@ -1203,7 +1221,11 @@ export function buildPlannerPrompt(
     `"custom": no template is close${current ? ' and the current team does not fit' : ''}; design a team from scratch. Your reason tells the user why none of the templates fits.`,
     ...(canClarify
       ? [
-          '"clarify": ONLY when critical requirements (scope, goal, constraints, target platform/audience, or acceptance criteria) are genuinely ambiguous and guessing would likely pick the wrong team or send work in the wrong direction. Ask 2-4 concise, high-leverage questions (with short options when helpful) in "questions" (written in the language of the user\'s question) and explain briefly in "reason" why clarifying first helps design the right team. Never choose "clarify" for clear, self-contained requests, routine follow-ups, or once the user already answered or asked to proceed.',
+          `"clarify": ONLY when critical requirements (scope, goal, constraints, target platform/audience, or acceptance criteria) are genuinely ambiguous and guessing would likely pick the wrong team or send work in the wrong direction. Ask 2-4 concise, high-leverage questions (with short options when helpful) in "questions" (written in the language of the user's question) and explain briefly in "reason" why clarifying first helps design the right team.${
+            briefCoach
+              ? ' Collaboration coaching is enabled: when the user gives a noticeably underspecified one-line request (missing audience, deliverable format, success criteria, or source files), prefer a friendly 2-3 question brief with concrete choices and add one short plain-language sentence in "reason" teaching why sharing that context yields a far better first draft (still never clarify clear, self-contained requests or routine follow-ups).'
+              : ''
+          } Never choose "clarify" for clear, self-contained requests, routine follow-ups, or once the user already answered or asked to proceed.`,
         ]
       : []),
   ];
@@ -1262,7 +1284,7 @@ ${templates}
 How to decide: read ${current ? 'the current team and ' : ''}the templates first, then pick exactly one of these ${choices.length}.
 ${choices.map((c, i) => `${i + 1}. ${c}`).join('\n')}
 
-Whichever you pick, keep it proportionate: simple work needs 1-2 members and one round; reserve big teams and several rounds for hard or open-ended problems. At most ${memberCount(newTeamLimit(ctx))}.
+Whichever you pick, keep it proportionate: a single self-contained conceptual explanation, quick Q&A, or straightforward single-skill task needs 1 member and one round; simple work needing a second perspective takes 2 members; reserve big teams and several rounds for hard or open-ended problems. At most ${memberCount(newTeamLimit(ctx))}.
 
 For an adapted or custom team:
 - Mixing coding agents helps: different models catch different things.
@@ -2318,7 +2340,15 @@ export function decideRevision(
   const listed = raw.agents.slice(0, teamLimit(ctx)).map((a: unknown) => {
     const m = a && typeof a === 'object' ? (a as Record<string, unknown>) : {};
     const role = typeof m.role === 'string' && m.role.trim() ? m.role : undefined;
-    return { m, name: handle(m.name), provider: String(m.provider ?? '').toLowerCase(), was: handle(m.was).toLowerCase(), role };
+    return {
+      m,
+      name: handle(m.name),
+      provider: String(m.provider ?? '')
+        .trim()
+        .toLowerCase(),
+      was: handle(m.was).toLowerCase(),
+      role,
+    };
   });
   type Listed = (typeof listed)[number];
   // The drawer member each listed member is, found in passes (see above).
@@ -2356,7 +2386,8 @@ export function decideRevision(
 
   const members = listed.map(({ m, name, provider, role: given }: Listed, i: number) => {
     const same = match[i];
-    const sameCli = same?.provider === provider;
+    const effectiveProvider = provider || same?.provider || '';
+    const sameCli = same?.provider === effectiveProvider;
     // Left out (or null): as it was on the same CLI; otherwise (a new member, another CLI) the default.
     // "" is the default.
     const kept = (key: 'model' | 'effort') =>
@@ -2390,7 +2421,7 @@ export function decideRevision(
       // Its account stays while it stays on the same CLI.
       ...(sameCli && same?.account ? { account: same.account } : {}),
       name,
-      provider,
+      provider: effectiveProvider,
       role: same && role.trim() === same.role.trim() ? same.role : role,
       model: kept('model'),
       effort: kept('effort').toLowerCase(),

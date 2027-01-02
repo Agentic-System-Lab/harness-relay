@@ -114,4 +114,38 @@ describe("the server's limits in the UI", () => {
     expect(chinese).toContain('每個對話最多同時 1 個，整台電腦最多 8 個；每個最多跑 1 小時');
     expect(chinese).toContain('連續 3 次沒有你的訊息就不再叫醒');
   });
+
+  it('merges reset responses without clobbering fields edited while the reset was in flight', async () => {
+    const { limitsDraftFrom, mergeLimitsAfterReset } = await import('../src/web/runtimeLimits');
+    const updated = {
+      effective: { ...DEFAULT_LIMITS, maxTeamAgents: 6, checkAutoFixes: 3 },
+      saved: {},
+      env: {},
+      sources: Object.fromEntries(Object.keys(DEFAULT_LIMITS).map((k) => [k, 'default' as const])) as Record<
+        keyof ServerLimits,
+        'default' | 'env' | 'saved'
+      >,
+    };
+    const draftDuringReset = {
+      ...limitsDraftFrom(updated),
+      maxTeamAgents: '9', // edited AFTER reset started (seq 5 > 3)
+      checkAutoFixes: '7', // edited BEFORE reset started (seq 2 <= 3)
+    };
+    const keySeq = { maxTeamAgents: 5, checkAutoFixes: 2 };
+
+    // resetAll resets checkAutoFixes (seq 2 <= 3) back to server value 3, while keeping maxTeamAgents = '9' (seq 5 > 3).
+    const afterResetAll = mergeLimitsAfterReset(updated, draftDuringReset, keySeq, 3);
+    expect(afterResetAll.maxTeamAgents).toBe('9');
+    expect(afterResetAll.checkAutoFixes).toBe('3');
+
+    // resetOne('maxTeamAgents') does NOT clobber maxTeamAgents when it was edited mid-reset (seq 5 > 3).
+    const afterResetOneEdited = mergeLimitsAfterReset(updated, draftDuringReset, keySeq, 3, 'maxTeamAgents');
+    expect(afterResetOneEdited.maxTeamAgents).toBe('9');
+    expect(afterResetOneEdited.checkAutoFixes).toBe('7');
+
+    // resetOne('checkAutoFixes') resets checkAutoFixes (seq 2 <= 3) and leaves maxTeamAgents untouched.
+    const afterResetOneUnedited = mergeLimitsAfterReset(updated, draftDuringReset, keySeq, 3, 'checkAutoFixes');
+    expect(afterResetOneUnedited.checkAutoFixes).toBe('3');
+    expect(afterResetOneUnedited.maxTeamAgents).toBe('9');
+  });
 });

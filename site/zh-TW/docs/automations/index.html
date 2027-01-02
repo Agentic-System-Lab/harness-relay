@@ -153,6 +153,7 @@
               <a href="../../#faq">常見問題</a>
               <a href="../../#start">快速開始</a>
               <a href="../" aria-current="true">教學文件</a>
+              <a href="../../eval/">評測</a>
               <a href="https://harnessrelay.substack.com/">部落格</a>
             </nav>
           </details>
@@ -196,6 +197,10 @@
             <li><a href="../install/">安裝</a></li>
             <li><a href="../agents/">加入成員</a></li>
             <li><a href="../first-chat/">第一次對話</a></li>
+          </ul>
+          <p class="doc-nav-title">AI 協作心法</p>
+          <ul>
+            <li><a href="../ai-collaboration/">思維轉型與四階段</a></li>
           </ul>
           <p class="doc-nav-title">和團隊一起工作</p>
           <ul>
@@ -471,6 +476,9 @@
             </ul>
             <p>Harness Relay 只接受這台電腦上的程式呼叫。要轉送網路上的事件，請在這台電腦上執行一個程式接收它們，再呼叫這個 webhook。</p>
             <p>由呼叫啟動的執行失敗時，同樣的訊息會連同程式送來的內容，在 2 分鐘、再 10 分鐘後再送一次，和事件一樣，但自動任務關掉時來的呼叫不會。團隊在忙時來的呼叫會當下被拒絕，所以程式可以再呼叫一次。</p>
+            <p>
+              若想在不必先建立定時自動任務的情況下，直接把表單、Stripe／GitHub／LINE Webhook 或通訊橋接等外部事件導入指定對話（或自動開新對話），請打開<b>設定 → 進階 → 外部事件與通訊通道</b>。每個通道會產生一組只顯示一次的專屬 Bearer 權杖（僅保存 SHA-256 雜湊值），並可選設存於系統金鑰庫的平台 HMAC 簽章密鑰（支援 Stripe、GitHub 與 LINE）、事件類型篩選與自訂團隊指引。主伺服器直接接收預設僅限本機 loopback 呼叫；若需要接收外網服務呼叫，可一鍵開啟選用的<b>外網公開接收（隔離通道）</b>（透過 <code>cloudflared</code> 或 <code>tailscale funnel</code> 8443 埠），由獨立隔離接收埠僅接受通道 JSON POST，絕不暴露 Harness Relay 主服務。收到的外部內容一律只存為不受信任的事件資料區塊（絕不作為「替我核准」的使用者授權），並可在設定頁直接按<b>送出測試事件</b>驗證。
+            </p>
           </section>
         </details>
 

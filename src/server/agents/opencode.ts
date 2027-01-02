@@ -5,6 +5,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import {
   agentLimitsFor,
   API_BACKENDS,
+  GATEWAY_SERVER_NAME,
   PROVIDER_LABEL,
   isApiBackend,
   parseBackendModel,
@@ -851,7 +852,19 @@ export function describeOpencodeCall(call: AcpToolCall, earlier: AcpToolCall | u
     const path = text(inner.filePath);
     return { kind, tool, title: `${tool} (the same call again)`, ...(command ? { command } : {}), ...(path ? { path } : {}) };
   }
-  if (call.kind === 'other' && text(call.title)) return { tool: call.title };
+  const title = text(call.title);
+  if (call.kind === 'other' && title) return { tool: title };
+  // Real OpenCode `bash` calls set `title` equal to `rawInput.command` with `kind: 'execute'`; never
+  // reclassify a shell command (even a single-token executable named `relay_relay_guide`) as MCP.
+  const isShellCommand = call.kind === 'execute' && typeof input.command === 'string' && input.command.trim() === title;
+  if (
+    !isShellCommand &&
+    title &&
+    /^[A-Za-z0-9_-]+$/.test(title) &&
+    (title.startsWith(`${GATEWAY_SERVER_NAME}_`) || /^(?:mcp_|mcp__)/i.test(title) || title.includes('__'))
+  ) {
+    return { kind: 'other', tool: title };
+  }
   return {};
 }
 

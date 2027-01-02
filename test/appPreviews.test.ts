@@ -1232,4 +1232,157 @@ describe('preview proxy headers and bridge error reporting', () => {
       db.close();
     }
   });
+
+  it('configures remote preview domain live via GET/PUT /api/settings/preview-domain, emits PREVIEW_REMOTE_DOMAIN, and updates CSP', async () => {
+    const { createApp } = await import('../src/server/app');
+    const { openDatabase } = await import('../src/server/db');
+    const { Hub } = await import('../src/server/hub');
+    const { Orchestrator } = await import('../src/server/orchestrator');
+    const { ProviderService } = await import('../src/server/providers');
+    const { SettingsStore } = await import('../src/server/settings');
+    const { Store } = await import('../src/server/store');
+    const { serveWebApp } = await import('../src/server/web');
+    const { PREVIEW_REMOTE_DOMAIN } = await import('../src/shared/types');
+
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    const store = new Store(db);
+    const hub = new Hub();
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'relay-preview-remote-')));
+    const webDir = join(dir, 'web');
+    mkdirSync(webDir, { recursive: true });
+    writeFileSync(join(webDir, 'index.html'), '<!doctype html><html><body>ok</body></html>');
+    writeFileSync(join(dir, 'index.html'), '<h1>Remote OK</h1>');
+    const conv = {
+      id: 'conv-remote-1',
+      title: 'Remote Preview',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      agents: [],
+      settings: { mode: 'relay' as const, rounds: 1, maxHops: 1, permission: 'edit' as const, cwd: dir },
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    };
+    store.create(conv);
+    const previews = new AppPreviews('relay');
+    const app = createApp({
+      auth: null,
+      store,
+      settings,
+      hub,
+      orchestrator: new Orchestrator(store, hub, settings),
+      providers: new ProviderService(settings),
+      previews,
+      extraHosts: ['mac.tail1234.ts.net'],
+      previewDomain: '',
+    });
+    serveWebApp(app, webDir, () => settings.previewDomain(undefined));
+
+    try {
+      const remoteHeaders = {
+        host: 'mac.tail1234.ts.net',
+        origin: 'https://mac.tail1234.ts.net',
+        'content-type': 'application/json',
+      };
+
+      // 1. Initially unset: GET returns unset, remote preview fails with PREVIEW_REMOTE_DOMAIN, CSP has no remote frame-src.
+      const initGet = await app.request('/api/settings/preview-domain', { headers: { host: 'mac.tail1234.ts.net' } });
+      expect(initGet.status).toBe(200);
+      expect(await initGet.json()).toEqual({ source: 'unset' });
+
+      const missingRes = await app.request(`/api/conversations/${conv.id}/preview`, {
+        method: 'POST',
+        headers: remoteHeaders,
+        body: JSON.stringify({ mode: 'static', folder: '', entry: 'index.html' }),
+      });
+      expect(missingRes.status).toBe(400);
+      expect(await missingRes.json()).toMatchObject({ code: PREVIEW_REMOTE_DOMAIN });
+
+      const initHtml = await app.request('/', { headers: { host: 'mac.tail1234.ts.net' } });
+      expect(initHtml.headers.get('content-security-policy')).not.toContain('https://*.');
+
+      // 2. Rejects invalid syntax, .localhost, and same-site (.ts.net) without persisting.
+      for (const bad of ['https://preview.example.net', '*.preview.example.net', 'sub.localhost', 'preview.tail1234.ts.net']) {
+        const res = await app.request('/api/settings/preview-domain', {
+          method: 'PUT',
+          headers: remoteHeaders,
+          body: JSON.stringify({ domain: bad }),
+        });
+        expect(res.status, bad).toBe(400);
+      }
+      expect(settings.previewDomainView(undefined)).toEqual({ source: 'unset' });
+
+      // 3. Saving a valid separate domain normalizes it, unlocks remote preview, and updates CSP dynamically.
+      const saveRes = await app.request('/api/settings/preview-domain', {
+        method: 'PUT',
+        headers: remoteHeaders,
+        body: JSON.stringify({ domain: 'Preview.Example.Net' }),
+      });
+      expect(saveRes.status).toBe(200);
+      expect(await saveRes.json()).toEqual({
+        effective: 'preview.example.net',
+        saved: 'preview.example.net',
+        source: 'saved',
+      });
+
+      const okPreview = await app.request(`/api/conversations/${conv.id}/preview`, {
+        method: 'POST',
+        headers: remoteHeaders,
+        body: JSON.stringify({ mode: 'static', folder: '', entry: 'index.html' }),
+      });
+      expect(okPreview.status).toBe(200);
+      const session = (await okPreview.json()) as { origin: string; url: string };
+      expect(session.origin).toMatch(/^https:\/\/p-[a-f0-9]+\.preview\.example\.net$/);
+
+      const updatedHtml = await app.request('/', { headers: { host: 'mac.tail1234.ts.net' } });
+      expect(updatedHtml.headers.get('content-security-policy')).toContain('https://*.preview.example.net');
+
+      // 4. Clearing with null reverts to unset and removes remote domain from CSP.
+      const clearRes = await app.request('/api/settings/preview-domain', {
+        method: 'PUT',
+        headers: remoteHeaders,
+        body: JSON.stringify({ domain: null }),
+      });
+      expect(clearRes.status).toBe(200);
+      expect(await clearRes.json()).toEqual({ source: 'unset' });
+
+      const clearedHtml = await app.request('/', { headers: { host: 'mac.tail1234.ts.net' } });
+      expect(clearedHtml.headers.get('content-security-policy')).not.toContain('https://*.preview.example.net');
+
+      // 5. Saved override takes precedence over startup env and falls back to env when cleared; corrupt DB fails closed.
+      db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('preview_domain', ?)").run('bad; script-src *');
+      expect(settings.previewDomainView('env.example.org')).toEqual({
+        effective: 'env.example.org',
+        env: 'env.example.org',
+        source: 'env',
+      });
+      expect(settings.previewDomainView(undefined)).toEqual({ source: 'unset' });
+
+      // 6. Reverse proxies sending Host: 127.0.0.1 with a remote Origin still enforce same-site SEC-12 on save.
+      const proxySameSite = await app.request('/api/settings/preview-domain', {
+        method: 'PUT',
+        headers: {
+          host: '127.0.0.1:8787',
+          origin: 'https://mac.tail1234.ts.net',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ domain: 'preview.tail1234.ts.net' }),
+      });
+      expect(proxySameSite.status).toBe(400);
+
+      // 7. Bare and bracketed IPv6 loopback hosts stay local without corrupting bare IPv6 addresses.
+      const { isLocalPreviewHost, stripHostPort } = await import('../src/shared/previewDomain');
+      expect(stripHostPort('::1')).toBe('::1');
+      expect(stripHostPort('[::1]:8787')).toBe('[::1]');
+      expect(stripHostPort('2001:db8::1')).toBe('2001:db8::1');
+      expect(isLocalPreviewHost('::1')).toBe(true);
+      expect(isLocalPreviewHost('[::1]:8787')).toBe(true);
+      expect(isLocalPreviewHost('2001:db8::1')).toBe(false);
+    } finally {
+      await previews.close();
+      rmSync(dir, { recursive: true, force: true });
+      db.close();
+    }
+  });
 });

@@ -21,6 +21,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
   CHECK_RESULT_LIMITS,
+  GATEWAY_SERVER_NAME,
   NATIVE_OFF_SUPPORT,
   PROVIDER_LABEL,
   type NativeItemsOff,
@@ -766,14 +767,20 @@ function within(cwd: string, path: string, dir: string): boolean {
   return rel === '' || !isOutsideRel(rel);
 }
 
+/** Whether a Muse tool call is an MCP server tool (namespaced with `:`, `/`, `.`, `__`, or `relay_…`). */
+export function isMuseMcpCall(call: MuseToolCall): boolean {
+  const name = call.name?.trim();
+  return Boolean(name) && (/[:/.]|__/.test(name!) || name!.startsWith(`${GATEWAY_SERVER_NAME}_`));
+}
+
 /** Its shell tools: `bash` (and `bash_input`) on macOS and Linux, `powershell` on Windows (seen with muse 1.4.18). */
 const COMMAND_TOOLS = new Set(['bash', 'bash_input', 'powershell', 'powershell_input']);
-const isCommand = (c: MuseToolCall) => c.kind === 'execute' || COMMAND_TOOLS.has(c.name ?? '');
-const isWeb = (c: MuseToolCall) => c.kind === 'fetch' || c.name === 'web_fetch' || c.name === 'web_search';
+const isCommand = (c: MuseToolCall) => !isMuseMcpCall(c) && (c.kind === 'execute' || COMMAND_TOOLS.has(c.name ?? ''));
+const isWeb = (c: MuseToolCall) => !isMuseMcpCall(c) && (c.kind === 'fetch' || c.name === 'web_fetch' || c.name === 'web_search');
 const isWrite = (c: MuseToolCall) =>
-  c.kind === 'edit' || c.kind === 'delete' || c.kind === 'move' || c.name === 'write_file' || c.name === 'edit_file';
+  !isMuseMcpCall(c) && (c.kind === 'edit' || c.kind === 'delete' || c.kind === 'move' || c.name === 'write_file' || c.name === 'edit_file');
 const isRead = (c: MuseToolCall) =>
-  (c.kind === 'read' || c.kind === 'search' || c.name === 'read_file' || c.name === 'search') && !isWeb(c);
+  !isMuseMcpCall(c) && (c.kind === 'read' || c.kind === 'search' || c.name === 'read_file' || c.name === 'search') && !isWeb(c);
 
 /** What to do with a call Muse asks about: run it, ask the user, or refuse it without asking. */
 export type MuseDecision = { run: 'allow' } | { run: 'ask' } | { run: 'refuse'; reason: string };
@@ -801,6 +808,7 @@ export function musePermissionDecision(
   if (permission === 'full') return { run: 'allow' };
   const paths = musePaths(call);
   if (paths.some((path) => protectedPaths.some((p) => within(cwd, path, p)))) return { run: 'refuse', reason: t().museProtected };
+  if (isMuseMcpCall(call)) return { run: 'ask' };
   if (isWeb(call)) return { run: 'allow' };
   // A command's network: every host it would reach is the user's to allow, as Claude Code's sandbox asks.
   if (call.network && isCommand(call)) return { run: 'ask' };
@@ -836,6 +844,10 @@ export function museApprovalRequest(
 ): ApprovalRequest {
   const input = call.rawInput ?? {};
   const description = typeof input.description === 'string' && input.description ? input.description : undefined;
+  if (isMuseMcpCall(call)) {
+    const tool = call.name || call.title || call.kind || 'tool';
+    return { kind: 'other', tool, detail: summarizeInput(input, { wholePaths: true }) ?? acpContentText(call.content), reason: call.title };
+  }
   if (call.network && isCommand(call)) return { kind: 'fetch', detail: museCommand(call), reason: t().museNetwork };
   if (isCommand(call))
     return {

@@ -10,7 +10,7 @@ export const WORKER_IDLE_MS = 10 * 60 * 1000;
 export const WORKER_INIT_TIMEOUT_MS = 90_000;
 
 /**
- * Fixed, static Python 3 stdio JSON-lines worker wrapping `sherpa-onnx` v2.0.3's `libsherpa-onnx-c-api`.
+ * Fixed, static Python 3 stdio JSON-lines worker wrapping `sherpa-onnx` v2.0.4's `libsherpa-onnx-c-api`.
  *
  * Lifecycle & safety guarantees:
  *   - Never interpolates user/config values into source code: all configuration arrives as JSON on stdin.

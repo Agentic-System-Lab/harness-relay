@@ -42,7 +42,9 @@ import {
   fileAt,
   filteredSnapshot,
   forgetCommits,
+  isClearlyUnbornRepo,
   keepCommits,
+  MAX_UNBORN_RETRIES,
   parseDiffFiles,
   removeWorktree,
   repoDriverGuards,
@@ -54,9 +56,11 @@ import {
   setRepoStore,
   settleWorkspace,
   setTidyLimits,
+  shouldRetryUnbornStage,
   snapshot,
   trackingReady,
   treePaths,
+  unbornNestedRepos,
   unignoredFiles,
   warmUp,
   wouldWarm,
@@ -911,6 +915,159 @@ describe("Harness Relay's own repository, and the working repository's .git it n
     const now = await files();
     expect(now).toContain('lib/a.js');
     expect(now).not.toContain('lib');
+  });
+
+  it('skips unborn nested git repositories (including prior child chats) during snapshot and worktree staging', async () => {
+    // Child folders initialized before the parent folder (e.g. separate chats under a shared parent)
+    // leave unborn `.git` repositories with no commits.
+    const cjk = join(repo, '國科會學校動力畫計畫');
+    const deep = join(repo, 'a', 'b', 'unborn-deep');
+    const quoted = join(repo, "with 'quote'");
+    const linked = join(repo, 'linked-unborn');
+    const linkedGit = join(dir, 'external-unborn.git');
+    const committedSub = join(repo, 'committed-sub');
+    for (const p of [cjk, deep, quoted, linked, committedSub]) mkdirSync(p, { recursive: true });
+    await ensureRepo(cjk);
+    git(deep, 'init', '-q');
+    git(quoted, 'init', '-q');
+    // A `.git` file pointing to a separate unborn gitdir (not pre-skipped by the fast directory check).
+    git(dir, 'init', '-q', '--bare', linkedGit);
+    writeFileSync(join(linked, '.git'), `gitdir: ${linkedGit}\n`);
+    // A committed nested repository alongside unborn ones must still be recorded as a gitlink.
+    git(committedSub, 'init', '-q');
+    writeFileSync(join(committedSub, 'ok.txt'), 'ok\n');
+    git(committedSub, 'add', '-A');
+    git(committedSub, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'sub');
+    // Normal files and an ignored excluded folder alongside the unborn nested repos.
+    writeFileSync(join(repo, '.gitignore'), 'home/\n');
+    mkdirSync(join(repo, 'home'));
+    writeFileSync(join(repo, 'home', 'secret.json'), '{}\n');
+    writeFileSync(join(repo, 'a', 'b', 'keep.txt'), 'keep\n');
+    writeFileSync(join(cjk, 'draft.md'), 'draft\n');
+
+    await ensureRepo(repo);
+    const listFiles = async () =>
+      store('-c', 'core.quotepath=false', 'ls-tree', '-r', '--name-only', (await snapshot(repo, [join(repo, 'home')])).commit).split('\n');
+    const first = await listFiles();
+    expect(first).toEqual(expect.arrayContaining(['README.md', 'a/b/keep.txt', 'committed-sub']));
+    expect(first).not.toContain('home/secret.json');
+    expect(first).not.toContain('國科會學校動力畫計畫');
+    expect(first).not.toContain('a/b/unborn-deep');
+    expect(first).not.toContain("with 'quote'");
+    expect(first).not.toContain('linked-unborn');
+
+    // Once an unborn nested repo gets a commit, the next snapshot records it as a gitlink.
+    git(cjk, 'add', '-A');
+    git(cjk, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'first');
+    // Once another loses its `.git`, its files are staged directly.
+    rmSync(join(deep, '.git'), { recursive: true, force: true });
+    writeFileSync(join(deep, 'now-plain.txt'), 'plain\n');
+    const second = await listFiles();
+    expect(second).toContain('國科會學校動力畫計畫');
+    expect(second).toContain('a/b/unborn-deep/now-plain.txt');
+
+    // Inside a parallel worktree, an agent running `git init` without committing must not break commitWorktree.
+    const snap = (await snapshot(repo, [join(repo, 'home')])).commit;
+    const wt = join(dir, 'wt-unborn');
+    await createWorktree(repo, wt, 'relay/unborn', snap);
+    mkdirSync(join(wt, 'scratch'));
+    git(join(wt, 'scratch'), 'init', '-q');
+    writeFileSync(join(wt, 'scratch', 'tmp.txt'), 'tmp\n');
+    writeFileSync(join(wt, 'agent-edit.md'), 'done\n');
+    rmSync(join(wt, 'a', 'b', 'keep.txt'));
+    expect(await worktreeChanged(repo, wt, 'relay/unborn', snap)).toBe(true);
+    const head = (await commitWorktree(repo, wt, 'relay/unborn', 'agent work'))!;
+    expect(await diffFiles(repo, snap, head)).toEqual([
+      { path: 'a/b/keep.txt', status: 'D', added: 0, deleted: 1 },
+      { path: 'agent-edit.md', status: 'A', added: 1, deleted: 0 },
+    ]);
+  });
+
+  it('never omits a committed commondir nested repository when pre-skipping unborn nested repos, and handles empty-except-unborn trees', async () => {
+    // 1. A committed nested repo whose refs live in an external commondir alongside an unborn nested repo.
+    const sharedGit = join(dir, 'shared-common');
+    mkdirSync(sharedGit);
+    git(sharedGit, 'init', '-q');
+    writeFileSync(join(sharedGit, 'x.txt'), 'x\n');
+    git(sharedGit, 'add', '-A');
+    git(sharedGit, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'shared');
+
+    const commondirSub = join(repo, 'commondir-sub');
+    mkdirSync(join(commondirSub, '.git'), { recursive: true });
+    writeFileSync(join(commondirSub, '.git', 'HEAD'), readFileSync(join(sharedGit, '.git', 'HEAD'), 'utf8'));
+    writeFileSync(join(commondirSub, '.git', 'commondir'), `${join(sharedGit, '.git')}\n`);
+    expect(isClearlyUnbornRepo(commondirSub)).toBe(false);
+
+    const unbornSub = join(repo, 'unborn-sub');
+    mkdirSync(unbornSub);
+    git(unbornSub, 'init', '-q');
+    expect(isClearlyUnbornRepo(unbornSub)).toBe(true);
+
+    await ensureRepo(repo);
+    const files = store('-c', 'core.quotepath=false', 'ls-tree', '-r', '--name-only', (await snapshot(repo)).commit).split('\n');
+    expect(files).toContain('commondir-sub');
+    expect(files).not.toContain('unborn-sub');
+
+    // 2. A repository whose working tree contains ONLY an unborn nested repo still snapshots cleanly (empty tree).
+    const onlyUnbornRepo = join(dir, 'only-unborn');
+    mkdirSync(onlyUnbornRepo);
+    mkdirSync(join(onlyUnbornRepo, 'empty-child'));
+    git(join(onlyUnbornRepo, 'empty-child'), 'init', '-q');
+    await ensureRepo(onlyUnbornRepo);
+    const emptySnap = await snapshot(onlyUnbornRepo);
+    expect(emptySnap.commit).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('parses unborn nested repo stderr cleanly (CRLF, trailing quotes, non-matching errors) and bounds retries', () => {
+    expect(
+      unbornNestedRepos(
+        "The following paths are ignored\r\nerror: '國科會計畫/' does not have a commit checked out\r\nerror: 'ends-with-quote'/' does not have a commit checked out\r\nerror: 'no-slash' does not have a commit checked out\r\nerror: unable to index file 'x/'\r\nfatal: adding files failed\r\n",
+      ),
+    ).toEqual(['國科會計畫', "ends-with-quote'", 'no-slash']);
+    expect(unbornNestedRepos('fatal: permission denied\n')).toEqual([]);
+
+    expect(
+      shouldRetryUnbornStage({
+        attempt: 0,
+        maxRetries: MAX_UNBORN_RETRIES,
+        exitCodeZero: false,
+        hasReportedUnborn: true,
+        foundNew: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldRetryUnbornStage({
+        attempt: MAX_UNBORN_RETRIES,
+        maxRetries: MAX_UNBORN_RETRIES,
+        exitCodeZero: false,
+        hasReportedUnborn: true,
+        foundNew: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldRetryUnbornStage({
+        attempt: 0,
+        maxRetries: MAX_UNBORN_RETRIES,
+        exitCodeZero: false,
+        hasReportedUnborn: true,
+        foundNew: false,
+      }),
+    ).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')('isClearlyUnbornRepo never blocks on a FIFO HEAD or follows symlinked .git/refs', () => {
+    const fifoRepo = join(dir, 'fifo-unborn');
+    mkdirSync(join(fifoRepo, '.git'), { recursive: true });
+    execFileSync('mkfifo', [join(fifoRepo, '.git', 'HEAD')]);
+    expect(isClearlyUnbornRepo(fifoRepo)).toBe(false);
+
+    const symRefsRepo = join(dir, 'symrefs-unborn');
+    const outside = join(dir, 'outside-refs');
+    mkdirSync(outside, { recursive: true });
+    mkdirSync(join(symRefsRepo, '.git'), { recursive: true });
+    writeFileSync(join(symRefsRepo, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    symlinkSync(outside, join(symRefsRepo, '.git', 'refs'));
+    expect(isClearlyUnbornRepo(symRefsRepo)).toBe(false);
   });
 
   it('takes the same tree from snapshots of one folder at once', async () => {
