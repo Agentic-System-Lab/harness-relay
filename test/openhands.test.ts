@@ -804,15 +804,18 @@ describe('cleaning up after a run', () => {
     Object.assign(ctx.state, { tmuxDir: own, ownTmuxDir: own });
     ctx.env.PATH = '/usr/bin';
     const calls: { bin: string; args: string[] }[] = [];
-    // Its server 500; its shell 501; a `nohup … &` under it, 502, and that one's child, 503; 600 is not its.
-    const ps = ` 1 0\n 500 1\n 501 500\n 502 501\n 503 502\n 600 1\n ${process.pid} 1\n`;
+    // Pick synthetic PIDs guaranteed distinct from `process.pid` (Windows runners can assign low PIDs like 500).
+    const base = process.pid + 1000;
+    const [serverPid, shellPid, bgPid, childPid, otherPid] = [base, base + 1, base + 2, base + 3, base + 100];
+    // Its server; its shell; a `nohup … &` under it, and that one's child; `otherPid` is not its.
+    const ps = ` 1 0\n ${serverPid} 1\n ${shellPid} ${serverPid}\n ${bgPid} ${shellPid}\n ${childPid} ${bgPid}\n ${otherPid} 1\n ${process.pid} 1\n`;
     const answer = (o: { bin: string; args: string[] }) => ({
-      stdout: o.bin === 'ps' ? ps : o.args.includes('list-sessions') ? '500\n500\n' : '',
+      stdout: o.bin === 'ps' ? ps : o.args.includes('list-sessions') ? `${serverPid}\n${serverPid}\n` : '',
     });
     const killed: [number, string][] = [];
     await cleanupOpenhands(ctx, (async (o: { bin: string; args: string[] }) => (calls.push(o), answer(o))) as never, (pid, sig) => {
       killed.push([pid, sig]);
-      if (pid === 503) throw new Error('ESRCH');
+      if (pid === childPid) throw new Error('ESRCH');
     });
     expect(calls).toEqual([
       {
@@ -824,7 +827,7 @@ describe('cleaning up after a run', () => {
       { bin: 'ps', args: ['-A', '-o', 'pid=,ppid='], env: { PATH: '/usr/bin', TMUX_TMPDIR: own }, timeoutMs: 5000 },
       { bin: 'tmux', args: ['-L', 'openhands', 'kill-server'], env: { PATH: '/usr/bin', TMUX_TMPDIR: own }, timeoutMs: 5000 },
     ]);
-    expect(killed.map(([p]) => p).sort()).toEqual([500, 501, 502, 503]);
+    expect(killed.map(([p]) => p).sort((a, b) => a - b)).toEqual([serverPid, shellPid, bgPid, childPid]);
     expect(killed.every(([, sig]) => sig === 'SIGKILL')).toBe(true);
     expect(existsSync(own)).toBe(false);
     expect(openhandsTreePids(1, ps, process.pid)).toEqual([]);
