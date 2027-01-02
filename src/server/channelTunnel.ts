@@ -1,5 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import type { ChannelTunnelProvider, ChannelTunnelStatus, InboundChannelKind } from '../shared/types';
 import { TRACKING_LIMITS } from '../shared/types';
@@ -190,6 +193,7 @@ export class ChannelTunnelService {
   private publicUrl?: string;
   private error?: string;
   private cloudflaredChild?: ChildProcess;
+  private cloudflaredHomeDir?: string;
   private inflightStart?: Promise<ChannelTunnelStatus>;
   private inflightStop?: Promise<void>;
 
@@ -469,13 +473,28 @@ export class ChannelTunnelService {
   private startCloudflared(bin: string, port: number): Promise<string> {
     return new Promise((resolve, reject) => {
       let settled = false;
-      const child = spawnInteractive(bin, ['tunnel', '--url', `http://127.0.0.1:${port}`, '--no-autoupdate'], this.env);
+      // Run cloudflared with an empty temporary HOME/USERPROFILE so an existing user
+      // ~/.cloudflared/config.yml (e.g. a named tunnel whose ingress ends in http_status:404)
+      // never overrides the Quick Tunnel's --url target.
+      const cleanHome = mkdtempSync(join(tmpdir(), 'relay-cf-quick-'));
+      this.cloudflaredHomeDir = cleanHome;
+      const isolatedEnv: NodeJS.ProcessEnv = { ...this.env, HOME: cleanHome, USERPROFILE: cleanHome };
+      const cleanupHome = () => {
+        if (this.cloudflaredHomeDir === cleanHome) this.cloudflaredHomeDir = undefined;
+        try {
+          rmSync(cleanHome, { recursive: true, force: true });
+        } catch {
+          /* ignore temp cleanup errors */
+        }
+      };
+      const child = spawnInteractive(bin, ['tunnel', '--url', `http://127.0.0.1:${port}`, '--no-autoupdate'], isolatedEnv);
       this.cloudflaredChild = child;
 
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
         killTree(child, 'SIGTERM');
+        cleanupHome();
         reject(new Error('Timed out waiting for Cloudflare Quick Tunnel URL.'));
       }, TUNNEL_START_TIMEOUT_MS);
 
@@ -492,6 +511,7 @@ export class ChannelTunnelService {
       child.stdout?.on('data', (chunk: Buffer) => outLines.push(chunk));
       child.stderr?.on('data', (chunk: Buffer) => errLines.push(chunk));
       child.once('error', (err) => {
+        cleanupHome();
         if (!settled) {
           settled = true;
           clearTimeout(timer);
@@ -499,6 +519,7 @@ export class ChannelTunnelService {
         }
       });
       child.once('close', (code) => {
+        cleanupHome();
         if (this.cloudflaredChild === child) {
           this.cloudflaredChild = undefined;
           if (this.state === 'running') {
@@ -536,6 +557,15 @@ export class ChannelTunnelService {
       const child = this.cloudflaredChild;
       this.cloudflaredChild = undefined;
       killTree(child, 'SIGTERM');
+    }
+    if (this.cloudflaredHomeDir) {
+      const dir = this.cloudflaredHomeDir;
+      this.cloudflaredHomeDir = undefined;
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* ignore temp cleanup errors */
+      }
     }
     if (this.provider === 'tailscale' && this.state === 'running') {
       const bin = findTailscale(this.env);
