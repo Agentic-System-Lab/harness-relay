@@ -397,7 +397,7 @@ src/
     publish.ts             發布到雲端對話框的邏輯：app 名稱、它的環境變數（來自 compose 檔或自行加入）、哪些可以送出
     dialogs.css            對話框的樣式（設計規範 §10.1，搭配 components/DialogShell.tsx）
     flows.css generativeUi.css meetings.css toolLibrary.css   建立流程、互動式回覆、會議筆記與工具庫分頁的樣式
-    components/            Sidebar（新對話與它旁邊的 ▾ 選單；新群組覆蓋整個新對話按鈕；搜尋與問首席成員動作列）、SidebarGroups（各段：已釘選、專案、群組、對話；拖放；每一列的 ⋯ 選單）、MenuButton（▾ 與 ⋯ 的選單）、SidebarSearch（搜尋對話框：開啟即分區列出正在進行中、需要你回覆、新回覆的對話，並支援全文搜尋）、LeadAskPanel（全工作區唯讀「快速問首席成員」右側追問面板，沿用私下追問介面、支援背景執行、保留範例提問、語音輸入、完成通知與經驗證的站內導向卡）、
+    components/            Sidebar（新對話與它旁邊的 ▾ 選單；新群組覆蓋整個新對話按鈕；搜尋與問首席成員動作列）、SidebarGroups（各段：已釘選、專案、群組、對話；拖放；每一列的 ⋯ 選單）、MenuButton（▾ 與 ⋯ 的選單）、SidebarSearch（搜尋對話框：開啟即分區列出正在進行中、需要你回覆、新回覆的對話，並支援全文搜尋）、LeadAskPanel（全工作區唯讀「快速問首席成員」右側追問面板，沿用私下追問介面、支援＋新問題多則獨立問答串、橫向歷史問答膠囊切換、閒置或串流中單串刪除、背景執行、保留範例提問、語音輸入、完成通知與經驗證的站內導向卡）、
                            Home（app 打開時有動畫的 logo 與標語）、NewChat、TemplateEditor（範本對話框）、TeamEditor、TeamReviser（團隊設定的
                            「請首席 agent 調整」）、LeadAsk（團隊設定、範本編輯器、團隊檢查和排程表單共用的首席 agent 輸入框）、
                            GroupOrganizer（側邊欄的「整理群組」）、ModelPicker、CliPicker（選 CLI：所有尺寸裝置皆為原生下拉式選單）、ChatView、
@@ -831,14 +831,18 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `GET /api/groups/:id/task/asks/:askId/events` | Server-Sent Events 串流（`ProjectAskStreamEvent`），推送初始 `ProjectAskThread` 快照、回答串流中的已遮罩即時文字增量，以及完成／錯誤／停止更新（不屬此專案回 404，非專案回 409） |
 | `POST /api/groups/:id/task/asks/:askId/stop` | 中止進行中的背景「詢問整個專案」回答並將該則回覆標為 `aborted`（保留已串流的部分回答文字），回傳更新後的 `ProjectAskThread` |
 | `DELETE /api/groups/:id/task/asks/:askId` | 刪除指定的「詢問整個專案」問答串（中止任何進行中的回答、關閉 SSE 串流，並刪除其 `project_ask_messages`、對應的 `task_messages` 與磁碟附檔；不存在或跨專案時回 404） |
-| `GET /api/workspace/ask` | `WorkspaceAskThread`：已持久化的全工作區「快速問首席成員」問答紀錄（含串流中的即時文字與附加檔案／資料夾） |
-| `GET /api/workspace/ask/events` | Server-Sent Events 串流（`WorkspaceAskStreamEvent`），推送初始紀錄快照、回答串流中的已遮罩即時文字增量，以及完成／錯誤／停止／清除更新 |
-| `POST /api/workspace/ask` | `{ question?, attachments? }` → `WorkspaceAskThread`。立即寫入使用者提問（文字與／或隔離存於 `data/attachments/workspace-ask/` 的檔案與資料夾）與串流中回覆，在伺服器背景以嚴格唯讀且不掛載本機工作目錄模式（`dataOnly: true`）綜覽有界且遮罩機密的工作區快照（無附件時於 sub-model CLI 啟用 `toolless`，有附件時僅唯讀掛載 `workspaceAskAttachmentsDir()` 並開放唯讀檔案工具與內嵌圖片），絕不修改狀態或喚醒任何對話與任務；完成或失敗時寫入最多 5 張經伺服器白名單驗證的站內導向卡（`chat`、`automation`、`project`、`settings`、`action`）並發送 `workspaceAsk`／`workspaceAskError` 收件匣與推播通知 |
-| `PUT /api/workspace/ask/messages/:messageId` | `{ question? }` → `WorkspaceAskThread`。編輯「快速問首席成員」中較早的使用者問題，保留該題附加檔案（有附件時允許清空文字），刪除該題原回覆、其後所有對話輪次與被截斷輪次的磁碟附件，並啟動新一輪背景唯讀回答（無文字且無附件回 400、串流中回 409、非使用者訊息回 404） |
-| `POST /api/workspace/ask/messages/:messageId/retry` | `{}` → `WorkspaceAskThread`。重試「快速問首席成員」中失敗（`error`）或已停止（`aborted`）的首席成員回覆：保留對應使用者提問與附件、原子替換為新的串流 UUID、刪除其後輪次，並以自動暫時性重試、模型／帳號切換與心跳逾時保護重跑背景唯讀回答（串流中或不可重試回 409；不存在或非成員訊息回 404） |
+| `GET /api/workspace/asks` | `WorkspaceAskListItem[]`：依更新時間由新到舊列出全部已持久化的全工作區「快速問首席成員」問答串（含首則提問預覽、即時狀態、輪數、`createdAt` 與 `updatedAt`） |
+| `GET /api/workspace/asks/:askId` | `WorkspaceAskThread`：依 ID 取得單一全工作區問答串（不存在回 404） |
+| `GET /api/workspace/asks/:askId/events` | 單一問答串專屬的 Server-Sent Events 串流（`WorkspaceAskStreamEvent`）；該串被刪除時自動關閉（不存在回 404） |
+| `GET /api/workspace/ask` | `WorkspaceAskThread`：舊版／預設檢視，回傳進行中或最近更新的問答串（尚無問答串時回傳空殼） |
+| `GET /api/workspace/ask/events` | Server-Sent Events 串流（`WorkspaceAskStreamEvent`），推送初始問答串快照、完整問答串列表（`threads`）、帶 `threadId` 的已遮罩即時文字增量，以及跨串完成／錯誤／停止／刪除更新 |
+| `POST /api/workspace/ask` | `{ question?, attachments?, threadId?, coachingStage? }` → `WorkspaceAskThread`。未帶 `threadId`（或帶 `coachingStage`）時建立全新獨立問答串並保留先前問答串；帶 `threadId` 則於該串接續追問（該串不存在回 404、串流中回 409）。於伺服器背景以嚴格唯讀、每串獨立併發鍵 `workspace-ask.<threadId>` 與 `ephemeralState: true`（`dataOnly: true`，不掛載本機工作目錄）執行；完成或失敗時寫入最多 5 張經伺服器白名單驗證的站內導向卡（`chat`、`automation`、`project`、`settings`、`action`）並發送 `workspaceAsk`／`workspaceAskError` 收件匣與推播通知 |
+| `PUT /api/workspace/asks/:askId/messages/:messageId` | `{ question? }` → `WorkspaceAskThread`。編輯指定問答串 `:askId` 中較早的使用者問題，保留該題附加檔案（有附件時允許清空文字），刪除該題原回覆、其後所有對話輪次與被截斷輪次的磁碟附件，並啟動新一輪背景唯讀回答（無文字且無附件回 400、串流中回 409、不存在或跨串不符回 404）。舊版 `PUT /api/workspace/ask/messages/:messageId` 會自動解析所屬問答串。 |
+| `POST /api/workspace/asks/:askId/messages/:messageId/retry` | `{}` → `WorkspaceAskThread`。重試指定問答串 `:askId` 中失敗（`error`）或已停止（`aborted`）的首席成員回覆：保留對應使用者提問與附件、原子替換為新的串流 UUID、刪除其後輪次，並以自動暫時性重試、模型／帳號切換與心跳逾時保護重跑背景唯讀回答（串流中或不可重試回 409；不存在或跨串不符回 404）。舊版 `POST /api/workspace/ask/messages/:messageId/retry` 會自動解析所屬問答串。 |
 | `GET /api/workspace/ask/attachments/:attachmentId` | 讀取快速問首席成員上傳的檔案或資料夾（列入 `BROWSER_LOADS` 以供 `<img>` 與下載）：安全圖片類型以內嵌顯示、其他檔案強制下載、資料夾即時打包 `.zip` 下載，並加上 `X-Content-Type-Options: nosniff` 與 `Content-Security-Policy: default-src 'none'; sandbox`（找不到回 404） |
-| `POST /api/workspace/ask/stop` | 停止背景進行中的快速問首席成員並回傳更新後的 `WorkspaceAskThread` |
-| `DELETE /api/workspace/ask` | 清除已保存的快速問首席成員紀錄並清理磁碟上的上傳附件（進行中回傳 409），回傳空的 `WorkspaceAskThread` |
+| `POST /api/workspace/asks/:askId/stop` | 停止指定問答串 `:askId` 背景進行中的回答並回傳更新後的 `WorkspaceAskThread`（不存在回 404）。舊版 `POST /api/workspace/ask/stop` 停止進行中的全域問首席成員執行。 |
+| `DELETE /api/workspace/asks/:askId` | 刪除單一全工作區問答串（即使正在串流中也可刪除：立即中止該串執行、關閉其專屬 SSE 串流、僅刪除該串資料庫列與磁碟附件，不影響其他問答串；不存在回 404） |
+| `DELETE /api/workspace/ask` | 舊版相容端點：清除全部已保存的快速問首席成員問答串與磁碟上傳附件（任一串進行中回傳 409），回傳空的 `WorkspaceAskThread` |
 | `PATCH /api/groups/:id/task/messages/:messageId` | `{ handled: true }` → `{ ok: true }`。將本專案一則傳給使用者的訊息標為已處理，重試保留原處理時間。找不到該訊息時回 404 |
 | `GET /api/groups/:id/files…` | 看板上的專案資料夾，讀法和對話的檔案一樣（`…/files`、`…/files/preview`、`…/files/raw`、`…/files/download`、`…/files/zip/check`、`…/files/zip`，`root=cwd`，專案資料夾是唯一的根）：只能讀（`writable: false`，`readOnly` 說明要從專案的對話修改檔案）；沒有資料夾的專案回 404，一般群組回 409 |
 | `POST /api/conversations/:id/task-review` | `{}` → `{ ok: true }`：使用者確認專案任務完成的結果（它的 `task-review` 交還）：說明改寫成已確認，保留給其他任務的訊息送出（指名的會讓那個任務開始），等它的任務開始。沒有這個對話回 404，沒在等審核或正在執行時回 409 |

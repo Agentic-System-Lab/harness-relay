@@ -8,24 +8,35 @@ import {
   type CoachingStageId,
   type ConversationGroup,
   type ConversationSummary,
+  type WorkspaceAskListItem,
   type WorkspaceAskMessage,
   type WorkspaceAskRoute,
   type WorkspaceAskRouteDraft,
   type WorkspaceAskStreamEvent,
   type WorkspaceAskThread,
 } from '../../shared/types';
-import { workspaceAskDraftAllowed, type WorkspaceAskDraftTarget } from '../../shared/workspaceAsk';
+import { applyWorkspaceAskDelta, workspaceAskDraftAllowed, type WorkspaceAskDraftTarget } from '../../shared/workspaceAsk';
 import { ApiError, api } from '../api';
 import { sseMessages } from '../appPreview';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
 import { useI18n, useT } from '../i18n';
+import { clip, plainLine } from '../plainText';
 import { revealItem, scrollToSection, settingsHref } from '../route';
 import { formatSideFollowUpMeta, hasSideFollowUpMeta } from '../sideFollowUp';
 import { ttsPlayer } from '../ttsPlayer';
 import { useTtsSnapshot } from '../useTts';
 import { formatBytes, providerColor } from '../util';
 import { insertTranscript } from '../voice';
-import { mergeWorkspaceAskThread, resolveWorkspaceRoute } from '../workspaceAsk';
+import {
+  isWorkspaceAskPillUnread,
+  markWorkspaceAskSeenValue,
+  mergeWorkspaceAskThread,
+  pickWorkspaceAskAfterDelete,
+  pickWorkspaceAskOpenId,
+  readWorkspaceAskSeen,
+  resolveWorkspaceRoute,
+  writeWorkspaceAskSeen,
+} from '../workspaceAsk';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
 import {
@@ -44,6 +55,7 @@ import {
   SparkleIcon,
   SpeakerIcon,
   StopSquareIcon,
+  TrashIcon,
 } from './icons';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
@@ -55,13 +67,40 @@ import { TtsPlaybackStrip } from './TtsPlaybackStrip';
 import { useDialog } from './useDialog';
 import { VoiceButton } from './VoiceInput';
 
-/** How often the side panel refreshes the global Ask-the-Lead thread while the lead member is still answering. */
+/** Initial reconnect delay when the global Ask-the-Lead SSE stream drops transiently. */
 const ASK_POLL_MS = 900;
+/** Synthetic selection ID used only when a legacy/mocked snapshot carries messages without a server thread ID. */
+const LEGACY_THREAD_ID = '__legacy__';
 
 const opensElsewhere = (e: MouseEvent<HTMLAnchorElement>) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
 
 function pendingFileKey(f: PendingFile): string {
   return f.file ? `file:${f.file.name}:${f.file.size}:${f.file.lastModified}` : `folder:${f.id}`;
+}
+
+function summaryFromThread(th: WorkspaceAskThread): WorkspaceAskListItem | null {
+  if (!th.id || th.messages.length === 0) return null;
+  const firstUser = th.messages.find((m) => m.role === 'user');
+  const question = firstUser?.text.trim() || firstUser?.attachments?.map((a) => a.name).join(', ') || '';
+  const turns = th.messages.filter((m) => m.role === 'user').length || 1;
+  const lastAgent = [...th.messages].reverse().find((m) => m.role === 'agent');
+  return {
+    id: th.id,
+    question,
+    status: lastAgent?.status ?? 'done',
+    turns,
+    createdAt: th.createdAt ?? th.updatedAt,
+    updatedAt: th.updatedAt,
+  };
+}
+
+function upsertAskSummary(list: readonly WorkspaceAskListItem[], th: WorkspaceAskThread): WorkspaceAskListItem[] {
+  const item = summaryFromThread(th);
+  if (!item) return [...list];
+  const next = list.filter((x) => x.id !== item.id);
+  next.push(item);
+  next.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);
+  return next;
 }
 
 function RouteIcon({ route }: { route: WorkspaceAskRoute }) {
@@ -96,11 +135,11 @@ interface Props {
 }
 
 /**
- * Right-hand global Ask-the-Lead side panel reusing the `SideFollowUpPanel` / `ProjectAskPanel`
- * layout & controls (with `PanelDivider` on wide screens > 1100px and full-screen modal dialog below
- * 1100px). Runs in the background on the server so closing the panel, switching views, or reloading
- * never interrupts the lead member; notifies the user when answered, and keeps the preset starter
- * questions right inside the panel.
+ * Right-hand global Ask-the-Lead side panel matching `ProjectAskPanel`'s layout & multi-thread controls
+ * (with `PanelDivider` on wide screens > 1100px and full-screen modal dialog below 1100px).
+ * Supports multiple independent persisted Q&A threads, in-panel `+ New question` mode with starter
+ * prompts, horizontal history pill switcher with live streaming/unread indicators, single-thread
+ * deletion, background execution, notifications, attachments, inline edit-and-resend, retry, and TTS.
  */
 export function LeadAskPanel({
   hasReadyMember = true,
@@ -135,25 +174,33 @@ export function LeadAskPanel({
   }, []);
   useDialog(panelRef, onClose, narrow);
 
-  const [thread, setThread] = useState<WorkspaceAskThread | undefined>(undefined);
+  const [askThreads, setAskThreads] = useState<WorkspaceAskListItem[]>([]);
+  /** Currently viewed thread ID, `null` for blank new-question mode, or `undefined` before initial load resolves. */
+  const [selectedId, setSelectedId] = useState<string | null | undefined>(undefined);
+  const [thread, setThread] = useState<WorkspaceAskThread | null | undefined>(undefined);
+  const [seenByThread, setSeenByThread] = useState<Record<string, number>>(() => readWorkspaceAskSeen());
   const [loadError, setLoadError] = useState('');
   const [retrySeq, setRetrySeq] = useState(0);
   const [draft, setDraft] = useState('');
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [clearing, setClearing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [handoffBusyKey, setHandoffBusyKey] = useState<string | null>(null);
   const [error, setError] = useState('');
   const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setError);
-  /** Local File objects uploaded in this Ask-Lead session so one-click handoffs can carry them directly into creation forms. */
+  /** Local File objects uploaded in the active Ask-Lead thread so one-click handoffs can carry them directly into creation forms. */
   const [sessionFiles, setSessionFiles] = useState<PendingFile[]>([]);
   const consumedStageNonceRef = useRef<number>(0);
-  const stageResettingRef = useRef(false);
   const sendingRef = useRef(false);
   const mountedRef = useRef(true);
   const hasThreadRef = useRef(false);
+  const reqGenRef = useRef(0);
   const syncGenRef = useRef(0);
+  const selectedIdRef = useRef<string | null | undefined>(selectedId);
+  selectedIdRef.current = selectedId;
+  const askThreadsRef = useRef<WorkspaceAskListItem[]>(askThreads);
+  askThreadsRef.current = askThreads;
   const onUpdatedRef = useRef(onUpdated);
   onUpdatedRef.current = onUpdated;
   const draftRef = useRef(draft);
@@ -169,18 +216,90 @@ export function LeadAskPanel({
     };
   }, []);
 
-  const messages = thread?.messages ?? [];
+  const isNewMode = selectedId === null;
+  const messages = isNewMode ? [] : (thread?.messages ?? []);
   const streaming = messages.some((m) => m.status === 'streaming');
 
-  // Focus composer on desktop when opened.
-  useEffect(() => {
-    if (!narrowRef.current && hasReadyMember) {
-      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
-    }
-  }, [hasReadyMember]);
+  const markThreadSeen = (threadId: string, updatedAt: number) => {
+    if (!threadId || threadId === LEGACY_THREAD_ID || !Number.isFinite(updatedAt) || updatedAt <= 0) return;
+    writeWorkspaceAskSeen(threadId, updatedAt);
+    setSeenByThread((prev) => markWorkspaceAskSeenValue(prev, threadId, updatedAt));
+  };
 
-  // Stream live updates (initial snapshot, incremental answer text deltas, and completion/error/stop/clear)
-  // over authenticated SSE while the panel is open, reconnecting with backoff on transient drops.
+  // Mark the viewed thread as seen once loaded in a terminal state so per-pill unread dots clear immediately.
+  useEffect(() => {
+    if (!thread?.id || isNewMode || streaming) return;
+    markThreadSeen(thread.id, thread.updatedAt);
+  }, [thread?.id, thread?.updatedAt, isNewMode, streaming]);
+
+  // Switch between blank new-question mode (`null`) and any persisted Q&A thread (`string`).
+  const selectThread = (nextId: string | null, seeded?: WorkspaceAskThread) => {
+    const gen = ++reqGenRef.current;
+    selectedIdRef.current = nextId;
+    setSelectedId(nextId);
+    sendingRef.current = false;
+    setSending(false);
+    setStopping(false);
+    setDeleting(false);
+    setError('');
+    setLoadError('');
+    setDraft('');
+    setFiles([]);
+    setSessionFiles([]);
+    seenAnswersRef.current = null;
+    streamOffsetsRef.current.clear();
+
+    if (nextId === null) {
+      hasThreadRef.current = true;
+      setThread(null);
+      wasStreamingRef.current = false;
+      if (!narrowRef.current && hasReadyMember) {
+        requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+      }
+      return;
+    }
+
+    if (seeded && (seeded.id === nextId || nextId === LEGACY_THREAD_ID)) {
+      hasThreadRef.current = true;
+      setThread(seeded);
+      wasStreamingRef.current = seeded.messages.some((m) => m.status === 'streaming');
+      return;
+    }
+
+    setThread(undefined);
+    wasStreamingRef.current = false;
+    api
+      .workspaceAskThread(nextId === LEGACY_THREAD_ID ? undefined : nextId)
+      .then((loaded) => {
+        if (!mountedRef.current || reqGenRef.current !== gen) return;
+        hasThreadRef.current = true;
+        setThread((prev) => {
+          const merged = mergeWorkspaceAskThread(prev, loaded);
+          wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+          return merged;
+        });
+        setLoadError('');
+      })
+      .catch((err) => {
+        if (!mountedRef.current || reqGenRef.current !== gen) return;
+        if (err instanceof ApiError && err.status === 404) {
+          setThread(null);
+          return;
+        }
+        setLoadError(err instanceof Error ? err.message : String(err));
+      });
+  };
+
+  // Focus composer on desktop when opened or entering blank new-question mode.
+  useEffect(() => {
+    if (!narrowRef.current && hasReadyMember && (isNewMode || Boolean(thread))) {
+      const frame = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [hasReadyMember, isNewMode, selectedId]);
+
+  // Stream live updates (initial snapshot, thread list updates, incremental answer text deltas, and
+  // completion/error/stop/delete) over one persistent authenticated SSE connection while the panel is open.
   useEffect(() => {
     let alive = true;
     const controller = new AbortController();
@@ -188,23 +307,78 @@ export function LeadAskPanel({
     let retries = 0;
 
     const applyEvent = (ev: WorkspaceAskStreamEvent) => {
-      if (stageResettingRef.current) return;
+      if (!alive) return;
+      if (ev.type === 'threads') {
+        askThreadsRef.current = ev.threads;
+        setAskThreads(ev.threads);
+        const cur = selectedIdRef.current;
+        if (cur && cur !== LEGACY_THREAD_ID && !ev.threads.some((th) => th.id === cur)) {
+          const nextId = pickWorkspaceAskAfterDelete(ev.threads, cur);
+          selectThread(nextId);
+        } else if (cur === undefined && hasThreadRef.current) {
+          const targetId = pickWorkspaceAskOpenId(ev.threads);
+          if (targetId === null) {
+            selectedIdRef.current = null;
+            setSelectedId(null);
+            setThread(null);
+          } else {
+            selectThread(targetId);
+          }
+        }
+        return;
+      }
       if (ev.type === 'thread') {
         hasThreadRef.current = true;
+        if (ev.thread.id && ev.thread.messages.length > 0) {
+          setAskThreads((prev) => {
+            const next = upsertAskSummary(prev, ev.thread);
+            askThreadsRef.current = next;
+            return next;
+          });
+        }
+        const cur = selectedIdRef.current;
+        if (cur === undefined) {
+          if (ev.thread.id && ev.thread.messages.length > 0) {
+            selectedIdRef.current = ev.thread.id;
+            setSelectedId(ev.thread.id);
+            wasStreamingRef.current = ev.thread.messages.some((m) => m.status === 'streaming');
+            setThread(ev.thread);
+            setLoadError('');
+          } else if (ev.thread.messages.length > 0) {
+            selectedIdRef.current = LEGACY_THREAD_ID;
+            setSelectedId(LEGACY_THREAD_ID);
+            wasStreamingRef.current = ev.thread.messages.some((m) => m.status === 'streaming');
+            setThread(ev.thread);
+            setLoadError('');
+          } else {
+            selectedIdRef.current = null;
+            setSelectedId(null);
+            wasStreamingRef.current = false;
+            setThread(null);
+            setLoadError('');
+          }
+          return;
+        }
+        if (cur === null) return;
+        const matchesCurrent =
+          (ev.thread.id && ev.thread.id === cur) || (!ev.thread.id && cur === LEGACY_THREAD_ID) || ev.thread.messages.length === 0;
+        if (!matchesCurrent) return;
+        if (ev.thread.messages.length === 0 && !ev.thread.id) {
+          selectedIdRef.current = null;
+          setSelectedId(null);
+          setThread(null);
+          wasStreamingRef.current = false;
+          return;
+        }
         const stillStreaming = ev.thread.messages.some((m) => m.status === 'streaming');
         const ended = wasStreamingRef.current && !stillStreaming;
         wasStreamingRef.current = stillStreaming;
-        setThread(ev.thread);
+        setThread((prev) => mergeWorkspaceAskThread(prev, ev.thread));
         setLoadError('');
         if (ended) onUpdatedRef.current();
       } else if (ev.type === 'delta') {
-        setThread((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            messages: prev.messages.map((m) => (m.id === ev.messageId && m.status === 'streaming' ? { ...m, text: ev.text } : m)),
-          };
-        });
+        if (selectedIdRef.current === null) return;
+        setThread((prev) => applyWorkspaceAskDelta(prev, ev.threadId, ev.messageId, ev.text));
       }
     };
 
@@ -214,8 +388,12 @@ export function LeadAskPanel({
         retries = 0;
         const reader = res.body?.getReader();
         if (!reader) {
-          const loaded = await api.workspaceAskThread(controller.signal);
+          const [threads, loaded] = await Promise.all([
+            api.workspaceAskThreads(controller.signal).catch(() => []),
+            api.workspaceAskThread(undefined, controller.signal),
+          ]);
           if (!alive || controller.signal.aborted) return;
+          if (threads.length) applyEvent({ type: 'threads', threads });
           applyEvent({ type: 'thread', thread: loaded });
           return;
         }
@@ -230,7 +408,7 @@ export function LeadAskPanel({
           for (const raw of chunks) {
             try {
               const ev = JSON.parse(raw) as WorkspaceAskStreamEvent;
-              if (ev && (ev.type === 'thread' || ev.type === 'delta')) applyEvent(ev);
+              if (ev && (ev.type === 'thread' || ev.type === 'delta' || ev.type === 'threads')) applyEvent(ev);
             } catch {
               /* ignore malformed event */
             }
@@ -256,21 +434,49 @@ export function LeadAskPanel({
     };
   }, [retrySeq]);
 
-  // Refresh snapshot when external InboxSummary signals a state change (backup if SSE was reconnecting).
+  // Refresh snapshot & thread list when external InboxSummary signals a state change (backup if SSE was reconnecting).
   useEffect(() => {
     if (!syncSignal) return;
     const gen = ++syncGenRef.current;
     const controller = new AbortController();
+    const cur = selectedIdRef.current;
     api
-      .workspaceAskThread(controller.signal)
+      .workspaceAskThreads(controller.signal)
+      .then((list) => {
+        if (controller.signal.aborted || syncGenRef.current !== gen) return;
+        askThreadsRef.current = list;
+        setAskThreads(list);
+      })
+      .catch(() => undefined);
+    if (cur === null) return () => controller.abort();
+    api
+      .workspaceAskThread(cur && cur !== LEGACY_THREAD_ID ? cur : undefined, controller.signal)
       .then((loaded) => {
-        if (controller.signal.aborted || syncGenRef.current !== gen || stageResettingRef.current) return;
+        if (controller.signal.aborted || syncGenRef.current !== gen) return;
+        if (selectedIdRef.current !== cur) return;
         hasThreadRef.current = true;
-        setThread((prev) => {
-          const merged = mergeWorkspaceAskThread(prev, loaded);
-          wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
-          return merged;
-        });
+        if (cur === undefined) {
+          if (loaded.id && loaded.messages.length > 0) {
+            selectedIdRef.current = loaded.id;
+            setSelectedId(loaded.id);
+            setThread(loaded);
+          } else if (loaded.messages.length > 0) {
+            selectedIdRef.current = LEGACY_THREAD_ID;
+            setSelectedId(LEGACY_THREAD_ID);
+            setThread(loaded);
+          } else {
+            selectedIdRef.current = null;
+            setSelectedId(null);
+            setThread(null);
+          }
+          wasStreamingRef.current = loaded.messages.some((m) => m.status === 'streaming');
+        } else {
+          setThread((prev) => {
+            const merged = mergeWorkspaceAskThread(prev, loaded);
+            wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
+            return merged;
+          });
+        }
         setLoadError('');
       })
       .catch(() => undefined);
@@ -297,7 +503,7 @@ export function LeadAskPanel({
   const providerTag = thread?.leadName || providerLabel(leadProvider);
 
   // Auto-read (or live stream-read) newly arriving Ask-the-Lead answers, and
-  // stop TTS / prune seen IDs whenever an edit, clear, or cross-tab SSE update removes a message.
+  // stop TTS / prune seen IDs whenever an edit, delete, or cross-tab SSE update removes a message.
   const streamOffsetsRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     if (!thread) return;
@@ -354,6 +560,7 @@ export function LeadAskPanel({
       });
     }
   }, [thread, leadProvider, lang, t.tts.strip.leadSpeaker, ttsSnap.streamRead]);
+
   const profileTarget = useMemo(
     () => ({
       provider: leadProvider,
@@ -364,10 +571,10 @@ export function LeadAskPanel({
     [leadProvider, s.askLeadTitle, s.askLeadIntro],
   );
 
-  const busy = sending || stopping || clearing || streaming;
+  const busy = sending || stopping || deleting || streaming;
   const noMembers = !hasReadyMember && messages.length === 0 && !busy;
-  const canClear = (messages.length > 0 || Boolean(error)) && !busy;
-  const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && !noMembers;
+  const composerAvailable = isNewMode || Boolean(thread);
+  const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && !noMembers && composerAvailable;
 
   const insertVoice = (spoken: string) => {
     setError('');
@@ -388,20 +595,36 @@ export function LeadAskPanel({
   const submit = async (question = draft) => {
     const text = question.trim();
     const attachedNow = files;
-    if ((!text && !attachedNow.length) || busy || sendingRef.current || noMembers) return;
+    if ((!text && !attachedNow.length) || busy || sendingRef.current || noMembers || !composerAvailable) return;
+    const gen = reqGenRef.current;
+    const targetThreadId = isNewMode ? undefined : thread?.id;
     sendingRef.current = true;
     setError('');
     setSending(true);
+    if (isNewMode) {
+      seenAnswersRef.current = new Set();
+      streamOffsetsRef.current.clear();
+    }
     try {
       const uploads = attachedNow.length ? await readUploads(attachedNow, t.composer.readFailed) : undefined;
-      const updated = await api.askWorkspace(text, uploads);
-      if (!mountedRef.current) return;
+      const updated = await api.askWorkspace(text, uploads, undefined, targetThreadId);
+      if (!mountedRef.current || reqGenRef.current !== gen) return;
       hasThreadRef.current = true;
+      const nextId = updated.id ?? LEGACY_THREAD_ID;
+      selectedIdRef.current = nextId;
+      setSelectedId(nextId);
       setThread((prev) => {
         const merged = mergeWorkspaceAskThread(prev, updated);
         wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
         return merged;
       });
+      if (updated.id) {
+        setAskThreads((prev) => {
+          const next = upsertAskSummary(prev, updated);
+          askThreadsRef.current = next;
+          return next;
+        });
+      }
       setLoadError('');
       if (attachedNow.length) {
         setSessionFiles((prev) => {
@@ -419,65 +642,60 @@ export function LeadAskPanel({
       setFiles([]);
       onUpdatedRef.current();
     } catch (e) {
-      if (mountedRef.current) setError((e as Error).message);
+      if (mountedRef.current && reqGenRef.current === gen) setError((e as Error).message);
     } finally {
-      sendingRef.current = false;
-      if (mountedRef.current) setSending(false);
+      if (reqGenRef.current === gen) {
+        sendingRef.current = false;
+        if (mountedRef.current) setSending(false);
+      }
     }
   };
 
-  // Every click on a Home 4-stage button clears Ask Lead history & attachments first and starts fresh from step 1.
+  // Every click on a Home 4-stage button starts a fresh independent Q&A thread from step 1,
+  // preserving the user's previous Ask-Lead questions in the history bar.
   const startStageCoaching = async (stage: CoachingStageId) => {
     const prompt = t.coaching.stageCoachPrompts[stage].trim();
     if (!prompt || sendingRef.current || !hasReadyMember) return;
+    const gen = ++reqGenRef.current;
     sendingRef.current = true;
-    stageResettingRef.current = true;
+    selectedIdRef.current = null;
+    setSelectedId(null);
+    setThread(null);
     setError('');
+    setLoadError('');
     setSending(true);
     if (ttsPlayer.getSnapshot().current?.sourceId?.startsWith('lead-ask:')) ttsPlayer.stop();
-    seenAnswersRef.current?.clear();
+    seenAnswersRef.current = new Set();
     streamOffsetsRef.current.clear();
     setSessionFiles([]);
     setDraft('');
     setFiles([]);
-    setThread((prev) => (prev ? { ...prev, messages: [] } : prev));
     wasStreamingRef.current = false;
     try {
-      if (streaming) {
-        await api.stopWorkspaceAsk();
-      }
-      let cleared: WorkspaceAskThread;
-      try {
-        cleared = await api.clearWorkspaceAsk();
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 409) {
-          await api.stopWorkspaceAsk();
-          cleared = await api.clearWorkspaceAsk();
-        } else {
-          throw e;
-        }
-      }
-      if (!mountedRef.current) return;
-      hasThreadRef.current = true;
-      setThread(cleared);
-      stageResettingRef.current = false;
       const updated = await api.askWorkspace(prompt, undefined, stage);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || reqGenRef.current !== gen) return;
       hasThreadRef.current = true;
-      setThread((prev) => {
-        const merged = mergeWorkspaceAskThread(prev, updated);
-        wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
-        return merged;
-      });
+      const nextId = updated.id ?? LEGACY_THREAD_ID;
+      selectedIdRef.current = nextId;
+      setSelectedId(nextId);
+      setThread(updated);
+      wasStreamingRef.current = updated.messages.some((m) => m.status === 'streaming');
+      if (updated.id) {
+        setAskThreads((prev) => {
+          const next = upsertAskSummary(prev, updated);
+          askThreadsRef.current = next;
+          return next;
+        });
+      }
       setLoadError('');
       onUpdatedRef.current();
     } catch (e) {
-      stageResettingRef.current = false;
-      if (mountedRef.current) setError((e as Error).message);
+      if (mountedRef.current && reqGenRef.current === gen) setError((e as Error).message);
     } finally {
-      stageResettingRef.current = false;
-      sendingRef.current = false;
-      if (mountedRef.current) setSending(false);
+      if (reqGenRef.current === gen) {
+        sendingRef.current = false;
+        if (mountedRef.current) setSending(false);
+      }
     }
   };
 
@@ -490,100 +708,143 @@ export function LeadAskPanel({
       onCoachingStageConsumed?.();
       return;
     }
-    if (sending || clearing || stopping || sendingRef.current) return;
+    if (sending || deleting || stopping || sendingRef.current) return;
     consumedStageNonceRef.current = pendingCoachingStage.nonce;
     onCoachingStageConsumed?.();
     void startStageCoaching(pendingCoachingStage.stage);
-  }, [pendingCoachingStage, hasReadyMember, sending, clearing, stopping, t, onCoachingStageConsumed]);
+  }, [pendingCoachingStage, hasReadyMember, sending, deleting, stopping, t, onCoachingStageConsumed]);
 
   const editMessage = async (messageId: string, question: string): Promise<boolean> => {
     const text = question.trim();
     const hasFiles = Boolean(messages.find((m) => m.id === messageId)?.attachments?.length);
-    if ((!text && !hasFiles) || busy || sendingRef.current || noMembers) return false;
+    if ((!text && !hasFiles) || busy || sendingRef.current || noMembers || !thread) return false;
+    const gen = reqGenRef.current;
     sendingRef.current = true;
     setError('');
     setSending(true);
     try {
-      const updated = await api.editWorkspaceAsk(messageId, text);
-      if (!mountedRef.current) return false;
+      const updated = await api.editWorkspaceAsk(messageId, text, thread.id);
+      if (!mountedRef.current || reqGenRef.current !== gen) return false;
       hasThreadRef.current = true;
       setThread((prev) => {
         const merged = mergeWorkspaceAskThread(prev, updated);
         wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
         return merged;
       });
+      if (updated.id) {
+        setAskThreads((prev) => {
+          const next = upsertAskSummary(prev, updated);
+          askThreadsRef.current = next;
+          return next;
+        });
+      }
       setLoadError('');
       onUpdatedRef.current();
       return true;
     } catch (e) {
-      if (mountedRef.current) setError((e as Error).message);
+      if (mountedRef.current && reqGenRef.current === gen) setError((e as Error).message);
       return false;
     } finally {
-      sendingRef.current = false;
-      if (mountedRef.current) setSending(false);
+      if (reqGenRef.current === gen) {
+        sendingRef.current = false;
+        if (mountedRef.current) setSending(false);
+      }
     }
   };
 
   const retryMessage = async (messageId: string): Promise<void> => {
-    if (busy || sendingRef.current || noMembers) return;
+    if (busy || sendingRef.current || noMembers || !thread) return;
+    const gen = reqGenRef.current;
     sendingRef.current = true;
     setError('');
     setSending(true);
     try {
-      const updated = await api.retryWorkspaceAsk(messageId);
-      if (!mountedRef.current) return;
+      const updated = await api.retryWorkspaceAsk(messageId, thread.id);
+      if (!mountedRef.current || reqGenRef.current !== gen) return;
       hasThreadRef.current = true;
       setThread((prev) => {
         const merged = mergeWorkspaceAskThread(prev, updated);
         wasStreamingRef.current = merged.messages.some((m) => m.status === 'streaming');
         return merged;
       });
+      if (updated.id) {
+        setAskThreads((prev) => {
+          const next = upsertAskSummary(prev, updated);
+          askThreadsRef.current = next;
+          return next;
+        });
+      }
       setLoadError('');
       onUpdatedRef.current();
     } catch (e) {
-      if (mountedRef.current) setError((e as Error).message);
+      if (mountedRef.current && reqGenRef.current === gen) setError((e as Error).message);
     } finally {
-      sendingRef.current = false;
-      if (mountedRef.current) setSending(false);
+      if (reqGenRef.current === gen) {
+        sendingRef.current = false;
+        if (mountedRef.current) setSending(false);
+      }
     }
   };
 
   const stop = async () => {
-    if (stopping) return;
+    if (stopping || !thread) return;
+    const gen = reqGenRef.current;
     setStopping(true);
     setError('');
     try {
-      const updated = await api.stopWorkspaceAsk();
-      if (!mountedRef.current) return;
+      const updated = await api.stopWorkspaceAsk(thread.id);
+      if (!mountedRef.current || reqGenRef.current !== gen) return;
       hasThreadRef.current = true;
-      setThread(updated);
+      setThread((prev) => mergeWorkspaceAskThread(prev, updated));
       wasStreamingRef.current = false;
+      if (updated.id) {
+        setAskThreads((prev) => {
+          const next = upsertAskSummary(prev, updated);
+          askThreadsRef.current = next;
+          return next;
+        });
+      }
       onUpdatedRef.current();
     } catch (e) {
-      if (mountedRef.current) setError((e as Error).message);
+      if (mountedRef.current && reqGenRef.current === gen) setError((e as Error).message);
     } finally {
-      if (mountedRef.current) setStopping(false);
+      if (mountedRef.current && reqGenRef.current === gen) setStopping(false);
     }
   };
 
-  const clear = async () => {
-    if (busy) return;
-    setClearing(true);
+  const deleteThread = async () => {
+    if (!thread || deleting) return;
+    if (!confirm(s.askLeadConfirmDeleteThread)) return;
+    const targetId = thread.id;
+    const gen = reqGenRef.current;
+    setDeleting(true);
     setError('');
+    const liveIds = new Set(thread.messages.map((m) => m.id));
+    const activeSource = ttsPlayer.getSnapshot().current?.sourceId;
+    if (activeSource?.startsWith('lead-ask:') && liveIds.has(activeSource.slice('lead-ask:'.length))) {
+      ttsPlayer.stop();
+    }
     try {
-      const updated = await api.clearWorkspaceAsk();
-      if (!mountedRef.current) return;
-      if (ttsSnap.current?.sourceId?.startsWith('lead-ask:')) ttsPlayer.stop();
-      seenAnswersRef.current?.clear();
-      setSessionFiles([]);
-      hasThreadRef.current = true;
-      setThread(updated);
-      wasStreamingRef.current = false;
+      if (targetId) {
+        await api.deleteWorkspaceAsk(targetId);
+        if (!mountedRef.current || reqGenRef.current !== gen) return;
+        const remaining = askThreadsRef.current.filter((th) => th.id !== targetId);
+        askThreadsRef.current = remaining;
+        setAskThreads(remaining);
+        const nextId = pickWorkspaceAskAfterDelete(remaining, targetId);
+        selectThread(nextId);
+      } else {
+        await api.clearWorkspaceAsk();
+        if (!mountedRef.current || reqGenRef.current !== gen) return;
+        askThreadsRef.current = [];
+        setAskThreads([]);
+        selectThread(null);
+      }
       onUpdatedRef.current();
     } catch (e) {
-      if (mountedRef.current) setError((e as Error).message);
+      if (mountedRef.current && reqGenRef.current === gen) setError((e as Error).message);
     } finally {
-      if (mountedRef.current) setClearing(false);
+      if (mountedRef.current && reqGenRef.current === gen) setDeleting(false);
     }
   };
 
@@ -653,6 +914,10 @@ export function LeadAskPanel({
     onClose();
   };
 
+  const showHistoryBar = askThreads.length > 1 || (askThreads.length === 1 && isNewMode);
+  const canDeleteCurrent = !isNewMode && Boolean(thread && (thread.id || thread.messages.length > 0));
+  const canNewQuestion = !isNewMode && hasReadyMember && Boolean(thread && (thread.id || thread.messages.length > 0));
+
   return (
     <>
       {!narrow && onResize && (
@@ -673,9 +938,26 @@ export function LeadAskPanel({
             <MemberIdentity target={profileTarget} at={false} showAvatar={false} className="ellipsis side-followup-identity" />
           </div>
           <div className="side-follow-up-head-actions lead-ask-head-actions">
-            {canClear && (
-              <button type="button" className="ghost small-button lead-ask-clear" disabled={clearing} onClick={() => void clear()}>
-                {s.askLeadClear}
+            {canDeleteCurrent && (
+              <button
+                type="button"
+                className="icon-button danger lead-ask-delete-btn"
+                aria-label={s.askLeadDeleteThread}
+                title={s.askLeadDeleteThread}
+                disabled={deleting}
+                onClick={() => void deleteThread()}
+              >
+                <TrashIcon size={15} />
+              </button>
+            )}
+            {canNewQuestion && (
+              <button
+                type="button"
+                className="ghost small-button lead-ask-new-btn"
+                title={s.askLeadNewQuestionTitle}
+                onClick={() => selectThread(null)}
+              >
+                <PlusIcon size={13} /> {s.askLeadNewQuestion}
               </button>
             )}
             <DialogClose onClick={onClose} />
@@ -687,19 +969,54 @@ export function LeadAskPanel({
           </div>
         </header>
 
+        {showHistoryBar && (
+          <div className="lead-ask-history" role="navigation" aria-label={s.askLeadHistoryLabel}>
+            {askThreads.map((item) => {
+              const active = !isNewMode && item.id === selectedId;
+              const unread = isWorkspaceAskPillUnread(item, seenByThread, isNewMode ? null : (selectedId ?? null));
+              const label = clip(plainLine(item.question), 28) || s.askLeadTitle;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`lead-ask-history-pill${active ? ' active' : ''}${unread && !active ? ' unread' : ''}`}
+                  aria-current={active ? 'true' : undefined}
+                  title={item.question || label}
+                  onClick={() => selectThread(item.id)}
+                >
+                  {item.status === 'streaming' ? (
+                    <LogoSpinner size={12} />
+                  ) : unread && !active ? (
+                    <span className={`status-dot ${item.status === 'error' ? 'error' : 'unread'} lead-ask-pill-dot`} aria-hidden="true" />
+                  ) : null}
+                  <span className="lead-ask-pill-text">{label}</span>
+                  {item.turns > 1 && <span className="lead-ask-pill-turns">· {item.turns}</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {ttsSnap.state !== 'idle' && ttsSnap.current?.sourceId?.startsWith('lead-ask:') && <TtsPlaybackStrip embedded />}
 
         <div className="side-follow-up-messages" ref={listRef}>
-          {thread === undefined && loadError ? (
+          {selectedId === undefined && loadError ? (
             <div className="task-history-error">
               <span className="group-error" role="alert">
                 {loadError}
               </span>
-              <button type="button" className="ghost small-button" onClick={() => setRetrySeq((n) => n + 1)}>
+              <button
+                type="button"
+                className="ghost small-button"
+                onClick={() => {
+                  setLoadError('');
+                  setRetrySeq((n) => n + 1);
+                }}
+              >
                 {t.dialogs.retry}
               </button>
             </div>
-          ) : thread === undefined ? (
+          ) : selectedId === undefined ? (
             <Loading />
           ) : noMembers ? (
             <div className="lead-ask-empty">
@@ -721,7 +1038,7 @@ export function LeadAskPanel({
                 </button>
               </div>
             </div>
-          ) : messages.length === 0 ? (
+          ) : isNewMode ? (
             <div className="lead-ask-welcome">
               <p className="muted small lead-ask-intro-text">{s.askLeadIntro}</p>
               <div className="lead-ask-starters" role="group" aria-label={s.askLeadTitle}>
@@ -733,6 +1050,25 @@ export function LeadAskPanel({
                 ))}
               </div>
             </div>
+          ) : thread === undefined && loadError ? (
+            <div className="task-history-error">
+              <span className="group-error" role="alert">
+                {loadError}
+              </span>
+              <button
+                type="button"
+                className="ghost small-button"
+                onClick={() => {
+                  if (selectedId) selectThread(selectedId);
+                }}
+              >
+                {t.dialogs.retry}
+              </button>
+            </div>
+          ) : thread === undefined ? (
+            <Loading />
+          ) : thread === null ? (
+            <p className="side-follow-up-empty">{s.askLeadThreadGone}</p>
           ) : (
             messages.map((m) =>
               m.role === 'user' ? (

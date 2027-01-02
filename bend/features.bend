@@ -1502,10 +1502,116 @@ def workspace_ask_guide_complete(
     case _ _ _ _ _ _:
       False{}
 
+# Multi-thread global Ask-the-Lead state machine (mirrors `src/shared/workspaceAsk.ts`):
+# supports multiple independent persisted Q&A threads, per-thread follow-up/edit/delete,
+# opening target priority, post-delete selection, cross-thread delta isolation, monotonic merge,
+# and history-pill unread dots.
 
+type WorkspaceAskOpenTarget is Data:
+  WAskOpenStreaming{}
+  WAskOpenLatest{}
+  WAskOpenNew{}
 
+type WorkspaceAskAfterDelete is Data:
+  WAskAfterDeleteNext{}
+  WAskAfterDeleteNew{}
 
+type WorkspaceAskMsgStatus is Data:
+  WAskMsgStreaming{}
+  WAskMsgDone{}
+  WAskMsgError{}
+  WAskMsgAborted{}
 
+type WorkspaceAskMergeChoice is Data:
+  WAskMergeKeepPrev{}
+  WAskMergeTakeNext{}
+  WAskMergeKeepPrevText{}
+
+def workspace_ask_follow_up_allowed(
+  thread_exists: Bool,
+  is_streaming: Bool,
+  lead_paused: Bool,
+  closing: Bool
+) -> Bool:
+  match thread_exists is_streaming lead_paused closing:
+    case True{} False{} False{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+def workspace_ask_edit_allowed(
+  thread_exists: Bool,
+  target_is_user: Bool,
+  is_streaming: Bool,
+  lead_paused: Bool,
+  closing: Bool,
+  has_content: Bool
+) -> Bool:
+  match thread_exists target_is_user is_streaming lead_paused closing has_content:
+    case True{} True{} False{} False{} False{} True{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
+def workspace_ask_delete_allowed(exists: Bool, closing: Bool) -> Bool:
+  match exists closing:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+def workspace_ask_open_target(has_streaming: Bool, has_history: Bool) -> WorkspaceAskOpenTarget:
+  match has_streaming has_history:
+    case True{} _:
+      WAskOpenStreaming{}
+    case False{} True{}:
+      WAskOpenLatest{}
+    case False{} False{}:
+      WAskOpenNew{}
+
+def workspace_ask_after_delete(has_remaining: Bool) -> WorkspaceAskAfterDelete:
+  match has_remaining:
+    case True{}:
+      WAskAfterDeleteNext{}
+    case False{}:
+      WAskAfterDeleteNew{}
+
+def workspace_ask_apply_delta(
+  status: WorkspaceAskMsgStatus,
+  thread_matches: Bool,
+  id_matches: Bool
+) -> Bool:
+  match status thread_matches id_matches:
+    case WAskMsgStreaming{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+def workspace_ask_merge_message(
+  prev_status: WorkspaceAskMsgStatus,
+  next_status: WorkspaceAskMsgStatus,
+  prev_text_longer: Bool
+) -> WorkspaceAskMergeChoice:
+  match prev_status next_status prev_text_longer:
+    case WAskMsgStreaming{} WAskMsgStreaming{} True{}:
+      WAskMergeKeepPrevText{}
+    case WAskMsgStreaming{} _ _:
+      WAskMergeTakeNext{}
+    case _ WAskMsgStreaming{} _:
+      WAskMergeKeepPrev{}
+    case _ _ _:
+      WAskMergeTakeNext{}
+
+def workspace_ask_pill_unread(
+  has_terminal: Bool,
+  updated_after_seen: Bool,
+  viewing_now: Bool
+) -> Bool:
+  match has_terminal updated_after_seen viewing_now:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
 
 # --- RFC-001 (M2), RFC-003 (B7), and P1 B1 (Project Ledger) formal models ---
 

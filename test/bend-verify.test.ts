@@ -191,11 +191,19 @@ import {
 import {
   canRouteWorkspaceAsk,
   normalizeWorkspaceRouteKind,
-  workspaceAskRouteEffect,
+  workspaceAskAfterDelete,
+  workspaceAskApplyDelta,
   workspaceAskButtonStatus,
   workspaceAskCanSend,
   workspaceAskCommitAllowed,
+  workspaceAskDeleteAllowed,
+  workspaceAskEditAllowed,
+  workspaceAskFollowUpAllowed,
   workspaceAskHasContent,
+  workspaceAskMergeMessage,
+  workspaceAskOpenTarget,
+  workspaceAskPillUnread,
+  workspaceAskRouteEffect,
   workspaceAskRunPolicy,
   workspaceAskUploadsAllowed,
   workspaceRouteEffectWakes,
@@ -10732,6 +10740,67 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(workspaceAskButtonStatus(a, workspaceAsks[0]?.kind)).toBe(btnTagToStatus[bendBtn.$]);
       }
     }
+
+    // Exhaustive cross-check of multi-thread global Ask-the-Lead state machine against bend/features.bend.
+    const openTagToTs: Record<string, string> = {
+      WAskOpenStreaming: 'streaming',
+      WAskOpenLatest: 'latest',
+      WAskOpenNew: 'new',
+    };
+    const afterDelTagToTs: Record<string, string> = {
+      WAskAfterDeleteNext: 'next',
+      WAskAfterDeleteNew: 'new',
+    };
+    const msgStatusToTag = {
+      streaming: 'WAskMsgStreaming',
+      done: 'WAskMsgDone',
+      error: 'WAskMsgError',
+      aborted: 'WAskMsgAborted',
+    } as const;
+    const mergeTagToTs: Record<string, string> = {
+      WAskMergeKeepPrev: 'keep-prev',
+      WAskMergeTakeNext: 'take-next',
+      WAskMergeKeepPrevText: 'take-next-keep-prev-text',
+    };
+    const statuses = ['streaming', 'done', 'error', 'aborted'] as const;
+
+    for (const a of bools) {
+      const afterDel = featMod.workspace_ask_after_delete!(a) as { $: string };
+      expect(workspaceAskAfterDelete(a)).toBe(afterDelTagToTs[afterDel.$]);
+      for (const b of bools) {
+        expect(workspaceAskDeleteAllowed(a, b)).toBe(featMod.workspace_ask_delete_allowed!(a, b));
+        const openTgt = featMod.workspace_ask_open_target!(a, b) as { $: string };
+        expect(workspaceAskOpenTarget(a, b)).toBe(openTagToTs[openTgt.$]);
+        for (const c of bools) {
+          expect(workspaceAskPillUnread(a, b, c)).toBe(featMod.workspace_ask_pill_unread!(a, b, c));
+          for (const d of bools) {
+            expect(workspaceAskFollowUpAllowed(a, b, c, d)).toBe(featMod.workspace_ask_follow_up_allowed!(a, b, c, d));
+            for (const e of bools) {
+              for (const f of bools) {
+                expect(workspaceAskEditAllowed(a, b, c, d, e, f)).toBe(featMod.workspace_ask_edit_allowed!(a, b, c, d, e, f));
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const s1 of statuses) {
+      for (const threadMatch of bools) {
+        for (const idMatch of bools) {
+          expect(workspaceAskApplyDelta(s1, threadMatch, idMatch)).toBe(
+            featMod.workspace_ask_apply_delta!({ $: msgStatusToTag[s1] }, threadMatch, idMatch),
+          );
+        }
+      }
+      for (const s2 of statuses) {
+        for (const prevLonger of bools) {
+          const merged = featMod.workspace_ask_merge_message!({ $: msgStatusToTag[s1] }, { $: msgStatusToTag[s2] }, prevLonger) as {
+            $: string;
+          };
+          expect(workspaceAskMergeMessage(s1, s2, prevLonger)).toBe(mergeTagToTs[merged.$]);
+        }
+      }
+    }
   });
 
   it('cross-checks voice output (TTS layering, secret scrubbing, local install, capture mutex & briefings) against bend/voice_output.bend', async () => {
@@ -12747,6 +12816,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-new-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.taskBoard).not.toMatch(/\.project-ask-delete-btn[^{]*\{[^}]*min-height:\s*44px/);
     expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-clear[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-new-btn[^{]*\{[^}]*min-height:\s*44px/);
+    expect(cssFiles.dialogs).not.toMatch(/\.lead-ask-delete-btn[^{]*\{[^}]*min-height:\s*44px/);
 
     // 5. Exhaustive eager-component stylesheet delivery cross-check (Bend <-> TS) + real import-graph audit.
     const mountTag: Record<ComponentMount, string> = { eager: 'MountEager', lazy: 'MountLazy' };

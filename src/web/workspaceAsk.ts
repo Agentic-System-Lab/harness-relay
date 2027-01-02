@@ -1,8 +1,12 @@
-import type { ConversationGroup, ConversationSummary, WorkspaceAskRoute, WorkspaceAskThread } from '../shared/types';
+import type { ConversationGroup, ConversationSummary, WorkspaceAskListItem, WorkspaceAskRoute, WorkspaceAskThread } from '../shared/types';
 import {
   isValidWorkspaceActionTarget,
   isValidWorkspaceProjectSection,
   isValidWorkspaceSettingsTarget,
+  workspaceAskAfterDelete,
+  workspaceAskMergeMessage,
+  workspaceAskOpenTarget,
+  workspaceAskPillUnread,
   workspaceAskRouteEffect,
 } from '../shared/workspaceAsk';
 import { hashFor, itemHref, settingsHref, type SettingsItem, type SettingsSection } from './route';
@@ -15,14 +19,100 @@ export interface ResolvedWorkspaceRoute {
   gone: boolean;
 }
 
+/** Browser-local map of `{ [threadId]: lastSeenUpdatedAt }` so per-thread unread dots survive reloads. */
+export const WORKSPACE_ASK_SEEN_KEY = 'relay:workspace-ask-seen';
+const MAX_STORED_SEEN_THREADS = 200;
+
+/** Parses stored JSON seen timestamps safely, ignoring corrupt or non-positive entries. */
+export function parseWorkspaceAskSeen(raw: string | null): Record<string, number> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Monotonically advances the stored seen timestamp for one thread and trims oldest entries when over cap. */
+export function markWorkspaceAskSeenValue(
+  current: Readonly<Record<string, number>>,
+  threadId: string,
+  updatedAt: number,
+): Record<string, number> {
+  if (!threadId || !Number.isFinite(updatedAt) || updatedAt <= 0) return { ...current };
+  const prev = current[threadId] ?? 0;
+  if (updatedAt <= prev) return { ...current };
+  const next: Record<string, number> = { ...current, [threadId]: updatedAt };
+  const entries = Object.entries(next);
+  if (entries.length > MAX_STORED_SEEN_THREADS) {
+    entries.sort((a, b) => b[1] - a[1]);
+    return Object.fromEntries(entries.slice(0, MAX_STORED_SEEN_THREADS));
+  }
+  return next;
+}
+
+export function readWorkspaceAskSeen(): Record<string, number> {
+  try {
+    return parseWorkspaceAskSeen(localStorage.getItem(WORKSPACE_ASK_SEEN_KEY));
+  } catch {
+    return {};
+  }
+}
+
+export function writeWorkspaceAskSeen(threadId: string, updatedAt: number): Record<string, number> {
+  try {
+    const current = parseWorkspaceAskSeen(localStorage.getItem(WORKSPACE_ASK_SEEN_KEY));
+    const next = markWorkspaceAskSeenValue(current, threadId, updatedAt);
+    localStorage.setItem(WORKSPACE_ASK_SEEN_KEY, JSON.stringify(next));
+    return next;
+  } catch {
+    return {};
+  }
+}
+
+/** Picks which thread ID to open initially when opening `LeadAskPanel` (`null` means blank new-question mode). */
+export function pickWorkspaceAskOpenId(threads: readonly WorkspaceAskListItem[]): string | null {
+  const streaming = threads.find((th) => th.status === 'streaming');
+  const target = workspaceAskOpenTarget(Boolean(streaming), threads.length > 0);
+  if (target === 'streaming') return streaming?.id ?? null;
+  if (target === 'latest') return threads[0]?.id ?? null;
+  return null;
+}
+
+/** Picks the next thread ID to view after deleting `deletedId` (`null` returns to blank new-question mode). */
+export function pickWorkspaceAskAfterDelete(threads: readonly WorkspaceAskListItem[], deletedId: string): string | null {
+  const remaining = threads.filter((th) => th.id !== deletedId);
+  return workspaceAskAfterDelete(remaining.length > 0) === 'next' ? (remaining[0]?.id ?? null) : null;
+}
+
+/** Whether a pill in the global Ask-the-Lead history bar should display an unread status dot. */
+export function isWorkspaceAskPillUnread(
+  item: Pick<WorkspaceAskListItem, 'id' | 'status' | 'updatedAt'>,
+  seenByThread: Readonly<Record<string, number>>,
+  openThreadId: string | null,
+  baselineAt = 0,
+): boolean {
+  const hasTerminal = item.status === 'done' || item.status === 'error';
+  const seenAt = seenByThread[item.id] ?? baselineAt;
+  return workspaceAskPillUnread(hasTerminal, item.updatedAt > seenAt, openThreadId === item.id);
+}
+
 /**
- * Monotonically merges an HTTP `WorkspaceAskThread` snapshot into the current client state so a
+ * Monotonically merges an HTTP/SSE `WorkspaceAskThread` snapshot into the current client state so a
  * slower HTTP response (from `POST /api/workspace/ask` or a `syncSignal` refresh) can never
  * overwrite newer live SSE text deltas or regress a completed/stopped/errored message back to
  * `'streaming'`.
  */
-export function mergeWorkspaceAskThread(prev: WorkspaceAskThread | undefined, next: WorkspaceAskThread): WorkspaceAskThread {
+export function mergeWorkspaceAskThread(prev: WorkspaceAskThread | null | undefined, next: WorkspaceAskThread): WorkspaceAskThread {
   if (!prev) return next;
+  // Switching to a different persisted thread always adopts the new thread snapshot cleanly.
+  if (prev.id && next.id && prev.id !== next.id) return next;
   // Explicit clear on the server (empty thread with no messages) always wins.
   if (next.messages.length === 0) return next;
   // Ignore stale snapshots from before our latest known update (even if they hold more messages
@@ -32,12 +122,9 @@ export function mergeWorkspaceAskThread(prev: WorkspaceAskThread | undefined, ne
   const merged = next.messages.map((m) => {
     const old = prevById.get(m.id);
     if (!old) return m;
-    // Never regress a terminal message back to streaming.
-    if (old.status !== 'streaming' && m.status === 'streaming') return old;
-    // Never shorten live streamed text for the same streaming message.
-    if (old.status === 'streaming' && m.status === 'streaming' && old.text.length > m.text.length) {
-      return { ...m, text: old.text };
-    }
+    const choice = workspaceAskMergeMessage(old.status, m.status, old.text.length > m.text.length);
+    if (choice === 'keep-prev') return old;
+    if (choice === 'take-next-keep-prev-text') return { ...m, text: old.text };
     return m;
   });
   return {

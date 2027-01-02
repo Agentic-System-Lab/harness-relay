@@ -17385,3 +17385,98 @@ def Laws.vo_non_owner_panning_drag_release_noop(rem):
 
 def Laws.vo_idle_release_noop(rem, owner):
   {==}
+
+def Laws.workspace_ask_follow_up_requires_existing_thread(is_streaming, lead_paused, closing):
+  {==}
+
+def Laws.workspace_ask_follow_up_refuses_streaming_paused_or_closing(thread_exists):
+  match thread_exists:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.workspace_ask_follow_up_allows_ready_existing_thread():
+  {==}
+
+def Laws.workspace_ask_edit_requires_existing_user_content_and_idle():
+  {==}
+
+def Laws.workspace_ask_edit_refuses_missing_thread(target_is_user, is_streaming, lead_paused, closing, has_content):
+  {==}
+
+def Laws.workspace_ask_edit_refuses_agent_or_empty_or_busy(thread_exists):
+  match thread_exists:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.workspace_ask_delete_requires_existing_and_not_closing():
+  {==}
+
+def Laws.workspace_ask_delete_refuses_missing_or_closing(ex):
+  match ex:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.workspace_ask_open_prefers_streaming(has_hist):
+  {==}
+
+def Laws.workspace_ask_open_falls_back_to_latest():
+  {==}
+
+def Laws.workspace_ask_open_new_when_empty():
+  {==}
+
+def Laws.workspace_ask_after_delete_selects_next_when_remaining():
+  {==}
+
+def Laws.workspace_ask_after_delete_opens_new_when_empty():
+  {==}
+
+def Laws.workspace_ask_delta_isolated_by_thread_id_and_streaming(status, id_match):
+  match status:
+    case Feat.WAskMsgStreaming{}:
+      {==}
+    case Feat.WAskMsgDone{}:
+      {==}
+    case Feat.WAskMsgError{}:
+      {==}
+    case Feat.WAskMsgAborted{}:
+      {==}
+
+def Laws.workspace_ask_delta_never_mutates_terminal(thread_match, id_match):
+  {==}
+
+def Laws.workspace_ask_delta_applies_to_matching_streaming_message():
+  {==}
+
+def Laws.workspace_ask_merge_done_never_regresses_to_streaming(prev_longer):
+  {==}
+
+def Laws.workspace_ask_merge_error_never_regresses_to_streaming(prev_longer):
+  {==}
+
+def Laws.workspace_ask_merge_aborted_never_regresses_to_streaming(prev_longer):
+  {==}
+
+def Laws.workspace_ask_merge_never_shortens_streaming_text():
+  {==}
+
+def Laws.workspace_ask_pill_unread_requires_terminal_unseen_not_viewing():
+  {==}
+
+def Laws.workspace_ask_pill_viewing_or_seen_or_non_terminal_clears_unread(a, b):
+  match a b:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+

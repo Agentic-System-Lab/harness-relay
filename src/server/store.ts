@@ -173,6 +173,7 @@ import type {
   UiReplyRef,
   UiSpec,
   WorkspaceAskHistoryEntry,
+  WorkspaceAskListItem,
   WorkspaceAskMessage,
   WorkspaceAskMessageStatus,
   WorkspaceAskRoute,
@@ -5633,6 +5634,9 @@ export class Store {
     });
     const workspaceAskInterrupted = t().workspaceAskInterrupted;
     transaction(this.db, () => {
+      const affected = this.db.prepare(`SELECT DISTINCT thread_id FROM workspace_ask_messages WHERE status = 'streaming'`).all() as {
+        thread_id: string;
+      }[];
       const res = this.db
         .prepare(
           `UPDATE workspace_ask_messages
@@ -5641,7 +5645,8 @@ export class Store {
         )
         .run(workspaceAskInterrupted);
       if (Number(res.changes) > 0) {
-        this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at, ?) WHERE id = 1').run(interruptedAt);
+        const updateThread = this.db.prepare('UPDATE workspace_ask_threads SET updated_at = MAX(updated_at, ?) WHERE id = ?');
+        for (const row of affected) updateThread.run(interruptedAt, row.thread_id);
       }
     });
     const sideInterrupted = t().sideFollowUpInterrupted;
@@ -7640,17 +7645,60 @@ export class Store {
 
   // Global Ask-the-Lead background Q&A -------------------------------------------------------
 
-  /** Reads the persisted global Ask-the-Lead thread and all its messages in sequence order. */
-  workspaceAskThread(fallbackLead: { provider: Provider; name: string }): WorkspaceAskThread {
-    const state = this.db.prepare('SELECT lead_provider, lead_name, updated_at FROM workspace_ask_state WHERE id = 1').get() as
-      { lead_provider: Provider; lead_name: string; updated_at: number } | undefined;
+  /** Lists all persisted global Ask-the-Lead threads ordered by newest `updatedAt` first. */
+  workspaceAskList(): WorkspaceAskListItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT
+           t.id,
+           t.created_at,
+           t.updated_at,
+           (SELECT text FROM workspace_ask_messages WHERE thread_id = t.id AND role = 'user' ORDER BY seq ASC LIMIT 1) AS first_text,
+           (SELECT attachments_json FROM workspace_ask_messages WHERE thread_id = t.id AND role = 'user' ORDER BY seq ASC LIMIT 1) AS first_attachments_json,
+           (SELECT COUNT(*) FROM workspace_ask_messages WHERE thread_id = t.id AND role = 'user') AS turns,
+           (SELECT status FROM workspace_ask_messages WHERE thread_id = t.id AND role = 'agent' ORDER BY seq DESC LIMIT 1) AS latest_status
+         FROM workspace_ask_threads t
+         ORDER BY t.updated_at DESC, t.created_at DESC, t.id DESC`,
+      )
+      .all() as {
+      id: string;
+      created_at: number;
+      updated_at: number;
+      first_text: string | null;
+      first_attachments_json: string | null;
+      turns: number;
+      latest_status: WorkspaceAskMessageStatus | null;
+    }[];
+    return rows.map((r) => {
+      const firstAttachments = r.first_attachments_json
+        ? parseJson<AttachmentPart[] | undefined>(r.first_attachments_json, undefined)
+        : undefined;
+      const question = r.first_text?.trim() || firstAttachments?.map((a) => a.name).join(', ') || '';
+      return {
+        id: r.id,
+        question,
+        status: r.latest_status ?? 'done',
+        turns: Number(r.turns) || 1,
+        createdAt: Number(r.created_at),
+        updatedAt: Number(r.updated_at),
+      };
+    });
+  }
+
+  /** Reads one persisted global Ask-the-Lead thread by ID, or `undefined` if not found. */
+  workspaceAskThreadById(threadId: string): WorkspaceAskThread | undefined {
+    const row = this.db
+      .prepare('SELECT id, lead_provider, lead_name, created_at, updated_at FROM workspace_ask_threads WHERE id = ?')
+      .get(threadId) as { id: string; lead_provider: Provider; lead_name: string; created_at: number; updated_at: number } | undefined;
+    if (!row) return undefined;
     const msgs = this.db
       .prepare(
         `SELECT id, seq, role, text, attachments_json, status, error, notices_json, routes_json, created_at, duration_ms, cost_usd, input_tokens, output_tokens
          FROM workspace_ask_messages
+         WHERE thread_id = ?
          ORDER BY seq ASC`,
       )
-      .all() as {
+      .all(threadId) as {
       id: string;
       seq: number;
       role: 'user' | 'agent';
@@ -7694,23 +7742,80 @@ export class Store {
       };
     });
     return {
-      leadProvider: state?.lead_provider ?? fallbackLead.provider,
-      leadName: state?.lead_name ?? fallbackLead.name,
-      updatedAt: state?.updated_at ?? 0,
+      id: row.id,
+      leadProvider: row.lead_provider,
+      leadName: row.lead_name,
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
       messages,
     };
   }
 
-  /** Whether a global Ask-the-Lead background run is currently streaming. */
-  workspaceAskRunning(): boolean {
+  /**
+   * Reads the most recently updated persisted global Ask-the-Lead thread (preferring any streaming thread
+   * when opening the panel), or an empty placeholder thread when no threads exist.
+   */
+  workspaceAskThread(fallbackLead: { provider: Provider; name: string }, threadId?: string): WorkspaceAskThread {
+    if (threadId) {
+      const found = this.workspaceAskThreadById(threadId);
+      if (found) return found;
+      return {
+        leadProvider: fallbackLead.provider,
+        leadName: fallbackLead.name,
+        updatedAt: 0,
+        messages: [],
+      };
+    }
+    const streaming = this.db
+      .prepare(
+        `SELECT t.id
+         FROM workspace_ask_threads t
+         WHERE EXISTS (SELECT 1 FROM workspace_ask_messages m WHERE m.thread_id = t.id AND m.status = 'streaming')
+         ORDER BY t.updated_at DESC, t.created_at DESC, t.id DESC
+         LIMIT 1`,
+      )
+      .get() as { id: string } | undefined;
+    const latest =
+      streaming ??
+      (this.db.prepare('SELECT id FROM workspace_ask_threads ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 1').get() as
+        { id: string } | undefined);
+    if (latest) {
+      const found = this.workspaceAskThreadById(latest.id);
+      if (found) return found;
+    }
+    return {
+      leadProvider: fallbackLead.provider,
+      leadName: fallbackLead.name,
+      updatedAt: 0,
+      messages: [],
+    };
+  }
+
+  /** Whether any global Ask-the-Lead background run (or one specific thread) is currently streaming. */
+  workspaceAskRunning(threadId?: string): boolean {
+    if (threadId) {
+      return Boolean(
+        this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE thread_id = ? AND status = 'streaming' LIMIT 1`).get(threadId),
+      );
+    }
     return Boolean(this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get());
   }
 
   /** Returns the current status of a specific message in global Ask-the-Lead, if present. */
-  workspaceAskMessageStatus(messageId: string): WorkspaceAskMessageStatus | undefined {
-    const row = this.db.prepare('SELECT status FROM workspace_ask_messages WHERE id = ?').get(messageId) as
-      { status: WorkspaceAskMessageStatus } | undefined;
+  workspaceAskMessageStatus(messageId: string, threadId?: string): WorkspaceAskMessageStatus | undefined {
+    const row = threadId
+      ? (this.db.prepare('SELECT status FROM workspace_ask_messages WHERE id = ? AND thread_id = ?').get(messageId, threadId) as
+          { status: WorkspaceAskMessageStatus } | undefined)
+      : (this.db.prepare('SELECT status FROM workspace_ask_messages WHERE id = ?').get(messageId) as
+          { status: WorkspaceAskMessageStatus } | undefined);
     return row?.status;
+  }
+
+  /** Resolves the owning `thread_id` of a global Ask-the-Lead message, if present. */
+  workspaceAskThreadIdForMessage(messageId: string): string | undefined {
+    const row = this.db.prepare('SELECT thread_id FROM workspace_ask_messages WHERE id = ?').get(messageId) as
+      { thread_id: string } | undefined;
+    return row?.thread_id;
   }
 
   /** Finds a single persisted attachment descriptor by ID in global Ask-the-Lead messages. */
@@ -7726,9 +7831,11 @@ export class Store {
     return undefined;
   }
 
-  /** Returns completed (question, answer) pairs in global Ask-the-Lead prior to `beforeAgentMessageId`. */
-  workspaceAskHistory(beforeAgentMessageId?: string): WorkspaceAskHistoryEntry[] {
-    const msgs = this.db.prepare('SELECT id, role, text, attachments_json, status FROM workspace_ask_messages ORDER BY seq ASC').all() as {
+  /** Returns completed (question, answer) pairs in one global Ask-the-Lead thread prior to `beforeAgentMessageId`. */
+  workspaceAskHistory(threadId: string, beforeAgentMessageId?: string): WorkspaceAskHistoryEntry[] {
+    const msgs = this.db
+      .prepare('SELECT id, role, text, attachments_json, status FROM workspace_ask_messages WHERE thread_id = ? ORDER BY seq ASC')
+      .all(threadId) as {
       id: string;
       role: 'user' | 'agent';
       text: string;
@@ -7760,58 +7867,117 @@ export class Store {
   }
 
   /**
-   * Appends a user question + streaming lead answer placeholder to the persisted global Ask-the-Lead thread.
-   * Returns `'busy'` if an answer is already streaming.
+   * Creates a new persisted global Ask-the-Lead thread with its initial user question and streaming
+   * agent placeholder atomically.
    */
-  appendWorkspaceAskTurn(opts: {
+  createWorkspaceAskThread(opts: {
+    threadId?: string;
     question: string;
     attachments?: AttachmentPart[];
     leadProvider: Provider;
     leadName: string;
     lang?: Lang;
     now?: number;
-  }): { ok: true; thread: WorkspaceAskThread; agentMessageId: string } | { ok: false; reason: 'busy' } {
+  }): { thread: WorkspaceAskThread; agentMessageId: string } {
     const now = opts.now ?? Date.now();
     return transaction(this.db, () => {
-      const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
+      const threadId = opts.threadId ?? randomUUID();
+      const userMsgId = randomUUID();
+      const agentMsgId = randomUUID();
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_threads (id, lead_provider, lead_name, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(threadId, opts.leadProvider, opts.leadName, now, now);
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_messages (id, thread_id, seq, role, text, attachments_json, status, error, routes_json, created_at)
+           VALUES (?, ?, 1, 'user', ?, ?, 'done', NULL, NULL, ?)`,
+        )
+        .run(userMsgId, threadId, opts.question, opts.attachments?.length ? JSON.stringify(opts.attachments) : null, now);
+      this.db
+        .prepare(
+          `INSERT INTO workspace_ask_messages (id, thread_id, seq, role, text, attachments_json, status, error, routes_json, resumes, lang, created_at)
+           VALUES (?, ?, 2, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
+        )
+        .run(agentMsgId, threadId, nul(opts.lang), now);
+      const thread = this.workspaceAskThreadById(threadId)!;
+      return { thread, agentMessageId: agentMsgId };
+    });
+  }
+
+  /**
+   * Appends a user question + streaming lead answer placeholder to a persisted global Ask-the-Lead thread
+   * (or creates a brand-new thread when `threadId` is omitted). Returns `'not-found'` if `threadId` does not
+   * exist, or `'busy'` if that thread already has a streaming answer.
+   */
+  appendWorkspaceAskTurn(opts: {
+    threadId?: string;
+    question: string;
+    attachments?: AttachmentPart[];
+    leadProvider: Provider;
+    leadName: string;
+    lang?: Lang;
+    now?: number;
+  }): { ok: true; thread: WorkspaceAskThread; agentMessageId: string } | { ok: false; reason: 'busy' | 'not-found' } {
+    if (!opts.threadId) {
+      const created = this.createWorkspaceAskThread(opts);
+      return { ok: true as const, ...created };
+    }
+    const threadId = opts.threadId;
+    const now = opts.now ?? Date.now();
+    return transaction(this.db, () => {
+      const existing = this.db.prepare('SELECT id FROM workspace_ask_threads WHERE id = ?').get(threadId) as { id: string } | undefined;
+      if (!existing) return { ok: false as const, reason: 'not-found' as const };
+      const streaming = this.db
+        .prepare(`SELECT 1 FROM workspace_ask_messages WHERE thread_id = ? AND status = 'streaming' LIMIT 1`)
+        .get(threadId);
       if (streaming) return { ok: false as const, reason: 'busy' as const };
-      const seqRow = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM workspace_ask_messages').get() as { n: number };
+      const seqRow = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM workspace_ask_messages WHERE thread_id = ?').get(threadId) as {
+        n: number;
+      };
       const nextSeq = Number(seqRow.n);
       const userMsgId = randomUUID();
       const agentMsgId = randomUUID();
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at)
-           VALUES (1, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             lead_provider = excluded.lead_provider,
-             lead_name = excluded.lead_name,
-             updated_at = MAX(workspace_ask_state.updated_at + 1, excluded.updated_at)`,
+          `UPDATE workspace_ask_threads
+           SET lead_provider = ?, lead_name = ?, updated_at = MAX(updated_at + 1, ?)
+           WHERE id = ?`,
         )
-        .run(opts.leadProvider, opts.leadName, now);
+        .run(opts.leadProvider, opts.leadName, now, threadId);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, created_at)
-           VALUES (?, ?, 'user', ?, ?, 'done', NULL, NULL, ?)`,
+          `INSERT INTO workspace_ask_messages (id, thread_id, seq, role, text, attachments_json, status, error, routes_json, created_at)
+           VALUES (?, ?, ?, 'user', ?, ?, 'done', NULL, NULL, ?)`,
         )
-        .run(userMsgId, nextSeq + 1, opts.question, opts.attachments?.length ? JSON.stringify(opts.attachments) : null, now);
+        .run(userMsgId, threadId, nextSeq + 1, opts.question, opts.attachments?.length ? JSON.stringify(opts.attachments) : null, now);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, resumes, lang, created_at)
-           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
+          `INSERT INTO workspace_ask_messages (id, thread_id, seq, role, text, attachments_json, status, error, routes_json, resumes, lang, created_at)
+           VALUES (?, ?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
         )
-        .run(agentMsgId, nextSeq + 2, nul(opts.lang), now);
-      const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
+        .run(agentMsgId, threadId, nextSeq + 2, nul(opts.lang), now);
+      const thread = this.workspaceAskThreadById(threadId)!;
       return { ok: true as const, thread, agentMessageId: agentMsgId };
     });
   }
 
   /**
-   * Edits an earlier user question in the persisted global Ask-the-Lead thread, drops its previous answer
-   * and any subsequent turns, preserves any attachments kept on the edited message, and appends a fresh
-   * streaming lead placeholder.
+   * Edits an earlier user question in a persisted global Ask-the-Lead thread, drops its previous answer
+   * and any subsequent turns in that thread, preserves any attachments kept on the edited message, and
+   * appends a fresh streaming lead placeholder.
    */
-  editWorkspaceAskTurn(opts: { messageId: string; question: string; leadProvider: Provider; leadName: string; lang?: Lang; now?: number }):
+  editWorkspaceAskTurn(opts: {
+    threadId?: string;
+    messageId: string;
+    question: string;
+    leadProvider: Provider;
+    leadName: string;
+    lang?: Lang;
+    now?: number;
+  }):
     | {
         ok: true;
         thread: WorkspaceAskThread;
@@ -7822,11 +7988,19 @@ export class Store {
     | { ok: false; reason: 'busy' | 'notFound' | 'empty' } {
     const now = opts.now ?? Date.now();
     return transaction(this.db, () => {
-      const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
-      if (streaming) return { ok: false as const, reason: 'busy' as const };
-      const target = this.db.prepare('SELECT seq, role, attachments_json FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
-        { seq: number; role: string; attachments_json: string | null } | undefined;
+      const target = opts.threadId
+        ? (this.db
+            .prepare('SELECT thread_id, seq, role, attachments_json FROM workspace_ask_messages WHERE id = ? AND thread_id = ?')
+            .get(opts.messageId, opts.threadId) as
+            { thread_id: string; seq: number; role: string; attachments_json: string | null } | undefined)
+        : (this.db.prepare('SELECT thread_id, seq, role, attachments_json FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
+            { thread_id: string; seq: number; role: string; attachments_json: string | null } | undefined);
       if (!target || target.role !== 'user') return { ok: false as const, reason: 'notFound' as const };
+      const threadId = target.thread_id;
+      const streaming = this.db
+        .prepare(`SELECT 1 FROM workspace_ask_messages WHERE thread_id = ? AND status = 'streaming' LIMIT 1`)
+        .get(threadId);
+      if (streaming) return { ok: false as const, reason: 'busy' as const };
       const keptAttachments = target.attachments_json
         ? (parseJson<AttachmentPart[] | undefined>(target.attachments_json, undefined) ?? [])
         : [];
@@ -7835,25 +8009,24 @@ export class Store {
       }
       const seq = Number(target.seq);
       const droppedRows = this.db
-        .prepare('SELECT attachments_json FROM workspace_ask_messages WHERE seq > ? AND attachments_json IS NOT NULL')
-        .all(seq) as { attachments_json: string }[];
+        .prepare('SELECT attachments_json FROM workspace_ask_messages WHERE thread_id = ? AND seq > ? AND attachments_json IS NOT NULL')
+        .all(threadId, seq) as { attachments_json: string }[];
       const keptIds = new Set(keptAttachments.map((a) => a.id));
       const droppedAttachments = droppedRows
         .flatMap((r) => parseJson<AttachmentPart[] | undefined>(r.attachments_json, undefined) ?? [])
         .filter((a) => !keptIds.has(a.id));
       const agentMsgId = randomUUID();
-      this.db.prepare('DELETE FROM workspace_ask_messages WHERE seq > ?').run(seq);
-      this.db.prepare('UPDATE workspace_ask_messages SET text = ?, created_at = ? WHERE id = ?').run(opts.question, now, opts.messageId);
+      this.db.prepare('DELETE FROM workspace_ask_messages WHERE thread_id = ? AND seq > ?').run(threadId, seq);
+      this.db
+        .prepare('UPDATE workspace_ask_messages SET text = ?, created_at = ? WHERE id = ? AND thread_id = ?')
+        .run(opts.question, now, opts.messageId, threadId);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at)
-           VALUES (1, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             lead_provider = excluded.lead_provider,
-             lead_name = excluded.lead_name,
-             updated_at = MAX(workspace_ask_state.updated_at + 1, excluded.updated_at)`,
+          `UPDATE workspace_ask_threads
+           SET lead_provider = ?, lead_name = ?, updated_at = MAX(updated_at + 1, ?)
+           WHERE id = ?`,
         )
-        .run(opts.leadProvider, opts.leadName, now);
+        .run(opts.leadProvider, opts.leadName, now, threadId);
       this.db
         .prepare(
           `UPDATE notifications SET read_at = ?
@@ -7862,21 +8035,22 @@ export class Store {
         .run(now);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, routes_json, resumes, lang, created_at)
-           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
+          `INSERT INTO workspace_ask_messages (id, thread_id, seq, role, text, attachments_json, status, error, routes_json, resumes, lang, created_at)
+           VALUES (?, ?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, 0, ?, ?)`,
         )
-        .run(agentMsgId, seq + 1, nul(opts.lang), now);
-      const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
+        .run(agentMsgId, threadId, seq + 1, nul(opts.lang), now);
+      const thread = this.workspaceAskThreadById(threadId)!;
       return { ok: true as const, thread, agentMessageId: agentMsgId, keptAttachments, droppedAttachments };
     });
   }
 
   /**
-   * Atomically replaces a failed/stopped agent answer in global Ask-the-Lead with a fresh streaming
+   * Atomically replaces a failed/stopped agent answer in a global Ask-the-Lead thread with a fresh streaming
    * placeholder (new ID, `resumes = 0`) at the exact same `seq`, preserving the preceding user question,
-   * all attachments, and any other turns.
+   * all attachments, and any other turns in that thread.
    */
   retryWorkspaceAskTurn(opts: {
+    threadId?: string;
     messageId: string;
     leadProvider: Provider;
     leadName: string;
@@ -7887,18 +8061,30 @@ export class Store {
     | { ok: false; reason: 'busy' | 'notFound' | 'notRetryable' } {
     const now = opts.now ?? Date.now();
     return transaction(this.db, () => {
-      const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
-      if (streaming) return { ok: false as const, reason: 'busy' as const };
-      const target = this.db.prepare('SELECT seq, role, status FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
-        { seq: number; role: string; status: WorkspaceAskMessageStatus } | undefined;
+      const target = opts.threadId
+        ? (this.db
+            .prepare('SELECT thread_id, seq, role, status FROM workspace_ask_messages WHERE id = ? AND thread_id = ?')
+            .get(opts.messageId, opts.threadId) as
+            { thread_id: string; seq: number; role: string; status: WorkspaceAskMessageStatus } | undefined)
+        : (this.db.prepare('SELECT thread_id, seq, role, status FROM workspace_ask_messages WHERE id = ?').get(opts.messageId) as
+            { thread_id: string; seq: number; role: string; status: WorkspaceAskMessageStatus } | undefined);
       if (!target) return { ok: false as const, reason: 'notFound' as const };
+      const threadId = target.thread_id;
+      const streaming = this.db
+        .prepare(`SELECT 1 FROM workspace_ask_messages WHERE thread_id = ? AND status = 'streaming' LIMIT 1`)
+        .get(threadId);
+      if (streaming) return { ok: false as const, reason: 'busy' as const };
       if (target.role !== 'agent' || (target.status !== 'error' && target.status !== 'aborted')) {
         return { ok: false as const, reason: 'notRetryable' as const };
       }
       const seq = Number(target.seq);
       const userRow = this.db
-        .prepare(`SELECT text, attachments_json FROM workspace_ask_messages WHERE role = 'user' AND seq < ? ORDER BY seq DESC LIMIT 1`)
-        .get(seq) as { text: string; attachments_json: string | null } | undefined;
+        .prepare(
+          `SELECT text, attachments_json FROM workspace_ask_messages
+           WHERE thread_id = ? AND role = 'user' AND seq < ?
+           ORDER BY seq DESC LIMIT 1`,
+        )
+        .get(threadId, seq) as { text: string; attachments_json: string | null } | undefined;
       if (!userRow) return { ok: false as const, reason: 'notRetryable' as const };
       const attachments = userRow.attachments_json
         ? (parseJson<AttachmentPart[] | undefined>(userRow.attachments_json, undefined) ?? [])
@@ -7907,17 +8093,14 @@ export class Store {
         return { ok: false as const, reason: 'notRetryable' as const };
       }
       const agentMsgId = randomUUID();
-      this.db.prepare('DELETE FROM workspace_ask_messages WHERE id = ?').run(opts.messageId);
+      this.db.prepare('DELETE FROM workspace_ask_messages WHERE id = ? AND thread_id = ?').run(opts.messageId, threadId);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_state (id, lead_provider, lead_name, updated_at)
-           VALUES (1, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             lead_provider = excluded.lead_provider,
-             lead_name = excluded.lead_name,
-             updated_at = MAX(workspace_ask_state.updated_at + 1, excluded.updated_at)`,
+          `UPDATE workspace_ask_threads
+           SET lead_provider = ?, lead_name = ?, updated_at = MAX(updated_at + 1, ?)
+           WHERE id = ?`,
         )
-        .run(opts.leadProvider, opts.leadName, now);
+        .run(opts.leadProvider, opts.leadName, now, threadId);
       this.db
         .prepare(
           `UPDATE notifications SET read_at = ?
@@ -7926,53 +8109,71 @@ export class Store {
         .run(now);
       this.db
         .prepare(
-          `INSERT INTO workspace_ask_messages (id, seq, role, text, attachments_json, status, error, notices_json, routes_json, resumes, lang, created_at)
-           VALUES (?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, NULL, 0, ?, ?)`,
+          `INSERT INTO workspace_ask_messages (id, thread_id, seq, role, text, attachments_json, status, error, notices_json, routes_json, resumes, lang, created_at)
+           VALUES (?, ?, ?, 'agent', '', NULL, 'streaming', NULL, NULL, NULL, 0, ?, ?)`,
         )
-        .run(agentMsgId, seq, nul(opts.lang), now);
-      const thread = this.workspaceAskThread({ provider: opts.leadProvider, name: opts.leadName });
+        .run(agentMsgId, threadId, seq, nul(opts.lang), now);
+      const thread = this.workspaceAskThreadById(threadId)!;
       return { ok: true as const, thread, agentMessageId: agentMsgId, question: userRow.text, attachments };
     });
   }
 
-  /** Returns any streaming global Ask-the-Lead agent message left behind by a server stop/crash. */
-  interruptedWorkspaceAsk():
-    { agentMessageId: string; question: string; attachments: AttachmentPart[]; resumes: number; lang?: Lang } | undefined {
-    const row = this.db
+  /** Returns all streaming global Ask-the-Lead agent messages left behind by a server stop/crash. */
+  interruptedWorkspaceAsks(): {
+    threadId: string;
+    agentMessageId: string;
+    question: string;
+    attachments: AttachmentPart[];
+    resumes: number;
+    lang?: Lang;
+  }[] {
+    const rows = this.db
       .prepare(
-        `SELECT id, seq, resumes, lang
+        `SELECT id, thread_id, seq, resumes, lang
          FROM workspace_ask_messages
          WHERE role = 'agent' AND status = 'streaming'
-         ORDER BY seq DESC LIMIT 1`,
+         ORDER BY created_at ASC, seq ASC`,
       )
-      .get() as { id: string; seq: number; resumes: number; lang: string | null } | undefined;
-    if (!row) return undefined;
-    const user = this.db
-      .prepare(`SELECT text, attachments_json FROM workspace_ask_messages WHERE role = 'user' AND seq < ? ORDER BY seq DESC LIMIT 1`)
-      .get(Number(row.seq)) as { text: string; attachments_json: string | null } | undefined;
-    const attachments = user?.attachments_json ? (parseJson<AttachmentPart[] | undefined>(user.attachments_json, undefined) ?? []) : [];
-    return {
-      agentMessageId: row.id,
-      question: user?.text ?? '',
-      attachments,
-      resumes: Number(row.resumes) || 0,
-      ...(row.lang === 'en' || row.lang === 'zh-TW' ? { lang: row.lang } : {}),
-    };
+      .all() as { id: string; thread_id: string; seq: number; resumes: number; lang: string | null }[];
+    const userStmt = this.db.prepare(
+      `SELECT text, attachments_json FROM workspace_ask_messages
+       WHERE thread_id = ? AND role = 'user' AND seq < ?
+       ORDER BY seq DESC LIMIT 1`,
+    );
+    return rows.map((row) => {
+      const user = userStmt.get(row.thread_id, Number(row.seq)) as { text: string; attachments_json: string | null } | undefined;
+      const attachments = user?.attachments_json ? (parseJson<AttachmentPart[] | undefined>(user.attachments_json, undefined) ?? []) : [];
+      return {
+        threadId: row.thread_id,
+        agentMessageId: row.id,
+        question: user?.text ?? '',
+        attachments,
+        resumes: Number(row.resumes) || 0,
+        ...(row.lang === 'en' || row.lang === 'zh-TW' ? { lang: row.lang } : {}),
+      };
+    });
+  }
+
+  /** Legacy helper returning the first interrupted global Ask-the-Lead run, if any. */
+  interruptedWorkspaceAsk():
+    | { threadId: string; agentMessageId: string; question: string; attachments: AttachmentPart[]; resumes: number; lang?: Lang }
+    | undefined {
+    return this.interruptedWorkspaceAsks()[0];
   }
 
   /** Atomically increments `resumes` and appends a restart notice on a streaming global Ask-the-Lead agent message. */
   bumpWorkspaceAskResume(messageId: string, notice: string, now = Date.now()): boolean {
     return transaction(this.db, () => {
       const row = this.db
-        .prepare(`SELECT notices_json FROM workspace_ask_messages WHERE id = ? AND role = 'agent' AND status = 'streaming'`)
-        .get(messageId) as { notices_json: string | null } | undefined;
+        .prepare(`SELECT thread_id, notices_json FROM workspace_ask_messages WHERE id = ? AND role = 'agent' AND status = 'streaming'`)
+        .get(messageId) as { thread_id: string; notices_json: string | null } | undefined;
       if (!row) return false;
       const prev = row.notices_json ? (parseJson<string[] | undefined>(row.notices_json, undefined) ?? []) : [];
       const res = this.db
         .prepare(`UPDATE workspace_ask_messages SET resumes = resumes + 1, notices_json = ? WHERE id = ? AND status = 'streaming'`)
         .run(JSON.stringify([...prev, notice]), messageId);
       if (Number(res.changes) === 0) return false;
-      this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
+      this.db.prepare('UPDATE workspace_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?').run(now, row.thread_id);
       return true;
     });
   }
@@ -7981,15 +8182,15 @@ export class Store {
   appendWorkspaceAskNotice(messageId: string, notice: string, now = Date.now()): boolean {
     return transaction(this.db, () => {
       const row = this.db
-        .prepare(`SELECT notices_json FROM workspace_ask_messages WHERE id = ? AND role = 'agent' AND status = 'streaming'`)
-        .get(messageId) as { notices_json: string | null } | undefined;
+        .prepare(`SELECT thread_id, notices_json FROM workspace_ask_messages WHERE id = ? AND role = 'agent' AND status = 'streaming'`)
+        .get(messageId) as { thread_id: string; notices_json: string | null } | undefined;
       if (!row) return false;
       const prev = row.notices_json ? (parseJson<string[] | undefined>(row.notices_json, undefined) ?? []) : [];
       const res = this.db
         .prepare(`UPDATE workspace_ask_messages SET notices_json = ? WHERE id = ? AND status = 'streaming'`)
         .run(JSON.stringify([...prev, notice]), messageId);
       if (Number(res.changes) === 0) return false;
-      this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
+      this.db.prepare('UPDATE workspace_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?').run(now, row.thread_id);
       return true;
     });
   }
@@ -8007,6 +8208,9 @@ export class Store {
     now = Date.now(),
   ): boolean {
     return transaction(this.db, () => {
+      const owner = this.db.prepare(`SELECT thread_id FROM workspace_ask_messages WHERE id = ? AND status = 'streaming'`).get(messageId) as
+        { thread_id: string } | undefined;
+      if (!owner) return false;
       const res = this.db
         .prepare(
           `UPDATE workspace_ask_messages
@@ -8032,14 +8236,37 @@ export class Store {
           messageId,
         );
       if (Number(res.changes) === 0) return false;
-      this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
+      this.db.prepare('UPDATE workspace_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?').run(now, owner.thread_id);
       return true;
     });
   }
 
-  /** Marks any streaming agent message in global Ask-the-Lead as `'aborted'` (keeping any partial streamed text) and returns the updated thread. */
+  /** Marks any streaming agent message in one global Ask-the-Lead thread as `'aborted'` (keeping partial text). */
+  stopWorkspaceAskThread(threadId: string, now = Date.now(), partialText?: string): WorkspaceAskThread | undefined {
+    return transaction(this.db, () => {
+      const exists = this.db.prepare('SELECT 1 FROM workspace_ask_threads WHERE id = ?').get(threadId);
+      if (!exists) return undefined;
+      const res = this.db
+        .prepare(
+          `UPDATE workspace_ask_messages
+           SET status = 'aborted',
+               text = CASE WHEN ? IS NOT NULL AND length(?) > 0 THEN ? ELSE text END
+           WHERE thread_id = ? AND role = 'agent' AND status = 'streaming'`,
+        )
+        .run(nul(partialText), nul(partialText), nul(partialText), threadId);
+      if (Number(res.changes) > 0) {
+        this.db.prepare('UPDATE workspace_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?').run(now, threadId);
+      }
+      return this.workspaceAskThreadById(threadId);
+    });
+  }
+
+  /** Marks any streaming agent message in global Ask-the-Lead as `'aborted'` (keeping partial text) and returns the updated thread. */
   stopWorkspaceAsk(fallbackLead: { provider: Provider; name: string }, now = Date.now(), partialText?: string): WorkspaceAskThread {
     return transaction(this.db, () => {
+      const affected = this.db
+        .prepare(`SELECT DISTINCT thread_id FROM workspace_ask_messages WHERE role = 'agent' AND status = 'streaming'`)
+        .all() as { thread_id: string }[];
       const res = this.db
         .prepare(
           `UPDATE workspace_ask_messages
@@ -8049,13 +8276,46 @@ export class Store {
         )
         .run(nul(partialText), nul(partialText), nul(partialText));
       if (Number(res.changes) > 0) {
-        this.db.prepare('UPDATE workspace_ask_state SET updated_at = MAX(updated_at + 1, ?) WHERE id = 1').run(now);
+        const upd = this.db.prepare('UPDATE workspace_ask_threads SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?');
+        for (const row of affected) upd.run(now, row.thread_id);
       }
-      return this.workspaceAskThread(fallbackLead);
+      return this.workspaceAskThread(fallbackLead, affected[0]?.thread_id);
     });
   }
 
-  /** Clears all persisted global Ask-the-Lead messages unless a run is currently streaming. */
+  /**
+   * Deletes one persisted global Ask-the-Lead thread along with all its messages, returning any
+   * attachment descriptors that the caller must remove from disk. Marks unread workspace-ask
+   * notifications read when no threads remain.
+   */
+  deleteWorkspaceAskThread(
+    threadId: string,
+    now = Date.now(),
+  ): { ok: true; attachments: AttachmentPart[]; remainingCount: number } | { ok: false; reason: 'not-found' } {
+    return transaction(this.db, () => {
+      const exists = this.db.prepare('SELECT 1 FROM workspace_ask_threads WHERE id = ?').get(threadId);
+      if (!exists) return { ok: false as const, reason: 'not-found' as const };
+      const attRows = this.db
+        .prepare('SELECT attachments_json FROM workspace_ask_messages WHERE thread_id = ? AND attachments_json IS NOT NULL')
+        .all(threadId) as { attachments_json: string }[];
+      const attachments = attRows.flatMap((r) => parseJson<AttachmentPart[] | undefined>(r.attachments_json, undefined) ?? []);
+      this.db.prepare('DELETE FROM workspace_ask_messages WHERE thread_id = ?').run(threadId);
+      this.db.prepare('DELETE FROM workspace_ask_threads WHERE id = ?').run(threadId);
+      const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM workspace_ask_threads').get() as { n: number };
+      const remainingCount = Number(n);
+      if (remainingCount === 0) {
+        this.db
+          .prepare(
+            `UPDATE notifications SET read_at = ?
+             WHERE read_at IS NULL AND conversation_id IS NULL AND group_id IS NULL AND kind IN ('workspaceAsk', 'workspaceAskError')`,
+          )
+          .run(now);
+      }
+      return { ok: true as const, attachments, remainingCount };
+    });
+  }
+
+  /** Clears all persisted global Ask-the-Lead threads and messages unless any run is currently streaming. */
   clearWorkspaceAsk(
     fallbackLead: { provider: Provider; name: string },
     now = Date.now(),
@@ -8064,7 +8324,7 @@ export class Store {
       const streaming = this.db.prepare(`SELECT 1 FROM workspace_ask_messages WHERE status = 'streaming' LIMIT 1`).get();
       if (streaming) return { ok: false as const, reason: 'busy' as const };
       this.db.prepare('DELETE FROM workspace_ask_messages').run();
-      this.db.prepare('DELETE FROM workspace_ask_state').run();
+      this.db.prepare('DELETE FROM workspace_ask_threads').run();
       this.db
         .prepare(
           `UPDATE notifications SET read_at = ?

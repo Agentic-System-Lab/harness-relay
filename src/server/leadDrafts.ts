@@ -597,7 +597,7 @@ export class LeadDrafts {
     signal?: AbortSignal,
     onPartialAnswer?: (text: string) => void,
     attachments?: readonly AttachmentPart[],
-    opts: { onNotice?: (text: string) => void; onResetStream?: () => void } = {},
+    opts: { threadId?: string; onNotice?: (text: string) => void; onResetStream?: () => void } = {},
   ): Promise<WorkspaceAskReply> {
     const known = input.knownSecretValues ?? [];
     const ctx = workspaceAskContext(input);
@@ -614,8 +614,9 @@ export class LeadDrafts {
     const images = uploadsAllowed && attachments?.length ? workspaceAskImageInputs([...attachments]) : [];
     let lastStreamed = '';
     const answer = await this.run({
-      key: 'workspace-ask',
+      key: opts.threadId ? `workspace-ask.${opts.threadId}` : 'workspace-ask',
       dataOnly: policy.dataOnly,
+      ephemeralState: true,
       permission: policy.permission,
       freshState: policy.freshState,
       ...(policy.attachesHostFiles ? {} : { cwds: undefined, projectGroup: undefined }),
