@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { EXTERNAL_BOT_LIMITS, normalizeExternalBotPublicOrigin, normalizeExternalBotWebhookUrl } from '../../shared/externalBots';
 import type {
   ExternalBotApprovalPolicy,
@@ -30,14 +30,20 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
   const [view, setView] = useState<ExternalBotsView | null>(null);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [toggleError, setToggleError] = useState('');
+  const [saveFeedback, setSaveFeedback] = useState<{ kind: 'ok' | 'error'; text: string; seq: number } | null>(null);
+  const [createError, setCreateError] = useState('');
+  const [clientNote, setClientNote] = useState('');
+  const [clientError, setClientError] = useState('');
+  const saveSeqRef = useRef(0);
+  const saveTimerRef = useRef<number | undefined>(undefined);
 
   // Editable settings form state
   const [publicOrigin, setPublicOrigin] = useState('');
   const [maxPermission, setMaxPermission] = useState<ExternalBotMaxPermission>('auto');
   const [approvals, setApprovals] = useState<ExternalBotApprovalPolicy>('ask');
-  const [maxConcurrentRuns, setMaxConcurrentRuns] = useState<number>(EXTERNAL_BOT_LIMITS.defaultConcurrentRuns);
+  const [maxConcurrentRuns, setMaxConcurrentRuns] = useState<string>(String(EXTERNAL_BOT_LIMITS.defaultConcurrentRuns));
   const [defaultBudgetUsd, setDefaultBudgetUsd] = useState('');
   const [groupName, setGroupName] = useState<string>(EXTERNAL_BOT_LIMITS.defaultGroupName);
   const [quietWhenBrowserActive, setQuietWhenBrowserActive] = useState(true);
@@ -60,11 +66,18 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
   // Copy feedback
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  const clearSaveFeedback = useCallback(() => {
+    window.clearTimeout(saveTimerRef.current);
+    setSaveFeedback(null);
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(saveTimerRef.current), []);
+
   const syncForm = useCallback((v: ExternalBotsView) => {
     setPublicOrigin(v.settings.publicOrigin ?? '');
     setMaxPermission(v.settings.maxPermission);
     setApprovals(v.settings.approvals);
-    setMaxConcurrentRuns(v.settings.maxConcurrentRuns);
+    setMaxConcurrentRuns(String(v.settings.maxConcurrentRuns));
     setDefaultBudgetUsd(v.settings.defaultBudgetUsd !== undefined ? String(v.settings.defaultBudgetUsd) : '');
     setGroupName(v.settings.groupName);
     setQuietWhenBrowserActive(v.settings.quietWhenBrowserActive);
@@ -99,31 +112,45 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
     const prev = view;
     if (prev) setView({ ...prev, settings: { ...prev.settings, enabled } });
     setBusy(true);
-    setError('');
-    setNote('');
+    setToggleError('');
+    clearSaveFeedback();
     try {
       const next = await api.updateExternalBots({ enabled });
       setView(next);
       syncForm(next);
     } catch (e) {
       if (prev) setView(prev);
-      setError((e as Error).message);
+      setToggleError((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
   const saveSettings = async () => {
-    setError('');
-    setNote('');
+    clearSaveFeedback();
+    const seq = ++saveSeqRef.current;
     const originCheck = normalizeExternalBotPublicOrigin(publicOrigin);
     if (originCheck.error) {
-      setError(eb.publicOriginInvalid);
+      setSaveFeedback({ kind: 'error', text: eb.publicOriginInvalid, seq });
+      return;
+    }
+    const parsedConcurrent = Number(maxConcurrentRuns.trim());
+    if (
+      !maxConcurrentRuns.trim() ||
+      !Number.isInteger(parsedConcurrent) ||
+      parsedConcurrent < EXTERNAL_BOT_LIMITS.minConcurrentRuns ||
+      parsedConcurrent > EXTERNAL_BOT_LIMITS.maxConcurrentRuns
+    ) {
+      setSaveFeedback({
+        kind: 'error',
+        text: eb.maxConcurrentRunsInvalid(EXTERNAL_BOT_LIMITS.minConcurrentRuns, EXTERNAL_BOT_LIMITS.maxConcurrentRuns),
+        seq,
+      });
       return;
     }
     const parsedBudget = defaultBudgetUsd.trim() ? Number(defaultBudgetUsd.trim()) : null;
     if (parsedBudget !== null && (!Number.isFinite(parsedBudget) || parsedBudget <= 0 || parsedBudget > EXTERNAL_BOT_LIMITS.maxBudgetUsd)) {
-      setError(eb.defaultBudgetUsd);
+      setSaveFeedback({ kind: 'error', text: eb.defaultBudgetInvalid(EXTERNAL_BOT_LIMITS.maxBudgetUsd), seq });
       return;
     }
     const enablingFull = maxPermission === 'full' && view?.settings.maxPermission !== 'full';
@@ -131,37 +158,41 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
       return;
     }
     setBusy(true);
+    setSaving(true);
     try {
       const next = await api.updateExternalBots({
         publicOrigin: originCheck.value ?? null,
         maxPermission,
         approvals,
         ...(enablingFull ? { confirmFullAccess: true } : {}),
-        maxConcurrentRuns,
+        maxConcurrentRuns: parsedConcurrent,
         defaultBudgetUsd: parsedBudget,
         groupName: groupName.trim() || EXTERNAL_BOT_LIMITS.defaultGroupName,
         quietWhenBrowserActive,
       });
       setView(next);
       syncForm(next);
-      setNote(eb.saved);
+      setSaveFeedback({ kind: 'ok', text: eb.saved, seq });
+      saveTimerRef.current = window.setTimeout(() => {
+        setSaveFeedback((cur) => (cur?.seq === seq ? null : cur));
+      }, 4500);
     } catch (e) {
-      setError((e as Error).message);
+      setSaveFeedback({ kind: 'error', text: (e as Error).message, seq });
     } finally {
+      setSaving(false);
       setBusy(false);
     }
   };
 
   const createToken = async () => {
-    setError('');
-    setNote('');
+    setCreateError('');
     if (!botName.trim()) {
-      setError(eb.botName);
+      setCreateError(eb.botName);
       return;
     }
     const wh = normalizeExternalBotWebhookUrl(botWebhookUrl);
     if (wh.error) {
-      setError(eb.webhookUrlInvalid);
+      setCreateError(eb.webhookUrlInvalid);
       return;
     }
     setBusy(true);
@@ -177,18 +208,18 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
       setBotWebhookUrl('');
       await refresh();
     } catch (e) {
-      setError((e as Error).message);
+      setCreateError((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
   const saveClientWebhook = async (client: ExternalBotClientView) => {
-    setError('');
-    setNote('');
+    setClientError('');
+    setClientNote('');
     const wh = normalizeExternalBotWebhookUrl(editingWebhookUrl);
     if (wh.error) {
-      setError(eb.webhookUrlInvalid);
+      setClientError(eb.webhookUrlInvalid);
       return;
     }
     setBusy(true);
@@ -197,9 +228,10 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
       setEditingClientId(null);
       setEditingWebhookUrl('');
       if (res.webhookSecret) setRotatedSecret({ clientId: client.id, secret: res.webhookSecret });
+      setClientNote(eb.saved);
       await refresh();
     } catch (e) {
-      setError((e as Error).message);
+      setClientError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -207,13 +239,13 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
 
   const testWebhook = async (client: ExternalBotClientView) => {
     setBusy(true);
-    setError('');
-    setNote('');
+    setClientError('');
+    setClientNote('');
     try {
       await api.testExternalBotWebhook(client.id);
-      setNote(eb.testWebhookOk);
+      setClientNote(eb.testWebhookOk);
     } catch (e) {
-      setError((e as Error).message);
+      setClientError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -222,15 +254,15 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
   const revokeClient = async (client: ExternalBotClientView) => {
     if (!confirm(eb.confirmRevoke(client.name))) return;
     setBusy(true);
-    setError('');
-    setNote('');
+    setClientError('');
+    setClientNote('');
     try {
       await api.revokeExternalBotClient(client.id);
       if (created?.client.id === client.id) setCreated(null);
       if (rotatedSecret?.clientId === client.id) setRotatedSecret(null);
       await refresh();
     } catch (e) {
-      setError((e as Error).message);
+      setClientError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -259,6 +291,11 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
               <span>{eb.enable}</span>
             </label>
           </div>
+          {toggleError && (
+            <p className="error-line ext-bots-inline-error" role="alert">
+              {toggleError}
+            </p>
+          )}
 
           {!view.settings.enabled ? (
             <p className="muted small">{eb.disabledNote}</p>
@@ -302,7 +339,10 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
                     value={publicOrigin}
                     placeholder={eb.publicOriginPlaceholder}
                     disabled={busy}
-                    onChange={(e) => setPublicOrigin(e.target.value)}
+                    onChange={(e) => {
+                      setPublicOrigin(e.target.value);
+                      clearSaveFeedback();
+                    }}
                   />
                   <p className="muted small ext-bots-field-hint">
                     {eb.publicOriginHint}{' '}
@@ -325,7 +365,10 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
                       disabled={busy}
                       onChange={(e) => {
                         const v = e.target.value;
-                        if (v === 'read-only' || v === 'edit' || v === 'auto' || v === 'full') setMaxPermission(v);
+                        if (v === 'read-only' || v === 'edit' || v === 'auto' || v === 'full') {
+                          setMaxPermission(v);
+                          clearSaveFeedback();
+                        }
                       }}
                     >
                       <option value="auto">{eb.permAuto}</option>
@@ -339,7 +382,14 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
                   {maxPermission !== 'full' && (
                     <label className="ext-bots-field">
                       <span className="small">{eb.approvals}</span>
-                      <select value={approvals} disabled={busy} onChange={(e) => setApprovals(e.target.value === 'deny' ? 'deny' : 'ask')}>
+                      <select
+                        value={approvals}
+                        disabled={busy}
+                        onChange={(e) => {
+                          setApprovals(e.target.value === 'deny' ? 'deny' : 'ask');
+                          clearSaveFeedback();
+                        }}
+                      >
                         <option value="ask">{eb.approvalsAsk}</option>
                         <option value="deny">{eb.approvalsDeny}</option>
                       </select>
@@ -355,7 +405,10 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
                       max={EXTERNAL_BOT_LIMITS.maxConcurrentRuns}
                       value={maxConcurrentRuns}
                       disabled={busy}
-                      onChange={(e) => setMaxConcurrentRuns(Number(e.target.value))}
+                      onChange={(e) => {
+                        setMaxConcurrentRuns(e.target.value);
+                        clearSaveFeedback();
+                      }}
                     />
                   </label>
 
@@ -369,7 +422,10 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
                       value={defaultBudgetUsd}
                       placeholder={eb.defaultBudgetPlaceholder}
                       disabled={busy}
-                      onChange={(e) => setDefaultBudgetUsd(e.target.value)}
+                      onChange={(e) => {
+                        setDefaultBudgetUsd(e.target.value);
+                        clearSaveFeedback();
+                      }}
                     />
                   </label>
 
@@ -380,7 +436,10 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
                       maxLength={EXTERNAL_BOT_LIMITS.maxGroupName}
                       value={groupName}
                       disabled={busy}
-                      onChange={(e) => setGroupName(e.target.value)}
+                      onChange={(e) => {
+                        setGroupName(e.target.value);
+                        clearSaveFeedback();
+                      }}
                     />
                     <span className="muted small">{eb.groupNameHint}</span>
                   </label>
@@ -391,16 +450,29 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
                     type="checkbox"
                     checked={quietWhenBrowserActive}
                     disabled={busy}
-                    onChange={(e) => setQuietWhenBrowserActive(e.target.checked)}
+                    onChange={(e) => {
+                      setQuietWhenBrowserActive(e.target.checked);
+                      clearSaveFeedback();
+                    }}
                   />
                   <span>{eb.quietWhenBrowserActive}</span>
                 </label>
 
-                <div className="button-row">
+                <div className="button-row ext-bots-save-row">
                   <button type="button" className="primary" disabled={busy} onClick={() => void saveSettings()}>
-                    {eb.save}
+                    {saving ? eb.saving : eb.save}
                   </button>
+                  {saveFeedback?.kind === 'ok' && (
+                    <span key={saveFeedback.seq} className="ext-bots-save-ok small" role="status" aria-live="polite">
+                      ✓ {saveFeedback.text}
+                    </span>
+                  )}
                 </div>
+                {saveFeedback?.kind === 'error' && (
+                  <p className="error-line ext-bots-inline-error" role="alert">
+                    {saveFeedback.text}
+                  </p>
+                )}
               </div>
 
               <div className="ext-bots-section">
@@ -482,6 +554,11 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
                     {eb.createToken}
                   </button>
                 </div>
+                {createError && (
+                  <p className="error-line ext-bots-inline-error" role="alert">
+                    {createError}
+                  </p>
+                )}
 
                 {created && (
                   <div className="ext-bots-secret-box" role="status">
@@ -519,6 +596,16 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
                   <h3 className="ext-bots-subhead">{eb.clientsTitle}</h3>
                   <span className="muted small">{eb.activeRuns(view.activeBotRuns)}</span>
                 </div>
+                {clientNote && (
+                  <p className="ext-bots-save-ok small" role="status" aria-live="polite">
+                    ✓ {clientNote}
+                  </p>
+                )}
+                {clientError && (
+                  <p className="error-line ext-bots-inline-error" role="alert">
+                    {clientError}
+                  </p>
+                )}
 
                 {view.clients.length === 0 ? (
                   <p className="muted small">{eb.emptyClients}</p>
@@ -629,8 +716,11 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
         </div>
       )}
 
-      {note && <p className="muted small">{note}</p>}
-      {(error || loadError) && <p className="error-line">{error || loadError}</p>}
+      {loadError && (
+        <p className="error-line" role="alert">
+          {loadError}
+        </p>
+      )}
     </Wrapper>
   );
 }

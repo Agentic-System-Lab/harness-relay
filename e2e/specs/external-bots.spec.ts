@@ -46,7 +46,7 @@ test.describe('External bots (Remote MCP + OAuth 2.1)', () => {
     await permSelect.selectOption('edit');
     await card.getByLabel('Actions beyond the permission').selectOption('deny');
     await card.getByRole('button', { name: 'Save settings' }).click();
-    await expect(card).toContainText('External bot settings saved.');
+    await expect(card.locator('.ext-bots-save-row .ext-bots-save-ok')).toContainText('External bot settings saved.');
 
     // Selecting Full access displays a warning and requires explicit confirmation before saving
     await permSelect.selectOption('full');
@@ -56,7 +56,7 @@ test.describe('External bots (Remote MCP + OAuth 2.1)', () => {
     // Dismissing confirmation keeps the server setting unchanged; switching back to auto saves cleanly
     await permSelect.selectOption('auto');
     await card.getByRole('button', { name: 'Save settings' }).click();
-    await expect(card).toContainText('External bot settings saved.');
+    await expect(card.locator('.ext-bots-save-row .ext-bots-save-ok')).toContainText('External bot settings saved.');
 
     // Create personal token and verify one-time reveal + connected client row
     await card.getByLabel('Bot name').fill('My Claude Duet');

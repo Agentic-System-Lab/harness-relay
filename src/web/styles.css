@@ -22122,6 +22122,35 @@ mark.side-follow-up-mark:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.ext-bots-save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.ext-bots-save-ok {
+  margin: 0;
+  color: var(--ok, #16a34a);
+  font-weight: 500;
+  animation: ext-bots-fade-in 0.18s ease-out;
+}
+
+.ext-bots-inline-error {
+  margin: 0;
+}
+
+@keyframes ext-bots-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .ext-bots-body {
   display: flex;
   flex-direction: column;
