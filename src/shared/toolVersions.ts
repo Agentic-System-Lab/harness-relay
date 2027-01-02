@@ -15,7 +15,7 @@ export const OLLAMA_PINNED_VERSION = '0.40.26';
 export const WHISPER_ENGINE_TAG = 'b5907';
 
 /** Pinned `k2-fsa/sherpa-onnx` release tag for offline speaker diarization (`src/server/diarization.ts`) and local neural TTS (`src/server/tts.ts`). */
-export const SHERPA_RELEASE_TAG = 'v2.0.3';
+export const SHERPA_RELEASE_TAG = 'v2.0.4';
 
 /** Pinned `ollaya-dev/ollaya` release tag for System 1 decision models (`src/server/decisionSetup.ts`). */
 export const OLLAYA_PINNED_TAG = 'v0.18.0';

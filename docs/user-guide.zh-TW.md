@@ -35,7 +35,7 @@ npm start
 - [Anthropic Claude Code](https://docs.claude.com/en/docs/claude-code)（`claude`；以 2.1.358 驗證過；需要 2.1.83 以上）
 - [OpenAI Codex](https://github.com/openai/codex)（`codex`；以 0.180.0 驗證過；需要 0.133.0 以上）
 - [xAI Grok](https://github.com/xai-org/grok-build)（`grok`；以 1.0.77 驗證過；需要 1.0.0 以上）
-- [Google Antigravity](https://antigravity.google/download)（`agy`；在 macOS 與 Linux 上以 1.6.4 驗證過，Windows 上以 1.5.6 驗證過；需要 1.5.0 以上），用你的 Google 帳號或 Gemini API key 登入，而且只用 Google 自己的 Gemini 模型執行（見[登入](#登入)）
+- [Google Antigravity](https://antigravity.google/download)（`agy`；在 macOS 與 Linux 上以 1.6.7 驗證過，Windows 上以 1.5.6 驗證過；需要 1.5.0 以上），用你的 Google 帳號或 Gemini API key 登入，而且只用 Google 自己的 Gemini 模型執行（見[登入](#登入)）
 - [GitHub Copilot](https://github.com/features/copilot/cli)（`copilot`，npm `@github/copilot`；在 macOS 與 Linux 上以 1.0.129 驗證過，Windows 上以 1.0.109 驗證過；需要 1.0.103 以上），用你的 GitHub 帳號或 GitHub token 登入。在 Linux 上，完全存取以外它的沙箱需要 bubblewrap、slirp4netns，以及 unprivileged user namespace 與 network namespace（見[各平台的作業系統沙箱 → Linux](sandboxing.zh-TW.md#linux)）。
 - [Meta Muse Code](https://dev.meta.ai/products/muse-code/)（`muse`；在 macOS 與 Linux 上以 1.5.1 驗證過，Windows 上以 1.4.18 驗證過；需要 1.4.18 以上），用你的 Meta 帳號或 Meta API key 登入
 
@@ -49,7 +49,7 @@ Muse Code 在 macOS 與 Linux 上用 `curl -fsSL https://dev.meta.ai/install.sh 
 | [Goose](https://formulae.brew.sh/formula/block-goose-cli)（`goose`） | `brew install block-goose-cli` | 1.64.0 | 1.38.0 |
 | [Cline](https://www.npmjs.com/package/cline)（`cline`） | `npm install -g --allow-scripts=cline cline@3.0.77` | 3.0.77 | 3.0.0 |
 | [OpenHands](https://pypi.org/project/openhands/)（`openhands`） | `uv tool install --with authlib==1.9.10 openhands==1.16.0`（需要 [uv](https://docs.astral.sh/uv/)） | 1.16.0 | 1.12.0 |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)（`pi`） | `npm install -g @earendil-works/pi-coding-agent@1.11.0`（需要 Node.js 22.19 以上） | 1.11.0 | 1.0.4 |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)（`pi`） | `npm install -g @earendil-works/pi-coding-agent@1.12.0`（需要 Node.js 22.19 以上） | 1.12.0 | 1.0.4 |
 
 #### 從設定頁安裝 CLI
 
@@ -640,7 +640,7 @@ Microsoft 365 在國家雲時，用 `RELAY_MICROSOFT_LOGIN_URL` 與 `RELAY_MICRO
 
 每個工作目錄可以有一台電腦：用 [Cua](https://github.com/trycua/cua) 做出的 Linux 桌面（Ubuntu、Xfce 與 Firefox），由這個資料夾的對話、它們的 agent 和你共用。它不是執行 Harness Relay 的那台電腦。agent 用電腦工具查看與操作它，你在對話旁邊看著，隨時可以接手。
 
-**安裝 Cua。** 開啟**設定 → 工具 → 開發與瀏覽 → 電腦（Cua）**，按**安裝 Cua**。Harness Relay 會把 Cua 的官方發行版（0.34.10）下載到它自己的資料夾，檢查校驗碼，並顯示下載進度，不會更動你電腦上的其他東西。你自己安裝的 0.31.0 以上的 `cua` 會直接拿來用（在 `PATH`、`~/.local/bin`，或 Windows 的 `%LOCALAPPDATA%\Programs\cua\bin`）；版本太舊時會指出是哪一個，並提供 Harness Relay 自己的版本。**檢查這台電腦能不能執行**會詢問 Cua（`cua runtime doctor`，需要幾秒），並說明缺了什麼。接著在**選擇成員以啟用工具**中，勾選可以使用電腦的助理。
+**安裝 Cua。** 開啟**設定 → 工具 → 開發與瀏覽 → 電腦（Cua）**，按**安裝 Cua**。Harness Relay 會把 Cua 的官方發行版（0.36.39）下載到它自己的資料夾，檢查校驗碼，並顯示下載進度，不會更動你電腦上的其他東西。你自己安裝的 0.31.0 以上的 `cua` 會直接拿來用（在 `PATH`、`~/.local/bin`，或 Windows 的 `%LOCALAPPDATA%\Programs\cua\bin`）；版本太舊時會指出是哪一個，並提供 Harness Relay 自己的版本。**檢查這台電腦能不能執行**會詢問 Cua（`cua runtime doctor`，需要幾秒），並說明缺了什麼。接著在**選擇成員以啟用工具**中，勾選可以使用電腦的助理。
 
 **更新 Cua。** Cua 在這裡不會自動更新：Harness Relay 安裝的是它檢查過的版本，較新的 Cua 會隨較新的 Harness Relay 而來。Harness Relay 安裝的 Cua 比那個版本舊時（由較早的 Harness Relay 安裝），同一列會說明，並提供**更新 Cua 到 …**。有電腦開機時會先問你：更新會關閉它們（裡面的檔案和軟體都會保留，之後要用時會自己喚醒），更新完成前，成員和你都不能使用電腦。更新失敗時，會保留你原本的版本。之後會為新的 Cua 重新下載桌面映像檔（映像檔相同時很快）。你自己安裝的 `cua` 請自己更新。
 

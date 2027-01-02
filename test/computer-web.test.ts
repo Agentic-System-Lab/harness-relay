@@ -199,7 +199,7 @@ describe('updating Harness Relay’s own Cua in Settings', () => {
     });
     expect(
       computerEngineState({
-        installs: '0.34.10',
+        installs: '0.36.39',
         computers: [],
         engine: { state: 'missing', environment: 'desktop-wsl', distro: 'HarnessRelay', canInstall: true },
       }),
@@ -212,7 +212,7 @@ describe('updating Harness Relay’s own Cua in Settings', () => {
     });
     expect(
       computerEngineState({
-        installs: '0.34.10',
+        installs: '0.36.39',
         computers: [],
         engine: { state: 'missing', environment: 'desktop-wsl', distro: 'HarnessRelay', canInstall: true, phase: 'restarting' },
       }),
@@ -225,7 +225,7 @@ describe('updating Harness Relay’s own Cua in Settings', () => {
     });
     expect(
       computerEngineState({
-        installs: '0.34.10',
+        installs: '0.36.39',
         computers: [],
         engine: { state: 'ready', environment: 'linux' },
       }),

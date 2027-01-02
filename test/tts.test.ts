@@ -25,6 +25,7 @@ import {
   TTS_LOCAL_MODEL_SPECS,
   TTS_MLX_REQUIRED_MEMORY_BYTES,
   TTS_SHERPA_BUILDS,
+  TTS_SHERPA_TAG,
   TtsService,
 } from '../src/server/tts';
 import {
@@ -135,7 +136,7 @@ describe('TtsService & /api/tts routes', () => {
     const ttsDir = join(root, 'tts');
     const build = TTS_SHERPA_BUILDS['linux-x64']!;
     const spec = TTS_LOCAL_MODEL_SPECS['kokoro-int8-v1.1'];
-    const binPath = join(ttsDir, 'engine', 'v2.0.3', build.bin);
+    const binPath = join(ttsDir, 'engine', TTS_SHERPA_TAG, build.bin);
     const modelDir = join(ttsDir, 'models', spec.dirName);
     mkdirSync(join(binPath, '..'), { recursive: true });
     mkdirSync(modelDir, { recursive: true });
@@ -190,7 +191,7 @@ describe('TtsService & /api/tts routes', () => {
     const ttsDir = join(root, 'tts-timeout');
     const build = TTS_SHERPA_BUILDS['linux-x64']!;
     const spec = TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'];
-    const binPath = join(ttsDir, 'engine', 'v2.0.3', build.bin);
+    const binPath = join(ttsDir, 'engine', TTS_SHERPA_TAG, build.bin);
     const modelDir = join(ttsDir, 'models', spec.dirName);
     mkdirSync(join(binPath, '..'), { recursive: true });
     mkdirSync(modelDir, { recursive: true });
@@ -226,8 +227,8 @@ describe('TtsService & /api/tts routes', () => {
     const ttsDir = join(root, 'tts-worker');
     const build = TTS_SHERPA_BUILDS['linux-x64']!;
     const spec = TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'];
-    const binPath = join(ttsDir, 'engine', 'v2.0.3', build.bin);
-    const libPath = join(ttsDir, 'engine', 'v2.0.3', build.libDir, 'libsherpa-onnx-c-api.so');
+    const binPath = join(ttsDir, 'engine', TTS_SHERPA_TAG, build.bin);
+    const libPath = join(ttsDir, 'engine', TTS_SHERPA_TAG, build.libDir, 'libsherpa-onnx-c-api.so');
     const modelDir = join(ttsDir, 'models', spec.dirName);
     mkdirSync(join(binPath, '..'), { recursive: true });
     mkdirSync(join(libPath, '..'), { recursive: true });
@@ -364,8 +365,8 @@ describe('TtsService & /api/tts routes', () => {
     const ttsDir = join(root, 'tts-worker-edge');
     const build = TTS_SHERPA_BUILDS['linux-x64']!;
     const spec = TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'];
-    const binPath = join(ttsDir, 'engine', 'v2.0.3', build.bin);
-    const libPath = join(ttsDir, 'engine', 'v2.0.3', build.libDir, 'libsherpa-onnx-c-api.so');
+    const binPath = join(ttsDir, 'engine', TTS_SHERPA_TAG, build.bin);
+    const libPath = join(ttsDir, 'engine', TTS_SHERPA_TAG, build.libDir, 'libsherpa-onnx-c-api.so');
     const modelDir = join(ttsDir, 'models', spec.dirName);
     mkdirSync(join(binPath, '..'), { recursive: true });
     mkdirSync(join(libPath, '..'), { recursive: true });
@@ -471,7 +472,7 @@ describe('TtsService & /api/tts routes', () => {
     });
     tts.update({ mode: 'local', localModel: 'kokoro-v1.1' });
     await vi.waitFor(() => expect(tts.status().local.warmup.state).toBe('ready'));
-    expect(lastInitMsg?.binDir).toBe(join(ttsDir, 'engine', 'v2.0.3', build.bin, '..'));
+    expect(lastInitMsg?.binDir).toBe(join(ttsDir, 'engine', TTS_SHERPA_TAG, build.bin, '..'));
     await vi.waitFor(() => expect(workerQuits).toBeGreaterThanOrEqual(1));
     const afterIdle = await tts.speak({ text: '閒置後自動重啟。', speakerKey: 'a1', lang: 'zh-TW' });
     expect(afterIdle.contentType).toBe('audio/wav');
@@ -967,7 +968,7 @@ describe('TtsService & /api/tts routes', () => {
     expect(mlxTts.status().local.backends.find((b) => b.id === 'mlx-metal')?.fit).toBe('fits');
 
     const cpuBuild = TTS_SHERPA_BUILDS['darwin-arm64']!;
-    const cpuBin = join(mlxRoot, 'engine', 'v2.0.3', cpuBuild.bin);
+    const cpuBin = join(mlxRoot, 'engine', TTS_SHERPA_TAG, cpuBuild.bin);
     const modelDir = join(mlxRoot, 'models', TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'].dirName);
     mkdirSync(join(cpuBin, '..'), { recursive: true });
     mkdirSync(modelDir, { recursive: true });
@@ -1265,7 +1266,7 @@ describe('TtsService & /api/tts routes', () => {
     writeFileSync(cudaFbPython, '#!/bin/sh\n', { mode: 0o755 });
     writeFileSync(join(cudaFbRoot, 'cuda', '.ready'), `${CUDA_QWEN_MODEL_ID}@${CUDA_QWEN_MODEL_REVISION}\n`);
     const cpuBuild = TTS_SHERPA_BUILDS['linux-x64']!;
-    const cpuBin = join(cudaFbRoot, 'engine', 'v2.0.3', cpuBuild.bin);
+    const cpuBin = join(cudaFbRoot, 'engine', TTS_SHERPA_TAG, cpuBuild.bin);
     const cpuModelDir = join(cudaFbRoot, 'models', TTS_LOCAL_MODEL_SPECS['kokoro-v1.1'].dirName);
     mkdirSync(join(cpuBin, '..'), { recursive: true });
     mkdirSync(cpuModelDir, { recursive: true });
