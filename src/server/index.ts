@@ -102,6 +102,10 @@ import { MeetingService, meetingTranscriptTool } from './meetings';
 import { TtsService } from './tts';
 import { VoiceService } from './voice';
 import { DecisionModelManager } from './decisionSetup';
+import { ProactiveService } from './proactive';
+import { NativeProactiveCapture } from './proactiveCapture';
+import { ProactiveRouter } from './proactiveRouter';
+import { relayFolderRefusal } from './protect';
 import { OllamaManager } from './ollama';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
@@ -644,6 +648,65 @@ gateway.register([
   }),
   memorySearchTool(orchestrator.memory, store),
 ]);
+const proactiveRouter = new ProactiveRouter({
+  settings,
+  providers,
+  native,
+  recentConversations: () =>
+    store
+      .list(
+        (id) => orchestrator.isRunning(id),
+        (id) => orchestrator.isWaiting(id),
+        (id) => orchestrator.isSorting(id),
+      )
+      .map((c) => ({ cwd: store.cwdOf(c.id), updatedAt: c.updatedAt, agents: c.agents })),
+  isEditAllowed: (cwd) => relayFolderRefusal({ cwd, extraCwds: [], permission: 'edit' }, agentFolderOptions(settings)) === undefined,
+});
+let nativeProactiveCapture: NativeProactiveCapture | undefined;
+const proactive = new ProactiveService({
+  db,
+  settings,
+  router: proactiveRouter,
+  memory: orchestrator.memory,
+  startDelegation: (item) => orchestrator.startProactiveDelegation(item),
+  sendToDesktop: parent
+    ? (msg) => parent.send(msg)
+    : (msg) => {
+        if (!nativeProactiveCapture?.available) return;
+        if (msg.type === 'proactive-config') nativeProactiveCapture.applyConfig(msg);
+        else if (msg.type === 'proactive-frame-ack') nativeProactiveCapture.ackFrame(msg.frameId);
+        else if (msg.type === 'proactive-capture-now') {
+          void nativeProactiveCapture.capture('hotkey').catch((err) => console.warn('[proactive] capture error:', (err as Error).message));
+        }
+      },
+  hasDesktop: () => Boolean(parent),
+  hasNativeCapture: () => Boolean(nativeProactiveCapture?.available),
+  isServerBusy: () => orchestrator.busy() > 0 || ollama.running() > 0,
+  isMeetingRecording: () => meetings.active()?.status === 'recording',
+  pinnedMemory: () => {
+    const notes = store.memoryNotes().filter((n) => n.state === 'active' && n.pinned && !n.cwd);
+    return notes
+      .slice(0, 8)
+      .map((n) => `- ${n.text}`)
+      .join('\n');
+  },
+});
+if (parent) {
+  parent.onProactiveFrame((frame) => {
+    void proactive.handleFrame(frame).catch((err) => console.warn('[proactive] frame error:', (err as Error).message));
+  });
+  parent.onProactiveHostState((state) => proactive.handleHostState(state));
+  parent.onProactiveUserAction((action) => {
+    void proactive.handleUserAction(action).catch((err) => console.warn('[proactive] action error:', (err as Error).message));
+  });
+} else {
+  nativeProactiveCapture = new NativeProactiveCapture({
+    onFrame: (frame) => {
+      void proactive.handleFrame(frame).catch((err) => console.warn('[proactive] frame error:', (err as Error).message));
+    },
+    onHostState: (state) => proactive.handleHostState(state),
+  });
+}
 const publisher = new AppPublisher(settings.publish, { owner: previewOwner });
 const previewTls = new PreviewTlsManager(db, settings, previews, {
   secrets,
@@ -681,6 +744,7 @@ const app = createApp({
   decisionManager,
   ollama,
   meetings,
+  proactive,
   ops: workspaceOps,
   channelTunnel,
   clis,
@@ -848,6 +912,7 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
     const dev = !built || isDevRun();
     console.log(`Sign this browser in (once, within an hour): ${signInLink(code, { host, port: info.port, dev })}`);
   }
+  proactive.syncDesktopConfig();
   orchestrator.voiceStatus = () => {
     const v = voice.status();
     return { mode: v.mode, ready: v.ready };
@@ -928,6 +993,8 @@ async function shutdown(code = 0): Promise<void> {
   providers.shutdown();
   openDryRun.shutdown();
   meetings.shutdown();
+  nativeProactiveCapture?.stop();
+  proactive.stop();
   voice.shutdown();
   tts.shutdown();
   decisionManager.stop();

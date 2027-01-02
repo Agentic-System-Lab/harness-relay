@@ -536,6 +536,7 @@ describe('the docs', () => {
       'labs',
       'labs-tools',
       'labs-decision',
+      'labs-proactive',
       'voice-setup',
       'runtime-limits',
     ];

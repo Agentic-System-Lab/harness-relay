@@ -154,3 +154,13 @@ Harness Relay bundles offline declarative Markdown skills (`src/server/recommend
 - **Skill adapted**:
   - `skills/hyperframes/SKILL.md` → `hyperframes-video`
 - **Modifications**: Flattened into a single-file offline HTML/CSS/GSAP deterministic video workflow, stripped usage-telemetry beacon commands (`events`), `npx` auto-downloads, `plugin-cli.mjs` wrapper paths, `references/` links, cross-skill slash commands, and cloud account prompts, and appended Harness Relay safety rules.
+
+---
+
+## 11. collaborative-agents/coco (Apache License 2.0)
+
+- **Repository**: https://github.com/collaborative-agents/coco
+- **License**: Apache License, Version 2.0 (root `LICENSE`)
+- **Concepts adapted**:
+  - Observer → Judge → Instant Suggestion proactive workflow and short-lived `SupportFeedback` anti-nagging suppression (`src/shared/proactive.ts`, `src/server/proactive.ts`)
+- **Modifications**: Re-implemented natively in TypeScript and Electron with zero Python dependencies and zero keystroke logging; extended with a three-tier sensing cascade (MSE diff & idle/meeting/window exclusion, optional SystemOne Tier 1 pre-filter, local Ollama vision presets), Horvitz utility calibration, live-capability delegation into isolated git worktrees, and Bend 2 formal verification (`bend/proactive.bend`).
