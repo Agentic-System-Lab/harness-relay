@@ -21,7 +21,7 @@ import type { SecretStore } from './secrets';
 
 /*
  * External bots storage (`external_bot_clients`, `external_bot_tokens`, `external_bot_oauth_codes`,
- * `external_bot_oauth_pending`, schema 104).
+ * `external_bot_oauth_pending`, schema 115).
  *
  * Security invariants:
  * - Bearer tokens and OAuth authorization codes are stored ONLY as SHA-256 hex digests; raw values

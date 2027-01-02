@@ -258,4 +258,169 @@ describe('Orchestrator external-bot runtime behavior', () => {
       rmSync(protectedDir, { recursive: true, force: true });
     }
   });
+
+  it('preserves externalBot provenance across usage_reset make-up turns (live ceiling clamp + allowRules without flipping unattended)', async () => {
+    settings.setExternalBotsSettings({ enabled: true, maxPermission: 'edit', approvals: 'ask' });
+    const conv = botConv({ mode: 'roundtable', rounds: 1, permission: 'edit' });
+    conv.agents = [conv.agents[0]!];
+    conv.allowRules = [{ kind: 'command', key: 'git status' }];
+    store.saveMeta(conv);
+
+    // Seed a failed agent message that was put off for a usage_reset during an externalBot run.
+    const userMsgId = 'u-usage-reset-1';
+    const failMsgId = 'a-usage-reset-1';
+    conv.messages.push(
+      {
+        id: userMsgId,
+        author: { kind: 'user' },
+        parts: [{ type: 'text', text: 'Run git status' }],
+        createdAt: Date.now() - 2000,
+        status: 'done',
+        externalBot: true,
+      },
+      {
+        id: failMsgId,
+        author: { kind: 'agent', agentId: conv.agents[0]!.id },
+        agentName: conv.agents[0]!.name,
+        provider: conv.agents[0]!.provider,
+        parts: [],
+        createdAt: Date.now() - 1000,
+        status: 'error',
+        error: 'usage limit',
+        usageQuestionId: userMsgId,
+        autonomous: true,
+      },
+    );
+    store.flush(conv.id);
+
+    // 1. Resume with allowRules still active (proves externalBot stayed true so isUnattendedRun() did NOT flip to true).
+    let allowRuleWorked = false;
+    let observedPerm: string | undefined;
+    fake.inTurn = async (name, o) => {
+      if (name !== 'Alice') return;
+      observedPerm = o.permission;
+      if (o.requestApproval) {
+        const ans = await o.requestApproval({ kind: 'command', tool: 'Bash', command: 'git status', detail: 'git status' });
+        allowRuleWorked = ans.allow;
+      }
+    };
+
+    const timer1 = store.durable.scheduleTimer({
+      kind: 'usage_reset',
+      conversationId: conv.id,
+      dedupeKey: `usage_reset:${conv.id}:${conv.agents[0]!.id}:1`,
+      wakeAt: Date.now() - 100,
+      payload: {
+        agentId: conv.agents[0]!.id,
+        messageId: failMsgId,
+        runId: 'prev-run-1',
+        at: Date.now() - 100,
+        lang: 'en',
+        provider: conv.agents[0]!.provider,
+        account: 'default',
+        autonomous: true,
+        externalBot: true,
+      },
+    });
+    const claimed1 = store.durable.claimTimer(timer1.id, Date.now(), timer1.wakeAt);
+    expect(claimed1).toBeDefined();
+    await orchestrator.handleDurableTimer(claimed1!);
+    await finish(conv.id);
+
+    expect(observedPerm).toBe('edit');
+    expect(allowRuleWorked).toBe(true);
+
+    // 2. Now lower maxPermission -> 'read-only' and approvals -> 'deny'; a second usage_reset turn must live-clamp!
+    const failMsgId2 = 'a-usage-reset-2';
+    conv.messages.push({
+      id: failMsgId2,
+      author: { kind: 'agent', agentId: conv.agents[0]!.id },
+      agentName: conv.agents[0]!.name,
+      provider: conv.agents[0]!.provider,
+      parts: [],
+      createdAt: Date.now() - 500,
+      status: 'error',
+      error: 'usage limit',
+      usageQuestionId: userMsgId,
+      autonomous: true,
+    });
+    store.flush(conv.id);
+
+    settings.setExternalBotsSettings({ enabled: true, maxPermission: 'read-only', approvals: 'deny' });
+    let observed2: { permission?: string; hasAsk: boolean } | undefined;
+    fake.inTurn = async (name, o) => {
+      if (name !== 'Alice') return;
+      observed2 = { permission: o.permission, hasAsk: Boolean(o.requestApproval) };
+    };
+
+    const timer2 = store.durable.scheduleTimer({
+      kind: 'usage_reset',
+      conversationId: conv.id,
+      dedupeKey: `usage_reset:${conv.id}:${conv.agents[0]!.id}:2`,
+      wakeAt: Date.now() - 50,
+      payload: {
+        agentId: conv.agents[0]!.id,
+        messageId: failMsgId2,
+        runId: 'prev-run-2',
+        at: Date.now() - 50,
+        lang: 'en',
+        provider: conv.agents[0]!.provider,
+        account: 'default',
+        autonomous: true,
+        externalBot: true,
+      },
+    });
+    const claimed2 = store.durable.claimTimer(timer2.id, Date.now(), timer2.wakeAt);
+    expect(claimed2).toBeDefined();
+    await orchestrator.handleDurableTimer(claimed2!);
+    await finish(conv.id);
+
+    expect(observed2).toEqual({ permission: 'read-only', hasAsk: false });
+  });
+
+  it('preserves externalBot provenance in durable planning/checks/review checkpoints across restart recovery', async () => {
+    settings.setExternalBotsSettings({ enabled: true, maxPermission: 'read-only', approvals: 'deny' });
+    const conv = botConv({ mode: 'roundtable', rounds: 1, permission: 'edit', approvals: 'auto', autoTeam: true, autoConfirm: true });
+    conv.messages.push({
+      id: 'u-plan-restart-1',
+      author: { kind: 'user' },
+      parts: [{ type: 'text', text: 'Plan and inspect repo' }],
+      createdAt: Date.now() - 1000,
+      status: 'done',
+      externalBot: true,
+    });
+    store.flush(conv.id);
+
+    // Simulate a server crash during the `planning` phase of an externalBot run.
+    store.durable.createRun({
+      conversationId: conv.id,
+      origin: 'user',
+      phase: 'planning',
+      checkpoint: {
+        design: 'message',
+        userRequested: true,
+        planContext: { autonomous: true, externalBot: true },
+        lang: 'en',
+      },
+    });
+
+    const observed: { permission?: string; hasAsk: boolean }[] = [];
+    fake.inTurn = async (name, o) => {
+      if (name === 'Alice' || name === 'Bob') {
+        observed.push({ permission: o.permission, hasAsk: Boolean(o.requestApproval) });
+      }
+    };
+
+    await orchestrator.resumeInterrupted();
+    await finish(conv.id);
+    // Allow any chained auto-team answerNext run to complete.
+    for (let i = 0; i < 40 && orchestrator.isRunning(conv.id); i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    await finish(conv.id);
+
+    // Resumed planning -> turns must stay clamped to the live external-bot ceiling (`read-only`, `approvals: 'deny'`).
+    expect(observed.length).toBeGreaterThan(0);
+    expect(observed.every((o) => o.permission === 'read-only' && o.hasAsk === false)).toBe(true);
+  });
 });

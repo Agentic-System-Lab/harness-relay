@@ -1383,6 +1383,7 @@ function takenAlike(a: DurableTimerRecord, b: DurableTimerRecord, questionOf: (t
     t.payload.refuseApprovals === true,
     t.payload.unattended ?? null,
     t.payload.autonomous === true,
+    t.payload.externalBot === true,
     t.payload.projectWake === true,
     t.payload.watchedJobWake === true,
     t.payload.autoFix ?? null,
@@ -9073,6 +9074,7 @@ export class Orchestrator {
       })
       .finally(() => {
         if (this.starting.get(conv.id) === going) this.starting.delete(conv.id);
+        if (opts.externalBot) this.releaseExternalBotSlot(conv.id);
       });
     this.starting.set(conv.id, going);
   }
@@ -10555,6 +10557,7 @@ export class Orchestrator {
             ...(builtRun.refuseApprovals ? { refuseApprovals: true } : {}),
             ...(builtRun.unattended ? { unattended: builtRun.unattended } : {}),
             ...(builtRun.autonomous ? { autonomous: true } : {}),
+            ...(builtRun.externalBot ? { externalBot: true } : {}),
             ...(builtRun.projectWake ? { projectWake: true } : {}),
             ...(builtRun.watchedJobWake ? { watchedJobWake: true } : {}),
             ...(builtRun.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -17561,6 +17564,7 @@ export class Orchestrator {
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
         ...(run.autonomous ? { autonomous: true } : {}),
+        ...(run.externalBot ? { externalBot: true } : {}),
         ...(run.projectWake ? { projectWake: true } : {}),
         ...(run.watchedJobWake ? { watchedJobWake: true } : {}),
         ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -17587,6 +17591,7 @@ export class Orchestrator {
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
         ...(run.autonomous ? { autonomous: true } : {}),
+        ...(run.externalBot ? { externalBot: true } : {}),
         ...(run.projectWake ? { projectWake: true } : {}),
         ...(run.watchedJobWake ? { watchedJobWake: true } : {}),
         ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -18893,6 +18898,7 @@ export class Orchestrator {
           scheduleSourceId: cp.planContext?.unattended,
           autonomous: Boolean(
             cp.planContext?.autonomous ||
+            cp.planContext?.externalBot ||
             cp.planContext?.unattended ||
             cp.planContext?.refuseApprovals ||
             cp.planContext?.projectWake ||
@@ -18916,6 +18922,7 @@ export class Orchestrator {
             scheduleSourceId: cp.checksContext?.unattended,
             autonomous: Boolean(
               cp.checksContext?.autonomous ||
+              cp.checksContext?.externalBot ||
               cp.checksContext?.unattended ||
               cp.checksContext?.refuseApprovals ||
               cp.checksContext?.projectWake ||
@@ -18941,6 +18948,7 @@ export class Orchestrator {
           scheduleSourceId: revCtx?.unattended ?? recoveredUnattended?.unattended,
           autonomous: Boolean(
             revCtx?.autonomous ||
+            revCtx?.externalBot ||
             revCtx?.unattended ||
             revCtx?.refuseApprovals ||
             revCtx?.projectWake ||
@@ -19088,6 +19096,7 @@ export class Orchestrator {
         ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
         ...(ctx?.autonomous ? { autonomous: true } : {}),
+        ...(ctx?.externalBot ? { externalBot: true } : {}),
         ...(ctx?.projectWake ? { projectWake: true } : {}),
         ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
         ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -19137,6 +19146,7 @@ export class Orchestrator {
         ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
         ...(ctx?.autonomous ? { autonomous: true } : {}),
+        ...(ctx?.externalBot ? { externalBot: true } : {}),
         ...(ctx?.projectWake ? { projectWake: true } : {}),
         ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
         ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -19178,6 +19188,7 @@ export class Orchestrator {
         ...(ctx?.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(ctx?.unattended ? { unattended: ctx.unattended } : {}),
         ...(ctx?.autonomous ? { autonomous: true } : {}),
+        ...(ctx?.externalBot ? { externalBot: true } : {}),
         ...(ctx?.projectWake ? { projectWake: true } : {}),
         ...(ctx?.watchedJobWake ? { watchedJobWake: true } : {}),
         ...(ctx?.forcedReadOnly ? { forcedReadOnly: true } : {}),
@@ -19364,6 +19375,7 @@ export class Orchestrator {
       scheduleSourceId: typeof timer.payload.unattended === 'string' ? timer.payload.unattended : undefined,
       autonomous: isAutonomousBudgetRun({
         autonomous: timer.payload.autonomous === true,
+        externalBot: timer.payload.externalBot === true,
         unattended: typeof timer.payload.unattended === 'string',
         refuseApprovals: timer.payload.refuseApprovals === true,
         autoFix: typeof timer.payload.autoFix === 'number',
@@ -19389,7 +19401,7 @@ export class Orchestrator {
       if (claimed && this.makeUpStepFor(conv, claimed) === 'take') taken.push(claimed);
     }
     for (const t of taken) this.liftUsageCooldowns(t.payload.provider, t.payload.account);
-    const { refuseApprovals, unattended, autonomous, projectWake, watchedJobWake, autoFix, forcedReadOnly } = timer.payload;
+    const { refuseApprovals, unattended, autonomous, externalBot, projectWake, watchedJobWake, autoFix, forcedReadOnly } = timer.payload;
     const takes = taken.map((t) => {
       const agentId = String(t.payload.agentId);
       const agent = this.agentById(conv, agentId);
@@ -19411,6 +19423,7 @@ export class Orchestrator {
       ...(refuseApprovals === true ? { refuseApprovals: true } : {}),
       ...(typeof unattended === 'string' ? { unattended } : {}),
       ...(autonomous === true ? { autonomous: true } : {}),
+      ...(externalBot === true ? { externalBot: true } : {}),
       ...(projectWake === true ? { projectWake: true } : {}),
       ...(watchedJobWake === true ? { watchedJobWake: true } : {}),
       ...(typeof autoFix === 'number' ? { autoFix } : {}),
@@ -19589,6 +19602,7 @@ export class Orchestrator {
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
         ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+        ...(run.externalBot ? { externalBot: true } : {}),
         ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
         ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
         ...(run.autoFix ? { autoFix: run.autoFix } : {}),

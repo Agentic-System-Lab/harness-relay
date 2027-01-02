@@ -70,6 +70,13 @@ export interface ExternalMcpDeps {
   defaultCwds: () => { cwd: string; extraCwds: string[] };
   baseUrlFor: (c: Context, cfg: ExternalBotsSettings) => string;
   /**
+   * Resolves the private Web UI base URL for deep links (`/#/c/<id>`, `/#/task/<id>`) returned in MCP
+   * responses and MCP Apps cards. In split-tunnel deployments (`publicOrigin` exposes only `/mcp/external`
+   * and `/.well-known/oauth-*`), this returns the user's private Tailscale Serve or local loopback UI origin
+   * rather than the public tunnel origin (which returns 404 for `/`). Defaults to `baseUrlFor`.
+   */
+  uiBaseFor?: (c: Context, cfg: ExternalBotsSettings) => Promise<string> | string;
+  /**
    * Resolves where the browser consent UI lives for an `/oauth/authorize` request:
    * - `sameOrigin: true`: the request Host already serves Harness Relay's Web UI (`/` + `/api/*`), so 302 directly.
    * - `sameOrigin: false`: split-tunnel deployment (only `/mcp/external` + `/.well-known/oauth-*` exposed publicly),
@@ -711,7 +718,7 @@ export function mountExternalBotRoutes(app: Hono, deps: ExternalMcpDeps): void {
       return c.json(rpcError(msg?.id, -32600, 'Invalid Request'), 400);
     }
 
-    const baseUrl = deps.baseUrlFor(c, cfg);
+    const uiBase = deps.uiBaseFor ? await Promise.resolve(deps.uiBaseFor(c, cfg)) : deps.baseUrlFor(c, cfg);
 
     if (msg.method === 'notifications/initialized' || msg.method === 'notifications/cancelled') {
       return c.body(null, 202);
@@ -818,7 +825,7 @@ export function mountExternalBotRoutes(app: Hono, deps: ExternalMcpDeps): void {
       }
 
       try {
-        const res = await dispatchTool(toolName, args, auth, cfg, deps, baseUrl);
+        const res = await dispatchTool(toolName, args, auth, cfg, deps, uiBase);
         return c.json(rpcResult(msg.id, res));
       } catch (err) {
         return c.json(rpcResult(msg.id, mcpResult({ error: (err as Error).message }, true)));
@@ -1167,6 +1174,15 @@ async function dispatchTool(
         if (!externalBotProjectActionAllowed(targetProject.botSource, auth.clientId, auth.scope, 'add_task')) {
           return mcpResult({ error: 'forbidden_project', message: 'Not allowed to add tasks to this project.' }, true);
         }
+        if (deps.orchestrator.isUpdatingProjectFolders(targetProject.id)) {
+          return mcpResult(
+            {
+              error: 'project_folders_busy',
+              message: 'Project folders are currently being updated; try again shortly.',
+            },
+            true,
+          );
+        }
       }
       const purpose =
         targetProject && typeof args.purpose === 'string' && args.purpose.trim()
@@ -1207,7 +1223,7 @@ async function dispatchTool(
       try {
         const requestedPerm = typeof args.permission === 'string' ? (args.permission as PermissionLevel) : undefined;
         const clampedLevel = targetProject?.task
-          ? clampExternalBotProjectPermission(requestedPerm, cfg.maxPermission, targetProject.task.permission)
+          ? clampExternalBotProjectPermission(requestedPerm, cfg.maxPermission, targetProject.task.permission ?? 'auto')
           : clampExternalBotPermission(requestedPerm, cfg.maxPermission);
         const requestedMode = args.mode === 'parallel' || args.mode === 'relay' || args.mode === 'roundtable' ? args.mode : 'roundtable';
         const requestedRounds =
@@ -1215,6 +1231,7 @@ async function dispatchTool(
 
         const defaultCwds = deps.defaultCwds();
         const projectFolder = targetProject?.task?.root;
+        const projectExtraRoots = projectFolder ? (targetProject?.task?.extraRoots ?? []) : [];
         const requestedCwd = typeof args.cwd === 'string' && args.cwd.trim() ? args.cwd.trim() : undefined;
         if (projectFolder && requestedCwd && expandPath(requestedCwd) !== expandPath(projectFolder)) {
           return mcpResult(
@@ -1234,6 +1251,7 @@ async function dispatchTool(
           autoTeam: true,
           autoConfirm: true,
           ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+          ...(projectExtraRoots.length ? { extraCwds: [...projectExtraRoots] } : {}),
         };
         // Validate & expand `~` FIRST (with `create = false`), then enforce Harness Relay's protected-folder
         // refusal using full `agentFolderOptions(deps.settings)` so `~`, `~/.claude`, `RELAY_ROOT`, custom
@@ -1282,7 +1300,7 @@ async function dispatchTool(
         deps.store.moveToGroup(conv.id, group.id);
         if (purpose) deps.store.setTaskPurpose(conv.id, purpose, 'agent');
         if (projectFolder) {
-          await deps.orchestrator.giveProjectFolder(conv.id, projectFolder);
+          await deps.orchestrator.giveProjectFolder(conv.id, projectFolder, undefined, projectExtraRoots);
         }
         const { queued } = await deps.orchestrator.send(conv.id, prompt, undefined, false, undefined, { externalBot: true });
 
@@ -1641,8 +1659,12 @@ async function dispatchTool(
           maxBotConcurrentRuns: cfg.maxConcurrentRuns,
           globalAdmit: globalDecision === 'admit',
         });
-        if (botDecision === 'admit') {
-          deps.orchestrator.wakeThread(targetConv.id, { externalBot: true });
+        if (botDecision === 'admit' && deps.orchestrator.reserveExternalBotSlot(targetConv.id, cfg.maxConcurrentRuns)) {
+          const woke = deps.orchestrator.wakeThread(targetConv.id, { externalBot: true });
+          if (!woke) {
+            deps.orchestrator.releaseExternalBotSlot(targetConv.id);
+            wakeDeferred = true;
+          }
         } else {
           wakeDeferred = true;
         }

@@ -5852,6 +5852,7 @@ export interface DurableCheckpoint {
     refuseApprovals?: boolean;
     unattended?: string;
     autonomous?: boolean;
+    externalBot?: boolean;
     projectWake?: boolean;
     watchedJobWake?: boolean;
     forcedReadOnly?: boolean;
@@ -5873,6 +5874,7 @@ export interface DurableCheckpoint {
     refuseApprovals?: boolean;
     unattended?: string;
     autonomous?: boolean;
+    externalBot?: boolean;
     projectWake?: boolean;
     watchedJobWake?: boolean;
     forcedReadOnly?: boolean;
@@ -5889,6 +5891,7 @@ export interface DurableCheckpoint {
     refuseApprovals?: boolean;
     unattended?: string;
     autonomous?: boolean;
+    externalBot?: boolean;
     projectWake?: boolean;
     watchedJobWake?: boolean;
     forcedReadOnly?: boolean;

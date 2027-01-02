@@ -102,7 +102,7 @@ src/
     wslHostBridge.ts       WSL2 端經驗證的本機 loopback 橋接（`WslHostBridge`、`wslBridgeCreateConnection`）：優先嘗試 WSL2 本機連線，遇 `ECONNREFUSED` 時自動經由 Windows 桌面端橋接（`desktop/src/wslBridge.ts`）轉送至 Windows 的 `127.0.0.1`（本機模型伺服器、`LlmCostProxy`、`pinnedSend`、Ollama、嵌入模型、語音與本機 HTTP MCP 伺服器）
     app.ts                 createApp()：路由、安全性中介層（Host/Origin、JSON 寫入、登入）、SSE（可用 app.request() 測試）
     auth.ts                已登入的瀏覽器：一次性代碼、session（cookie 與金鑰，只存雜湊）、錯誤代碼的次數限制
-    externalBotsStore.ts   外部 Bot 持久層（`external_bot_*`，schema 112）：雜湊儲存的 Bearer 權杖、OAuth 2.1 DCR 客戶端、一次性 PKCE S256 授權碼與同意請求，以及存於 SecretStore 的 Webhook HMAC 簽章密鑰
+    externalBotsStore.ts   外部 Bot 持久層（`external_bot_*`，schema 115）：雜湊儲存的 Bearer 權杖、OAuth 2.1 DCR 客戶端、一次性 PKCE S256 授權碼與同意請求，以及存於 SecretStore 的 Webhook HMAC 簽章密鑰
     externalBotWebhooks.ts 外部 Bot 主動回推 HTTPS Webhook 派送器：強制 SSRF DNS 鎖定（`oauth/net.ts`）、機密遮蔽、HMAC-SHA256 簽章與瀏覽器在前景時靜音非緊急推播
     externalMcp.ts         預設關閉的外部 Bot Streamable HTTP MCP（`/mcp/external`）與 OAuth 2.1 探索／註冊／授權／換證端點，供 Claude Duet、Grok Bot、OpenAI Dot 與 Meta Muse 串接
     externalBotApps.ts     提供給外部 Bot 的自包含 SEP-1865 MCP Apps（`ui://harness-relay/*.html`）互動式 HTML 卡片，透過 `resources/list` 與 `resources/read` 傳送
@@ -1193,7 +1193,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `PUT /api/external-bots` | 部分 `ExternalBotsSettings`（選填 `confirmFullAccess: true`）→ `ExternalBotsView`：更新選用 Remote MCP 開關、`publicOrigin`、`maxPermission`（`'read-only' \| 'edit' \| 'auto' \| 'full'`，預設 `'auto'` 替我核准；調升至 `'full'` 需 `confirmFullAccess: true`）、`approvals`（`read-only`/`edit` 的 `'ask' \| 'deny'`）、`maxConcurrentRuns`、`defaultBudgetUsd`、`groupName` 與瀏覽器在前景時靜默 webhook 的設定 |
 | `POST /api/external-bots/tokens` | `{ name, preset?, scope, webhookUrl? }` → `ExternalBotCreatedToken`：核發個人 Bearer 權杖（`hrb_…`，SQLite 僅存 SHA-256 雜湊）與選用的 webhook HMAC 密鑰（存於 `SecretStore`），僅顯示一次 |
 | `PATCH /api/external-bots/clients/:id` | `{ name?, scope?, webhookUrl?, rotateWebhookSecret? }` → `{ client, webhookSecret? }`：更新外部 Bot 客戶端或輪替 webhook 密鑰 |
-| `POST /api/external-bots/clients/:id/webhook/test` | → `{ sent, status?, error?, skippedReason? }`：對該客戶端設定的 HTTPS webhook 送出簽章測試（忽略前景靜默設定） |
+| `POST /api/external-bots/clients/:id/webhook/test` | → `{ ok: true, status }`（失敗時回 400）：對該客戶端設定的 HTTPS webhook 送出簽章測試（忽略前景靜默設定） |
 | `DELETE /api/external-bots/clients/:id` | → `{ ok: true }`：立即撤銷已連線的外部 Bot 客戶端與其所有權杖 |
 | `GET /api/external-bots/oauth/pending/:requestId` | → `ExternalBotConsentView`：供已登入瀏覽器授權確認頁檢視待決的 OAuth 2.1 授權請求 |
 | `POST /api/external-bots/oauth/pending/:requestId/decision` | `{ approve: boolean, scope? }` → `{ redirectUrl }`：核准（核發單次使用 PKCE S256 授權碼）或拒絕 OAuth 2.1 授權請求 |
@@ -1815,7 +1815,8 @@ npx vitest test/store.test.ts
 - `test/concurrency-audit-regressions.test.ts`：涵蓋並行與狀態機稽核修復項目的回歸測試：耐用計時器 claim generation 單調遞增與僅於實際提交時記錄 `timer_fired`（M2 MC-1／MC-2／CR-D-4）、`wakesInARow` 不受排程／webhook／建議訊息重置（M3 MC-5）、對話移出或刪除時清除 `HELD_SENDING` 訊息並解決未決 `expect_reply`（M3 MC-4／CR-D-6）、`HELD_REVIEW -> HELD_SENDING` 轉換執行環檢查（M3 MC-2）、SQLite `transaction()` 回滾保留原始例外（M1 CR-D-1）、`createRun()` 同交易原子寫入起始 `resume` 檢查點（M1 MC-2），以及 `startConfirmed()` 遵守 Stop hold（M1 CR-D-4）。
 - `test/perf-ram-regression.test.ts`：執行期效能與記憶體回歸測試套件，涵蓋 SQLite WAL／索引 pragma 與 prepared statement 快取、`Store` 有界 LRU 快取、零載入（zero-hydration）查詢、串流增量寫入、串流搜尋、用量查詢不強制刷寫無關對話、`DiarizationService` 串流 WAV 組裝、`BlockPatchStore` 與 `LlmCostProxy` 超過 5 MiB SSE 記憶體上限、`WorkspaceIndexRegistry` 閒置 TTL、`NativeSetupService` LRU 上限、`FrameDecoder` 線性分框、HTTP 附件串流，以及前端委派監聽器與有界快取。
 - `test/regression-suite.test.ts`：驗證集中回歸測試清單與執行器（`scripts/regression-tests.ts`），自動偵測 `test/` 下任何新增但尚未登錄的安全、安全閘門、效能、線性時間或回歸測試檔，並確認 `.github/workflows/ci.yml` 的 `regression` job 不受門檻略過且納入 `CI passed`。
-- `test/external-bots.test.ts`：選用外部 Bot（Remote MCP + OAuth 2.1）的離線單元與 HTTP 整合測試，涵蓋預設關閉 404 fail-closed、DNS-rebinding Host 白名單、OAuth 2.1 探索／DCR／PKCE S256／授權碼單次重放拒絕、個人 Bearer 權杖 SHA-256 雜湊與即時撤銷、範圍白名單與禁止動作拒絕、預設替我核准（`auto`）與明確確認開放 `full` 的權限上限檢查、`approvals: 'deny'` 策略、bot 對話所有權隔離、密鑰遮罩，以及 SSRF 檢查、瀏覽器前景靜默與重複核准通知合併的 HMAC-SHA256 外送 webhook。
+- `test/external-bots.test.ts`：選用外部 Bot（Remote MCP + OAuth 2.1）的離線單元與 HTTP 整合測試，涵蓋預設關閉 404 fail-closed、DNS-rebinding Host 白名單、OAuth 2.1 探索／DCR／PKCE S256／授權碼單次重放拒絕、個人 Bearer 權杖 SHA-256 雜湊與即時撤銷、範圍白名單與禁止動作拒絕、預設替我核准（`auto`）與明確確認開放 `full` 的權限上限檢查、`approvals: 'deny'` 策略、bot 對話所有權隔離、多根目錄專案繼承與更新鎖拒絕、Tailscale Funnel 分流交接與私密 UI 連結、密鑰遮罩，以及 SSRF 檢查、瀏覽器前景靜默與重複核准通知合併的 HMAC-SHA256 外送 webhook。
+- `test/orchestrator-external-bots.test.ts`：外部 Bot 的真實 `Orchestrator` 執行期整合測試，涵蓋 `externalBot: true` 回合上的替我核准預審、人類已核准 `conv.allowRules` 與自主預算歸屬、平行模式重複核准通知合併，以及即時 `maxPermission`／`approvals` 降級夾制在排隊追問、受保護資料夾、耐用重啟階段（`planning`／`checks`／`lead_review`）與 `usage_reset` 計時器上的持續生效。
 
 接下來適合補上的：
 

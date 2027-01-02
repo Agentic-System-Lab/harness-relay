@@ -7375,21 +7375,7 @@ export function createApp({
       browserInFront: () => Boolean(alerts?.anyInFront()),
     });
 
-  const externalBotBaseUrl = (c: Context, cfg: ExternalBotsSettings): string => {
-    if (cfg.publicOrigin) return cfg.publicOrigin;
-    const host = c.req.header('host') || `127.0.0.1:${servingPort()}`;
-    const proto =
-      hostAllowed(host) && (c.req.header('x-forwarded-proto') ?? '').toLowerCase() === 'https'
-        ? 'https'
-        : c.req.url.startsWith('https://')
-          ? 'https'
-          : 'http';
-    return `${proto}://${host}`;
-  };
-
-  const externalBotHostAllowed = (host: string): boolean => {
-    if (hostAllowed(host)) return true;
-    const pub = settings.externalBotsSettings().publicOrigin;
+  const hostMatchesPublicOrigin = (host: string, pub: string | undefined): boolean => {
     if (!pub) return false;
     try {
       const u = new URL(pub);
@@ -7401,10 +7387,27 @@ export function createApp({
     }
   };
 
+  const privateUiBase = async (): Promise<string> => {
+    if (phoneAddress) {
+      const phone = await Promise.resolve(phoneAddress()).catch(() => undefined);
+      if (phone) return phone.replace(/\/+$/, '');
+    }
+    return `http://127.0.0.1:${servingPort()}`;
+  };
+
+  const externalBotBaseUrl = (c: Context, cfg: ExternalBotsSettings): string => {
+    if (cfg.publicOrigin) return cfg.publicOrigin;
+    const host = c.req.header('host') || `127.0.0.1:${servingPort()}`;
+    const fwdProto = (c.req.header('x-forwarded-proto') ?? '').split(',')[0]?.trim().toLowerCase();
+    const proto = hostAllowed(host) && fwdProto === 'https' ? 'https' : c.req.url.startsWith('https://') ? 'https' : 'http';
+    return `${proto}://${host}`;
+  };
+
+  const externalBotHostAllowed = (host: string): boolean =>
+    hostAllowed(host) || hostMatchesPublicOrigin(host, settings.externalBotsSettings().publicOrigin);
+
   // Wire bot-owned conversation run outcomes to signed HTTPS outbound webhooks (non-blocking).
   orchestrator.onExternalBotEvent?.((ev) => {
-    const cfg = settings.externalBotsSettings();
-    const base = cfg.publicOrigin ?? `http://127.0.0.1:${servingPort()}`;
     const eventName =
       ev.status === 'budget_exceeded'
         ? 'task.budget_exceeded'
@@ -7413,8 +7416,9 @@ export function createApp({
           : ev.status === 'error'
             ? 'task.error'
             : 'task.done';
-    void botWebhooks
-      .deliver({
+    void (async () => {
+      const base = await privateUiBase();
+      await botWebhooks.deliver({
         event: eventName,
         clientId: ev.clientId,
         conversationId: ev.conversationId,
@@ -7423,8 +7427,8 @@ export function createApp({
         summary: ev.summary,
         urgent: ev.urgent,
         url: `${base}/#/c/${encodeURIComponent(ev.conversationId)}`,
-      })
-      .catch(() => undefined);
+      });
+    })().catch(() => undefined);
   });
 
   const externalBotsView = async (c: Context): Promise<ExternalBotsView> => {
@@ -7643,14 +7647,22 @@ export function createApp({
     orchestrator,
     defaultCwds,
     baseUrlFor: externalBotBaseUrl,
+    uiBaseFor: async (c, cfg) => (cfg.publicOrigin ? await privateUiBase() : externalBotBaseUrl(c, cfg)),
     consentOriginFor: async (c) => {
       const host = c.req.header('host') ?? '';
-      if (hostAllowed(host)) return { sameOrigin: true, uiBase: '' };
-      if (phoneAddress) {
-        const phone = await Promise.resolve(phoneAddress()).catch(() => undefined);
-        if (phone) return { sameOrigin: false, uiBase: phone.replace(/\/+$/, '') };
+      const cfg = settings.externalBotsSettings();
+      // Split-tunnel requests arriving on `publicOrigin` (including Tailscale Funnel on `:8443` sharing
+      // the same hostname as Tailscale Serve on `:443`) only expose `/mcp/external*` and `/.well-known/oauth-*`,
+      // so serve the zero-JS handoff page unless `publicOrigin` is identical to the private UI origin.
+      if (hostMatchesPublicOrigin(host, cfg.publicOrigin)) {
+        const uiBase = await privateUiBase();
+        if (cfg.publicOrigin && uiBase.toLowerCase() === cfg.publicOrigin.toLowerCase()) {
+          return { sameOrigin: true, uiBase: '' };
+        }
+        return { sameOrigin: false, uiBase };
       }
-      return { sameOrigin: false, uiBase: `http://127.0.0.1:${servingPort()}` };
+      if (hostAllowed(host)) return { sameOrigin: true, uiBase: '' };
+      return { sameOrigin: false, uiBase: await privateUiBase() };
     },
   });
 

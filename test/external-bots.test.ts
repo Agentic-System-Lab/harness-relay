@@ -1299,4 +1299,287 @@ describe('External Bots HTTP API, OAuth 2.1, Remote MCP, and Outbound Webhooks',
     expect(blockedFullJson.result.isError).toBe(true);
     expect(blockedFullJson.result.content[0]!.text).toContain('permission_ceiling_exceeded');
   });
+
+  it('inherits multi-root project folders (root + extraRoots), degrades protected extraRoots, and refuses starts while project folders update', async () => {
+    await apiReq('PUT', '/api/external-bots', { enabled: true, maxPermission: 'auto', approvals: 'ask' });
+    const bot = externalBots.createClientWithToken({ name: 'MultiRoot Bot', preset: 'claude-duet', scope: 'write' });
+
+    const primaryRoot = join(root, 'proj-primary');
+    const extraRoot = join(root, 'proj-extra');
+    mkdirSync(primaryRoot, { recursive: true });
+    mkdirSync(extraRoot, { recursive: true });
+
+    const multiProjId = 'multi-root-proj-1';
+    store.createGroup({ id: multiProjId, name: 'Multi-root Project' });
+    store.setTaskGroup(multiProjId, true, 'Coordinate frontend and backend repos', Date.now(), {
+      root: primaryRoot,
+      extraRoots: [extraRoot],
+      permission: 'auto',
+    });
+
+    // Spy on giveProjectFolder to confirm both primary root and extraRoots are forwarded.
+    const origGive = orchestrator.giveProjectFolder.bind(orchestrator);
+    const giveCalls: Array<{ convId: string; root: string; extraRoots: readonly string[] }> = [];
+    orchestrator.giveProjectFolder = async (convId, r, copyFrom, extras = []) => {
+      giveCalls.push({ convId, root: r, extraRoots: extras });
+      return origGive(convId, r, copyFrom, extras);
+    };
+
+    try {
+      const startRes = await mcpCall(bot.token, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'relay_start_task',
+          arguments: { groupId: multiProjId, title: 'Sync API types', prompt: 'Update shared types across both repos.' },
+        },
+      });
+      const startJson = (await startRes.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+      expect(startJson.result.isError).not.toBe(true);
+      const started = JSON.parse(startJson.result.content[0]!.text) as { conversationId: string; permission: string };
+      expect(started.permission).toBe('auto');
+      expect(giveCalls).toHaveLength(1);
+      expect(giveCalls[0]).toEqual({ convId: started.conversationId, root: primaryRoot, extraRoots: [extraRoot] });
+      const created = store.get(started.conversationId);
+      expect(created?.settings.cwd).toBe(primaryRoot);
+      expect(created?.settings.extraCwds).toEqual([extraRoot]);
+
+      // When an extraRoot is protected, edit/auto degrades to read-only.
+      const { CONFIG } = await import('../src/server/config');
+      const prevVoiceDir = CONFIG.voiceDir;
+      CONFIG.voiceDir = extraRoot;
+      try {
+        const protectedRes = await mcpCall(bot.token, {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'relay_start_task',
+            arguments: { groupId: multiProjId, title: 'Protected extra', prompt: 'Inspect protected extra root.' },
+          },
+        });
+        const protectedJson = (await protectedRes.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+        expect(protectedJson.result.isError).not.toBe(true);
+        const protectedData = JSON.parse(protectedJson.result.content[0]!.text) as { conversationId: string; permission: string };
+        expect(protectedData.permission).toBe('read-only');
+        expect(store.get(protectedData.conversationId)?.settings.permission).toBe('read-only');
+      } finally {
+        CONFIG.voiceDir = prevVoiceDir;
+      }
+
+      // While project folders are locked for update, relay_start_task refuses cleanly without creating an orphan chat.
+      const origUpdating = orchestrator.isUpdatingProjectFolders.bind(orchestrator);
+      const beforeCount = store.list(
+        () => false,
+        () => false,
+      ).length;
+      orchestrator.isUpdatingProjectFolders = (id) => id === multiProjId;
+      try {
+        const busyRes = await mcpCall(bot.token, {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: {
+            name: 'relay_start_task',
+            arguments: { groupId: multiProjId, title: 'During update', prompt: 'Should fail cleanly.' },
+          },
+        });
+        const busyJson = (await busyRes.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+        expect(busyJson.result.isError).toBe(true);
+        expect(busyJson.result.content[0]!.text).toContain('project_folders_busy');
+        expect(
+          store.list(
+            () => false,
+            () => false,
+          ).length,
+        ).toBe(beforeCount);
+        expect(orchestrator.activeExternalBotRuns()).toBe(0);
+      } finally {
+        orchestrator.isUpdatingProjectFolders = origUpdating;
+      }
+    } finally {
+      orchestrator.giveProjectFolder = origGive;
+    }
+  });
+
+  it('serves split-tunnel handoff HTML and private UI links for Tailscale Funnel :8443 sharing hostname with Tailscale Serve :443', async () => {
+    const funnelApp = createApp({
+      auth: null,
+      store,
+      settings,
+      hub: new Hub(),
+      orchestrator,
+      providers: new ProviderService(settings),
+      externalBots,
+      externalBotWebhooks: webhooks,
+      extraHosts: ['my-mac.tail1234.ts.net'],
+      phoneAddress: () => 'https://my-mac.tail1234.ts.net',
+    });
+    settings.setExternalBotsSettings({
+      enabled: true,
+      publicOrigin: 'https://my-mac.tail1234.ts.net:8443',
+      maxPermission: 'auto',
+      approvals: 'ask',
+      maxConcurrentRuns: 1,
+    });
+
+    const reg = await funnelApp.request('/mcp/external/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', host: 'my-mac.tail1234.ts.net:8443' },
+      body: JSON.stringify({
+        client_name: 'Claude Duet',
+        redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+        scope: 'write',
+      }),
+    });
+    expect(reg.status).toBe(201);
+    const { client_id } = (await reg.json()) as { client_id: string };
+
+    // OAuth discovery keeps publicOrigin (:8443).
+    const prRes = await funnelApp.request('/.well-known/oauth-protected-resource', {
+      headers: { host: 'my-mac.tail1234.ts.net:8443' },
+    });
+    expect(prRes.status).toBe(200);
+    const prDoc = (await prRes.json()) as { resource: string; authorization_servers: string[] };
+    expect(prDoc.resource).toBe('https://my-mac.tail1234.ts.net:8443/mcp/external');
+
+    // /oauth/authorize on Funnel :8443 MUST serve zero-JS HTML handoff pointing to private Serve (:443), NOT a 302 on :8443.
+    const challenge = pkceS256('funnel-split-verifier-0000000000000000000000000000');
+    const authRes = await funnelApp.request(
+      `/mcp/external/oauth/authorize?response_type=code&client_id=${encodeURIComponent(client_id)}` +
+        `&redirect_uri=${encodeURIComponent('https://claude.ai/api/mcp/auth_callback')}` +
+        `&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256&scope=write`,
+      { headers: { host: 'my-mac.tail1234.ts.net:8443' } },
+    );
+    expect(authRes.status).toBe(200);
+    const html = await authRes.text();
+    expect(html).toContain('https://my-mac.tail1234.ts.net/#/external-bot-consent/');
+    expect(html).not.toContain(':8443/#/external-bot-consent/');
+
+    // MCP deep links point to the private Serve UI origin (:443), never the Funnel :8443 split-tunnel.
+    const bot = externalBots.createClientWithToken({
+      name: 'Funnel Bot',
+      preset: 'claude-duet',
+      scope: 'write',
+      webhookUrl: 'https://hooks.example.com/funnel',
+    });
+    const startRes = await funnelApp.request('/mcp/external', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        host: 'my-mac.tail1234.ts.net:8443',
+        authorization: `Bearer ${bot.token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'relay_start_task', arguments: { prompt: 'Check status', cwd: workDir } },
+      }),
+    });
+    expect(startRes.status).toBe(200);
+    const started = JSON.parse(((await startRes.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text) as {
+      conversationId: string;
+      url: string;
+    };
+    expect(started.url).toBe(`https://my-mac.tail1234.ts.net/#/c/${encodeURIComponent(started.conversationId)}`);
+  });
+
+  it('clamps omitted project permission to auto even when bot maxPermission is full, and prevents TOCTOU wakes in relay_post_project_message', async () => {
+    await apiReq('PUT', '/api/external-bots', { enabled: true, maxPermission: 'full', confirmFullAccess: true, maxConcurrentRuns: 1 });
+    const bot = externalBots.createClientWithToken({ name: 'Project Bot', preset: 'claude-duet', scope: 'write' });
+
+    // Project with omitted task.permission (defaults to 'auto' in Harness Relay): even with maxPermission='full',
+    // bot tasks inside this project must clamp to 'auto', never escalating to 'full'.
+    const implicitProjId = 'implicit-auto-proj';
+    store.createGroup({ id: implicitProjId, name: 'Implicit Auto Project' });
+    store.setTaskGroup(implicitProjId, true, 'Default permission project', Date.now());
+    const startRes = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'relay_start_task',
+        arguments: { groupId: implicitProjId, prompt: 'Try full inside default project', permission: 'full', cwd: workDir },
+      },
+    });
+    const started = JSON.parse(((await startRes.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text) as {
+      conversationId: string;
+      permission: string;
+    };
+    expect(started.permission).toBe('auto');
+
+    // Concurrent relay_post_project_message wakes on two bot-owned threads under maxConcurrentRuns=1:
+    // the first synchronously reserves the external-bot slot so the second is deferred instead of bypassing the cap.
+    const createProjRes = await mcpCall(bot.token, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'relay_create_project', arguments: { name: 'Wake Cap Project', goal: 'Test wake cap', permission: 'edit' } },
+    });
+    const { groupId } = JSON.parse(
+      ((await createProjRes.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text,
+    ) as { groupId: string };
+
+    const t1 = JSON.parse(
+      (
+        (await (
+          await mcpCall(bot.token, {
+            jsonrpc: '2.0',
+            id: 3,
+            method: 'tools/call',
+            params: { name: 'relay_start_task', arguments: { groupId, title: 'Thread 1', prompt: 'Init 1', cwd: workDir } },
+          })
+        ).json()) as { result: { content: Array<{ text: string }> } }
+      ).result.content[0]!.text,
+    ) as { conversationId: string };
+    const t2 = JSON.parse(
+      (
+        (await (
+          await mcpCall(bot.token, {
+            jsonrpc: '2.0',
+            id: 4,
+            method: 'tools/call',
+            params: { name: 'relay_start_task', arguments: { groupId, title: 'Thread 2', prompt: 'Init 2', cwd: workDir } },
+          })
+        ).json()) as { result: { content: Array<{ text: string }> } }
+      ).result.content[0]!.text,
+    ) as { conversationId: string };
+
+    const origWake = orchestrator.wakeThread.bind(orchestrator);
+    const wokeIds: string[] = [];
+    orchestrator.wakeThread = (id: string) => {
+      wokeIds.push(id);
+      return true;
+    };
+    try {
+      const [w1Res, w2Res] = await Promise.all([
+        mcpCall(bot.token, {
+          jsonrpc: '2.0',
+          id: 5,
+          method: 'tools/call',
+          params: { name: 'relay_post_project_message', arguments: { groupId, to: t1.conversationId, text: 'Wake 1' } },
+        }),
+        mcpCall(bot.token, {
+          jsonrpc: '2.0',
+          id: 6,
+          method: 'tools/call',
+          params: { name: 'relay_post_project_message', arguments: { groupId, to: t2.conversationId, text: 'Wake 2' } },
+        }),
+      ]);
+      const w1 = JSON.parse(((await w1Res.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text) as {
+        wakeDeferred?: boolean;
+      };
+      const w2 = JSON.parse(((await w2Res.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text) as {
+        wakeDeferred?: boolean;
+      };
+      expect(wokeIds).toHaveLength(1);
+      expect([Boolean(w1.wakeDeferred), Boolean(w2.wakeDeferred)].sort()).toEqual([false, true]);
+    } finally {
+      orchestrator.wakeThread = origWake;
+      orchestrator.releaseExternalBotSlot(t1.conversationId);
+      orchestrator.releaseExternalBotSlot(t2.conversationId);
+    }
+  });
 });

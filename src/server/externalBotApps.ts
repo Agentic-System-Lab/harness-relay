@@ -475,6 +475,7 @@ function notifySize() {
 }
 
 window.addEventListener('message', (ev) => {
+  if (window.parent && window.parent !== window && ev.source !== window.parent) return;
   const msg = ev.data;
   if (!msg || typeof msg !== 'object') return;
   if (msg.id && pendingRpc.has(msg.id)) {
