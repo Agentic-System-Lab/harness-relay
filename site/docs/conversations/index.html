@@ -157,6 +157,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="../../eval/">Evals</a>
               <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
@@ -200,6 +201,10 @@
             <li><a href="../install/">Install</a></li>
             <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
+          </ul>
+          <p class="doc-nav-title">AI collaboration</p>
+          <ul>
+            <li><a href="../ai-collaboration/">Mindset and habits</a></li>
           </ul>
           <p class="doc-nav-title">Work with your team</p>
           <ul>
@@ -470,15 +475,18 @@
             When your sidebar grows full of conversations, automations and projects—or you want a quick answer on how any
             Harness Relay feature works—click <b>Ask lead</b> beside <b>Search</b> under <b>New chat</b> (or the sparkle
             icon beside the notification bell when the sidebar is collapsed) to open the right-hand follow-up side panel.
-            Pick a starter prompt, type a question, attach files or folders (via the paperclip picker, drag-and-drop, or
-            copy-and-paste, with inline image previews and download/ZIP chips just like side follow-ups), or tap the
-            microphone button to speak with voice input—and click the pencil icon under any earlier question to edit and
-            re-ask from that turn. Answers run
-            in the background in strict read-only mode—never editing files or waking idle tasks—so you can close the
-            panel or switch views anytime; the <b>Ask lead</b> button shows a spinner while working and a new-reply dot
-            once answered, alongside Inbox, system, sound and push notifications. Up to five verified route cards below
-            each reply jump straight to the right chat, automation, project section, Settings card, Notification Inbox or
-            Guided tour, and your persisted Q&amp;A history stays available until you click <b>Clear</b>.
+            Click <b>+ New question</b> anytime to ask multiple independent questions and switch between them using the
+            history switcher bar below the header (showing live running spinners, turn counts, and per-thread unread
+            dots), or click the trash <b>Delete</b> button to remove just the current question thread (even while
+            streaming). Pick a starter prompt, type a question, attach files or folders (via the paperclip picker,
+            drag-and-drop, or copy-and-paste, with inline image previews and download/ZIP chips just like side
+            follow-ups), or tap the microphone button to speak with voice input—and click the pencil icon under any
+            earlier question to edit and re-ask from that turn. Answers run in the background in strict read-only
+            mode—never editing files or waking idle tasks—so you can close the panel, switch questions, or switch views
+            anytime; the <b>Ask lead</b> button shows a spinner while working and a new-reply dot once answered,
+            alongside Inbox, system, sound and push notifications. Up to five verified route cards below each reply jump
+            straight to the right chat, automation, project section, Settings card, Notification Inbox or Guided tour,
+            and every question thread stays persisted until you delete it.
           </p>
         </section>
 
@@ -739,7 +747,7 @@
             </a>
             <figcaption>Choose Install Docker on the computer running Relay. The preview opens automatically when the engine is ready.</figcaption>
           </figure>
-          <p>Choose <b>Point &amp; ask</b> to click an element or drag a box on the running page, preview the selected-region screenshot, type or dictate with the microphone button, and tag <code>@Member</code> with a question or change request (<b>Reselect</b> clears the selection box)—sent questions appear directly in the chat bubble with both your question and the highlighted region screenshot; when the member finishes updating files in the open preview folder, the preview refreshes automatically (container previews below full access prompt you with <b>Rebuild preview</b> first). Switch to <b>Edit</b> to edit text files in writable preview folders and save to refresh or rebuild the preview right away, or hand your edits to a member (read-only folders and worktrees show read-only code and let you tag a member via <b>Point &amp; ask</b>). Choose <b>Add errors to message</b> and describe what you clicked before sending. Agents in this conversation can also verify the app end-to-end before reporting done with <code>preview_verify</code> (building, launching, and rendering it inside an isolated preview and headless browser to catch console errors, CSP violations, failed assets, and blank pages) or inspect the running preview read-only with <code>preview_observe</code> (status, snapshot version, recent logs, captured iframe console errors, and an optional read-only HTTP probe scoped strictly to this conversation’s preview, with secrets masked). Use <b>Refresh</b> to reload the app's page within its current run. After an edit, <b>Rebuild preview</b> loads a fresh copy. Reloading the Relay chat closes the preview. <b>Stop preview</b> closes the run and discards temporary backend data. Phones also need a <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#app-previews">dedicated HTTPS preview domain</a>.</p>
+          <p>Choose <b>Point &amp; ask</b> to click an element or drag a box on the running page, preview the selected-region screenshot, type or dictate with the microphone button, and tag <code>@Member</code> with a question or change request (<b>Reselect</b> clears the selection box)—sent questions appear directly in the chat bubble with both your question and the highlighted region screenshot; when the member finishes updating files in the open preview folder, the preview refreshes automatically (container previews below full access prompt you with <b>Rebuild preview</b> first). Switch to <b>Edit</b> to edit text files in writable preview folders and save to refresh or rebuild the preview right away, or hand your edits to a member (read-only folders and worktrees show read-only code and let you tag a member via <b>Point &amp; ask</b>). Choose <b>Add errors to message</b> and describe what you clicked before sending. Agents in this conversation can also verify the app end-to-end before reporting done with <code>preview_verify</code> (building, launching, and rendering it inside an isolated preview and headless browser to catch console errors, CSP violations, failed assets, and blank pages) or inspect the running preview read-only with <code>preview_observe</code> (status, snapshot version, recent logs, captured iframe console errors, and an optional read-only HTTP probe scoped strictly to this conversation’s preview, with secrets masked). Use <b>Refresh</b> to reload the app's page within its current run. After an edit, <b>Rebuild preview</b> loads a fresh copy. Reloading the Relay chat closes the preview. <b>Stop preview</b> closes the run and discards temporary backend data. Phones also need a <a href="../phone/#app-previews">dedicated HTTPS preview domain</a>.</p>
           <h3 id="app-publish">Publish an app</h3>
           <p>Once a preview works, <b>Publish</b> in the preview panel puts it online in your own free accounts: <a href="https://render.com">Render</a> runs the site or backend, and <a href="https://neon.com">Neon</a> keeps its PostgreSQL database. Set them up once in <b>Settings → Advanced → Publish to the cloud</b> with their API keys (step by step: <a href="#render-setup">Render</a>, <a href="#neon-setup">Neon</a>), and have the GitHub CLI (<code>gh</code>) signed in, as for sharing. Render builds each app from a private repository in your GitHub account, so let <a href="https://github.com/apps/render/installations/new">Render's GitHub app</a> access your repositories.</p>
           <figure class="doc-figure">
@@ -797,7 +805,12 @@
           </div>
           <p>
             The shared page opens with a bar that names the conversation, says when it was shared (<b>Shared on November
-            29, 2026</b>, say) and that <b>This is a shared copy</b>. A card that was waiting for a decision shows in grey
+            29, 2026</b>, say) and that <b>This is a shared copy</b>. Just like in Harness Relay, each member's long
+            answer starts folded to its key points by default and expands when readers click <b>Show full reply</b>
+            (<b>Key points only</b> folds it back), and when the shared round has a <b>This round at a glance</b> card
+            (a lead review summary or two or more members' replies), it is shared along with clickable links to each
+            reply and the full review—without the Team settings review hint, <b>Needs you</b>, or the top-right audio
+            buttons. A card that was waiting for a decision shows in grey
             as <b>Was waiting for a decision</b>, and none of the page's buttons can be pressed: nothing on it is the
             reader's to decide. Private side follow-ups attached to included replies still travel with the copy: the changed
             follow-up history pill under a reply and any highlighted passage inside a reply can be clicked to open the

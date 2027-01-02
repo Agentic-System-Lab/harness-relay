@@ -1484,7 +1484,186 @@ const MIGRATIONS: string[] = [
   // projects (`conversation_groups.task_tech_depth`): `plain` | `balanced` | `technical`, NULL = inherit.
   `ALTER TABLE conversations ADD COLUMN tech_depth TEXT;
    ALTER TABLE conversation_groups ADD COLUMN task_tech_depth TEXT;`,
-  // 112: External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks): provenance columns and client/token/OAuth tables.
+  // 112: universal workspace operations primitives: Action Guard rules, Inbound Channels, and Ops Audit Log.
+  `CREATE TABLE IF NOT EXISTS action_guard_rules (
+     id           TEXT PRIMARY KEY,
+     tool_pattern TEXT NOT NULL,
+     label        TEXT NOT NULL,
+     reason       TEXT NOT NULL,
+     tier         TEXT NOT NULL DEFAULT 'send',
+     enabled      INTEGER NOT NULL DEFAULT 1,
+     created_at   INTEGER NOT NULL,
+     updated_at   INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS action_guard_rules_enabled ON action_guard_rules(enabled, updated_at);
+   CREATE TABLE IF NOT EXISTS inbound_channels (
+     id                     TEXT PRIMARY KEY,
+     kind                   TEXT NOT NULL,
+     name                   TEXT NOT NULL,
+     secret_hash            TEXT NOT NULL,
+     event_filter           TEXT NOT NULL DEFAULT '',
+     prompt_template        TEXT NOT NULL DEFAULT '',
+     target_conversation_id TEXT,
+     target_group_id        TEXT,
+     enabled                INTEGER NOT NULL DEFAULT 1,
+     event_count            INTEGER NOT NULL DEFAULT 0,
+     last_event_at          INTEGER,
+     created_at             INTEGER NOT NULL,
+     updated_at             INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS inbound_channels_enabled ON inbound_channels(enabled, updated_at);
+   CREATE TABLE IF NOT EXISTS ops_audit_log (
+     id              TEXT PRIMARY KEY,
+     category        TEXT NOT NULL,
+     action          TEXT NOT NULL,
+     summary         TEXT NOT NULL,
+     actor           TEXT NOT NULL,
+     conversation_id TEXT,
+     created_at      INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS ops_audit_log_created ON ops_audit_log(created_at DESC);`,
+  // 113: Experience Distillation (periodic skill dreaming: distilled skills, versions, proto-patterns, dream runs, digests).
+  `CREATE TABLE IF NOT EXISTS experience_skills (
+     id               TEXT PRIMARY KEY,
+     slug             TEXT NOT NULL,
+     name             TEXT NOT NULL,
+     description      TEXT NOT NULL,
+     when_to_use      TEXT NOT NULL,
+     do_not_use_when  TEXT NOT NULL,
+     body             TEXT NOT NULL,
+     scope            TEXT NOT NULL,
+     cwd              TEXT,
+     normalized_cwd   TEXT,
+     state            TEXT NOT NULL,
+     skill_path       TEXT,
+     content_hash     TEXT,
+     user_edited      INTEGER NOT NULL DEFAULT 0,
+     evidence_count   INTEGER NOT NULL DEFAULT 0,
+     evidence_json    TEXT NOT NULL DEFAULT '[]',
+     shadow_eval_json TEXT,
+     telemetry_json   TEXT NOT NULL DEFAULT '{}',
+     proposal_json    TEXT,
+     current_version  INTEGER NOT NULL DEFAULT 1,
+     declined_reason  TEXT,
+     created_at       INTEGER NOT NULL,
+     updated_at       INTEGER NOT NULL,
+     archived_at      INTEGER
+   );
+   CREATE INDEX IF NOT EXISTS experience_skills_state ON experience_skills(state, updated_at DESC);
+   CREATE INDEX IF NOT EXISTS experience_skills_scope ON experience_skills(scope, normalized_cwd);
+   CREATE TABLE IF NOT EXISTS experience_skill_versions (
+     id              TEXT PRIMARY KEY,
+     skill_id        TEXT NOT NULL,
+     version         INTEGER NOT NULL,
+     name            TEXT NOT NULL,
+     description     TEXT NOT NULL,
+     when_to_use     TEXT NOT NULL,
+     do_not_use_when TEXT NOT NULL,
+     body            TEXT NOT NULL,
+     content_hash    TEXT NOT NULL,
+     author          TEXT NOT NULL,
+     reason          TEXT,
+     created_at      INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS experience_skill_versions_skill ON experience_skill_versions(skill_id, version DESC);
+   CREATE TABLE IF NOT EXISTS experience_patterns (
+     id             TEXT PRIMARY KEY,
+     title          TEXT NOT NULL,
+     summary        TEXT NOT NULL,
+     scope          TEXT NOT NULL,
+     cwd            TEXT,
+     normalized_cwd TEXT,
+     evidence_count INTEGER NOT NULL DEFAULT 1,
+     evidence_json  TEXT NOT NULL DEFAULT '[]',
+     state          TEXT NOT NULL,
+     created_at     INTEGER NOT NULL,
+     updated_at     INTEGER NOT NULL,
+     last_seen_at   INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS experience_patterns_state ON experience_patterns(state, last_seen_at DESC);
+   CREATE TABLE IF NOT EXISTS experience_dream_runs (
+     id               TEXT PRIMARY KEY,
+     started_at       INTEGER NOT NULL,
+     ended_at         INTEGER NOT NULL,
+     auto             INTEGER NOT NULL DEFAULT 0,
+     dry_run          INTEGER NOT NULL DEFAULT 0,
+     scanned_chats    INTEGER NOT NULL DEFAULT 0,
+     scanned_outside  INTEGER NOT NULL DEFAULT 0,
+     scanned_memories INTEGER NOT NULL DEFAULT 0,
+     observed         INTEGER NOT NULL DEFAULT 0,
+     created          INTEGER NOT NULL DEFAULT 0,
+     auto_refined     INTEGER NOT NULL DEFAULT 0,
+     proposed_refines INTEGER NOT NULL DEFAULT 0,
+     retired          INTEGER NOT NULL DEFAULT 0,
+     shadow_blocked   INTEGER NOT NULL DEFAULT 0,
+     summary          TEXT,
+     error            TEXT
+   );
+   CREATE INDEX IF NOT EXISTS experience_dream_runs_started ON experience_dream_runs(started_at DESC);
+   CREATE TABLE IF NOT EXISTS experience_digests (
+     source_key     TEXT PRIMARY KEY,
+     source_kind    TEXT NOT NULL,
+     source_id      TEXT NOT NULL,
+     title          TEXT NOT NULL,
+     cwd            TEXT,
+     normalized_cwd TEXT,
+     digest_text    TEXT NOT NULL,
+     source_updated INTEGER NOT NULL,
+     created_at     INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS experience_digests_updated ON experience_digests(source_updated DESC);`,
+  // 114: multi-thread global Ask-the-Lead (`workspace_ask_threads`, `workspace_ask_messages.thread_id`)
+  //      so the home/sidebar Ask-the-Lead panel supports multiple independent Q&A threads, in-panel
+  //      history switching, and deleting individual threads (mirroring `project_ask_threads`).
+  `CREATE TABLE IF NOT EXISTS workspace_ask_threads (
+    id            TEXT PRIMARY KEY,
+    lead_provider TEXT NOT NULL,
+    lead_name     TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS workspace_ask_threads_by_updated ON workspace_ask_threads(updated_at DESC);
+  INSERT INTO workspace_ask_threads (id, lead_provider, lead_name, created_at, updated_at)
+    SELECT
+      'default',
+      COALESCE((SELECT lead_provider FROM workspace_ask_state WHERE id = 1), 'claude'),
+      COALESCE((SELECT lead_name FROM workspace_ask_state WHERE id = 1), 'Claude Code'),
+      MIN(created_at),
+      MAX(COALESCE((SELECT updated_at FROM workspace_ask_state WHERE id = 1), 0), MAX(created_at))
+    FROM workspace_ask_messages
+    HAVING COUNT(*) > 0;
+  CREATE TABLE workspace_ask_messages_v114 (
+    id               TEXT PRIMARY KEY,
+    thread_id        TEXT NOT NULL REFERENCES workspace_ask_threads(id) ON DELETE CASCADE,
+    seq              INTEGER NOT NULL,
+    role             TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+    text             TEXT NOT NULL,
+    attachments_json TEXT,
+    status           TEXT NOT NULL CHECK (status IN ('streaming', 'done', 'error', 'aborted')),
+    error            TEXT,
+    notices_json     TEXT,
+    routes_json      TEXT,
+    resumes          INTEGER NOT NULL DEFAULT 0,
+    lang             TEXT,
+    created_at       INTEGER NOT NULL,
+    duration_ms      INTEGER,
+    cost_usd         REAL,
+    input_tokens     INTEGER,
+    output_tokens    INTEGER
+  );
+  INSERT INTO workspace_ask_messages_v114 (
+    id, thread_id, seq, role, text, attachments_json, status, error, notices_json, routes_json,
+    resumes, lang, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+  )
+    SELECT
+      id, 'default', seq, role, text, attachments_json, status, error, notices_json, routes_json,
+      resumes, lang, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+    FROM workspace_ask_messages;
+  DROP TABLE workspace_ask_messages;
+  ALTER TABLE workspace_ask_messages_v114 RENAME TO workspace_ask_messages;
+  CREATE INDEX IF NOT EXISTS workspace_ask_messages_by_thread ON workspace_ask_messages(thread_id, seq);
+  DROP TABLE IF EXISTS workspace_ask_state;`,
+  // 115: External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks): provenance columns and client/token/OAuth tables.
   `ALTER TABLE conversations ADD COLUMN bot_source TEXT;
   ALTER TABLE conversation_groups ADD COLUMN bot_source TEXT;
   CREATE TABLE IF NOT EXISTS external_bot_clients (
@@ -1646,29 +1825,31 @@ function repairEarlyCrossProjectNumbering(db: Database, version: number): number
 }
 
 /**
- * On earlier builds of `feat/external-bot-mcp` before `main`'s migrations 104–111 were merged in,
- * the External Bots migration had number 104 (before 104–111), 105 (after 104, before 105–111),
- * or 111 (after 104–110, before 111). A data folder migrated by any of those builds already has
- * `external_bot_clients` and `bot_source` at `user_version` 104, 105, or 111 without the later
- * `main` migrations (`workspace_ask_messages.resumes` at 104, `conversation_groups.task_extra_roots`
- * at 105..110, or `conversations.tech_depth` at 111). Apply the missing migrations and advance
- * `user_version` to 112 so migration 112 is not replayed.
+ * On earlier builds of `feat/external-bot-mcp` before `main`'s migrations 104–114 were merged in,
+ * the External Bots migration had number 104 (before 104–114), 105 (after 104, before 105–114),
+ * 111 (after 104–110, before 111–114), or 112 (after 104–111, before 112–114). A data folder
+ * migrated by any of those builds already has `external_bot_clients` and `bot_source` at
+ * `user_version` 104, 105, 111, or 112 without the later `main` migrations
+ * (`workspace_ask_messages.resumes` at 104, `conversation_groups.task_extra_roots` at 105..110,
+ * `conversations.tech_depth` at 111, or `action_guard_rules` at 112..114). Apply the missing
+ * migrations and advance `user_version` to 115 so migration 115 is not replayed.
  */
 function repairEarlyExternalBotsNumbering(db: Database, version: number): number {
-  if (version < 104 || version > 111) return version;
+  if (version < 104 || version > 112) return version;
   const has = (sql: string) => Boolean(db.prepare(sql).get());
   const hasExternalBots = has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'external_bot_clients'");
   if (!hasExternalBots) return version;
   const missing104 = !has("SELECT 1 FROM pragma_table_info('workspace_ask_messages') WHERE name = 'resumes'");
   const missing105 = !has("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'task_extra_roots'");
   const missing111 = !has("SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'tech_depth'");
-  if (!missing104 && !missing105 && !missing111) return version;
-  const startIndex = missing104 ? 103 : missing105 ? 104 : 110;
+  const missing112 = !has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'action_guard_rules'");
+  if (!missing104 && !missing105 && !missing111 && !missing112) return version;
+  const startIndex = missing104 ? 103 : missing105 ? 104 : missing111 ? 110 : 111;
   transaction(db, () => {
-    for (let i = startIndex; i <= 110; i++) db.exec(MIGRATIONS[i]!);
-    db.exec('PRAGMA user_version = 112');
+    for (let i = startIndex; i <= 113; i++) db.exec(MIGRATIONS[i]!);
+    db.exec('PRAGMA user_version = 115');
   });
-  return 112;
+  return 115;
 }
 
 function migrate(db: Database): void {

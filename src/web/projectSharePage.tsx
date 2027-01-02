@@ -261,6 +261,7 @@ export async function buildProjectShare(o: {
       sharePage({
         chat: chatEl,
         messages: conv.messages,
+        pause: conv.pause,
         agents: conv.agents,
         providers: o.providers,
         avatarsEnabled: o.avatarsEnabled,

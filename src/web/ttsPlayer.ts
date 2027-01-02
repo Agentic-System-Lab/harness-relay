@@ -163,6 +163,54 @@ function playSpeakerTransitionChime(): void {
   }
 }
 
+/**
+ * Valid 16-sample silent 8-bit mono 8 kHz PCM WAV (2 ms of digital silence).
+ * Playing this synchronously inside a user tap blesses an `HTMLAudioElement` on iOS Safari / WebKit
+ * so subsequent async `POST /api/tts/speak` responses and multi-chunk transitions do not throw `NotAllowedError`.
+ */
+const SILENT_WAV_DATA_URI = 'data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YRAAAACAgICAgICAgICAgICAgICA';
+
+/**
+ * Blesses an `HTMLAudioElement` synchronously inside a user tap/click gesture using a silent WAV data URI.
+ * Callers may pass `stillPriming` to prevent the async unlock completion from pausing real audio that already took over.
+ */
+export function primeAudioElement(audio: HTMLAudioElement, stillPriming: () => boolean = () => audio.src === SILENT_WAV_DATA_URI): void {
+  audio.onended = null;
+  audio.onerror = null;
+  audio.muted = true;
+  audio.src = SILENT_WAV_DATA_URI;
+  try {
+    const p = audio.play();
+    if (p && typeof p.then === 'function') {
+      void p
+        .then(() => {
+          if (stillPriming()) {
+            audio.pause();
+            audio.muted = false;
+          }
+        })
+        .catch(() => {
+          if (stillPriming()) {
+            audio.muted = false;
+          }
+        });
+    }
+  } catch {
+    if (stillPriming()) {
+      audio.muted = false;
+    }
+  }
+}
+
+/** Detects browser autoplay-restriction rejections (`NotAllowedError`) from `HTMLAudioElement.play()`. */
+export function isAutoplayBlockedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = 'name' in err ? String((err as { name?: unknown }).name ?? '') : '';
+  if (name === 'NotAllowedError') return true;
+  const msg = 'message' in err ? String((err as { message?: unknown }).message ?? '') : '';
+  return /not allowed by the user agent|didn't interact with the document|play\(\) failed because/i.test(msg);
+}
+
 /** Deterministic pitch nudge when browser speechSynthesis has only one voice for a language. */
 const BROWSER_PITCH_POOL = [1.0, 0.92, 1.08, 0.86, 1.14, 0.96] as const;
 
@@ -214,6 +262,36 @@ export class TtsPlayer {
 
   constructor() {
     this.snapshot = this.buildSnapshot();
+  }
+
+  /** Lazily creates and reuses one persistent `HTMLAudioElement` so iOS Safari gesture blessing survives across chunks. */
+  private ensureAudioElement(): HTMLAudioElement | undefined {
+    if (this.audioEl) return this.audioEl;
+    if (typeof Audio === 'undefined') return undefined;
+    const audio = new Audio();
+    audio.preload = 'auto';
+    (audio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+    audio.setAttribute?.('playsinline', '');
+    this.audioEl = audio;
+    return audio;
+  }
+
+  /**
+   * Primes the shared `HTMLAudioElement` synchronously inside a user gesture (click/tap) so later async
+   * server TTS responses (and Spoken briefing generation) are permitted to play on iOS Safari / WebKit.
+   */
+  unlockAudio(): void {
+    if (this.prefs.mode === 'browser') return;
+    if (this.state === 'playing' || this.state === 'paused') return;
+    if (this.state === 'loading' && this.activeObjectUrl) return;
+    // Clear any preserved blob URL from a prior NotAllowedError so a new user action (e.g. Spoken briefing)
+    // can prime the shared audio element synchronously inside the tap gesture.
+    if (this.state === 'error' && this.activeObjectUrl) {
+      this.revokeObjectUrl();
+    }
+    const audio = this.ensureAudioElement();
+    if (!audio) return;
+    primeAudioElement(audio, () => !this.activeObjectUrl && audio.src === SILENT_WAV_DATA_URI);
   }
 
   private get captureActive(): boolean {
@@ -326,7 +404,7 @@ export class TtsPlayer {
       })
       .filter((i) => i.chunks.length > 0);
     if (items.length === 0) return;
-    this.startQueue(items);
+    this.startQueue(items, true);
   }
 
   /** Plays arbitrary text (Lead Ask answer, Project Ask answer, Side follow-up, Focus Digest, Oral Briefing, or Settings test). */
@@ -373,7 +451,7 @@ export class TtsPlayer {
       roster: opts.roster ?? [opts.speakerKey],
       hasSpeakerIntro: Boolean(intro),
     };
-    this.startQueue([item]);
+    this.startQueue([item], true);
   }
 
   /** Enqueues a finished agent message when hands-free auto-read is active (`ttsMayAutoPlay`). */
@@ -612,8 +690,9 @@ export class TtsPlayer {
     }
   }
 
-  private startQueue(items: TtsQueueItem[]): void {
+  private startQueue(items: TtsQueueItem[], userGesture = false): void {
     this.teardownActive(true);
+    if (userGesture) this.unlockAudio();
     this.history = [];
     this.queue = items.slice(1);
     this.currentItem = items[0];
@@ -626,7 +705,14 @@ export class TtsPlayer {
   togglePause(): void {
     if (this.state === 'playing' || this.state === 'loading') this.pause();
     else if (this.state === 'paused') this.resume();
-    else if (this.state === 'error' && this.currentItem) this.playCurrentChunk();
+    else if (this.state === 'error' && this.currentItem) {
+      if (this.prefs.mode !== 'browser' && this.audioEl && this.activeObjectUrl && this.audioEl.src === this.activeObjectUrl) {
+        this.resumeLoadedAudio();
+      } else {
+        this.unlockAudio();
+        this.playCurrentChunk();
+      }
+    }
   }
 
   pause(): void {
@@ -644,6 +730,9 @@ export class TtsPlayer {
       this.prefetchAbort?.abort();
       this.prefetchAbort = undefined;
       this.prefetch.clear();
+    } else if (this.prefs.mode !== 'browser') {
+      // Invalidate any pending HTMLAudioElement.play() promise from resumeLoadedAudio() so its AbortError cannot unpause.
+      this.runToken++;
     }
     this.state = 'paused';
     this.updateMediaSession('paused');
@@ -659,14 +748,33 @@ export class TtsPlayer {
       this.emit();
       return;
     }
-    if (this.audioEl && this.audioEl.src) {
-      void this.audioEl.play().catch(() => this.playCurrentChunk());
-      this.state = 'playing';
-      this.updateMediaSession('playing');
-      this.emit();
+    if (this.prefs.mode !== 'browser' && this.audioEl && this.activeObjectUrl && this.audioEl.src === this.activeObjectUrl) {
+      this.resumeLoadedAudio();
       return;
     }
+    this.unlockAudio();
     this.playCurrentChunk();
+  }
+
+  private resumeLoadedAudio(): void {
+    const audio = this.audioEl;
+    const item = this.currentItem;
+    if (!audio || !item || !this.activeObjectUrl || audio.src !== this.activeObjectUrl) {
+      this.unlockAudio();
+      this.playCurrentChunk();
+      return;
+    }
+    const token = ++this.runToken;
+    audio.muted = false;
+    this.bindAudioHandlers(audio, item, token);
+    this.error = undefined;
+    this.state = 'playing';
+    this.updateMediaSession('playing');
+    this.emit();
+    void audio.play().catch(() => {
+      if (this.runToken !== token || this.state !== 'playing') return;
+      this.playCurrentChunk();
+    });
   }
 
   next(): void {
@@ -680,6 +788,7 @@ export class TtsPlayer {
       return;
     }
     this.teardownActive(true);
+    this.unlockAudio();
     this.history.push(this.currentItem);
     this.currentItem = this.queue.shift();
     this.chunkIndex = 0;
@@ -691,6 +800,7 @@ export class TtsPlayer {
     if (!this.currentItem) return;
     if (this.chunkIndex > 0) {
       this.teardownActive(true);
+      this.unlockAudio();
       this.chunkIndex = 0;
       this.error = undefined;
       this.playCurrentChunk();
@@ -699,6 +809,7 @@ export class TtsPlayer {
     const previous = this.history.pop();
     if (!previous) return;
     this.teardownActive(true);
+    this.unlockAudio();
     this.queue.unshift(this.currentItem);
     this.currentItem = previous;
     this.chunkIndex = 0;
@@ -767,6 +878,7 @@ export class TtsPlayer {
   setAutoRead(autoRead: boolean): void {
     this.prefs = { ...this.prefs, autoRead };
     writeStoredPrefs(this.prefs);
+    if (autoRead) this.unlockAudio();
     this.emit();
     void api.updateTts({ autoRead }).catch(() => undefined);
   }
@@ -774,6 +886,7 @@ export class TtsPlayer {
   setStreamRead(streamRead: boolean): void {
     this.prefs = { ...this.prefs, streamRead };
     writeStoredPrefs(this.prefs);
+    if (streamRead) this.unlockAudio();
     if (!streamRead) {
       if (this.currentItem?.streaming) {
         this.dismissStream(this.currentItem.sourceId);
@@ -1023,40 +1136,71 @@ export class TtsPlayer {
     this.revokeObjectUrl();
     const url = URL.createObjectURL(fetched.blob);
     this.activeObjectUrl = url;
-    const audio = new Audio(url);
+    const audio = this.ensureAudioElement();
+    if (!audio) {
+      this.revokeObjectUrl();
+      this.state = 'error';
+      this.error = item.lang === 'zh-TW' ? '這個瀏覽器不支援音訊播放。' : 'This browser does not support audio playback.';
+      this.emit();
+      return;
+    }
+    // Detach prior handlers before swapping `src` so WebKit never fires stale events during source change.
+    audio.onended = null;
+    audio.onerror = null;
+    audio.pause();
+    audio.muted = false;
+    audio.src = url;
     // Server reports the rate baked into `blob` (1 for Qwen3-TTS GPU, `requestedRate` for Kokoro/cloud).
     const synthRate = fetched.synthesizedRate ?? requestedRate;
     this.audioSynthesizedRate = synthRate;
     audio.playbackRate = Math.max(0.5, Math.min(2, this.prefs.rate / synthRate));
-    this.audioEl = audio;
 
-    audio.onended = () => {
-      if (this.runToken !== token) return;
-      this.revokeObjectUrl();
-      this.audioEl = undefined;
-      this.chunkIndex++;
-      this.playCurrentChunk();
-    };
-    audio.onerror = () => {
-      if (this.runToken !== token) return;
-      this.revokeObjectUrl();
-      this.audioEl = undefined;
-      this.state = 'error';
-      this.error = item.lang === 'zh-TW' ? '音訊播放失敗。' : 'Audio playback failed.';
-      this.emit();
-    };
+    this.bindAudioHandlers(audio, item, token);
 
     try {
       await audio.play();
       if (this.runToken !== token) return;
       this.state = 'playing';
+      this.error = undefined;
       this.emit();
     } catch (err) {
       if (this.runToken !== token) return;
+      if (isAutoplayBlockedError(err)) {
+        // Keep `activeObjectUrl` loaded on `audio` so tapping Play/Retry resumes immediately inside
+        // the user's tap gesture without re-synthesizing from the server.
+        this.state = 'error';
+        this.error =
+          item.lang === 'zh-TW' ? '瀏覽器阻擋了自動播放，請點一下播放繼續。' : 'Browser blocked autoplay — tap Play to continue.';
+        this.emit();
+        return;
+      }
+      audio.onended = null;
+      audio.onerror = null;
+      this.revokeObjectUrl();
       this.state = 'error';
       this.error = err instanceof Error ? err.message : String(err);
       this.emit();
     }
+  }
+
+  private bindAudioHandlers(audio: HTMLAudioElement, item: TtsQueueItem, token: number): void {
+    audio.onended = () => {
+      if (this.runToken !== token) return;
+      audio.onended = null;
+      audio.onerror = null;
+      this.revokeObjectUrl();
+      this.chunkIndex++;
+      this.playCurrentChunk();
+    };
+    audio.onerror = () => {
+      if (this.runToken !== token) return;
+      audio.onended = null;
+      audio.onerror = null;
+      this.revokeObjectUrl();
+      this.state = 'error';
+      this.error = item.lang === 'zh-TW' ? '音訊播放失敗。' : 'Audio playback failed.';
+      this.emit();
+    };
   }
 
   private advanceAfterItem(): void {
@@ -1089,11 +1233,10 @@ export class TtsPlayer {
       }
     }
     if (this.audioEl) {
-      this.audioEl.pause();
+      // Keep the blessed element alive across stops/chunks so iOS Safari does not revoke autoplay permission.
       this.audioEl.onended = null;
       this.audioEl.onerror = null;
-      this.audioEl.src = '';
-      this.audioEl = undefined;
+      this.audioEl.pause();
     }
     this.revokeObjectUrl();
   }

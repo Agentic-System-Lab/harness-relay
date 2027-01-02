@@ -151,6 +151,7 @@
               <a href="../../#faq">常見問題</a>
               <a href="../../#start">快速開始</a>
               <a href="../" aria-current="true">教學文件</a>
+              <a href="../../eval/">評測</a>
               <a href="https://harnessrelay.substack.com/">部落格</a>
             </nav>
           </details>
@@ -194,6 +195,10 @@
             <li><a href="../install/">安裝</a></li>
             <li><a href="../agents/">加入成員</a></li>
             <li><a href="../first-chat/">第一次對話</a></li>
+          </ul>
+          <p class="doc-nav-title">AI 協作心法</p>
+          <ul>
+            <li><a href="../ai-collaboration/">思維轉型與四階段</a></li>
           </ul>
           <p class="doc-nav-title">和團隊一起工作</p>
           <ul>
@@ -297,16 +302,18 @@
 
           <h3 id="members-lead">首席成員、依任務種類分派模型與長期記憶</h3>
           <p>
-            <b>首席成員</b>卡片決定背景統籌所使用的預設成員、模型與推理強度，下方有七個可展開列，按卡片右下角的<b>儲存</b>一起生效：
+            <b>首席成員</b>卡片決定背景統籌所使用的預設成員、模型與推理強度，下方有八個可展開列，每項變動皆立即自動儲存生效：
           </p>
           <ul>
             <li><b>自訂代理設定</b>：挑選首席成員在自己背景執行時，CLI 要不要載入 MCP 伺服器、skill、hook、內建工具、指示與記憶、plugin 或 subagent。</li>
-            <li><b>依任務種類分派模型（選用）</b>：替十種背景首席工作個別指定不同的已就緒成員或模型（<a href="../agents/#lead-model-routing">查看十種任務詳細說明</a>）；留空即沿用預設首席成員。</li>
+            <li><b>依任務種類分派模型（選用）</b>：替十一種背景首席工作個別指定不同的已就緒成員或模型（<a href="../agents/#lead-model-routing">查看十一種任務詳細說明</a>；各任務會自動套用實際執行成員與模型的專屬提示詞調校，亦可參考<a href="../../eval/">評測結果</a>選型）；留空即沿用預設首席成員。</li>
             <li><b>自動為新對話命名</b>：依第一則訊息自動產生標題，並歸類進你現有的群組。</li>
             <li><b>長期記憶</b>：上方分為<b>記憶設定</b>（讀寫開關、資料夾審核開關、定期整理與收合的<b>進階檢索、保留與整理選項</b>，可調整擱置記憶保留天數（預設 30 天，<code>RELAY_MEMORY_ARCHIVE_RETENTION_DAYS</code>）、舊版純關鍵字排序（<code>RELAY_MEMORY_LEGACY_RANKING</code>）、本機向量融合召回（<code>RELAY_MEMORY_EMBEDDING_*</code>）、零資料庫寫入的預覽整理與稽核紀錄）與獨立的<b>新增記憶</b>卡片（其適用範圍與類型只套用於新記憶）；分隔線下方則是獨立的<b>搜尋與管理記憶</b>區，提供狀態分頁、支援內容／適用範圍／類型／編號的關鍵字搜尋，以及專屬的<b>篩選適用範圍</b>與<b>篩選類型</b>下拉選單。</li>
+            <li><b>經驗沈澱（技能整理）</b>：定期從對話、長期記憶與（預設勾選、可獨立取消的）外部 CLI 工作階段紀錄中，提煉重複出現的工作模式成為<b>按需載入</b>的全域或專案資料夾技能（支援預覽掃描、立即整理與防誤觸發回測）。新技能一律先送至<b>通知 → 需要你處理</b>等你確認；尚未手動編輯的既有技能預設自動套用微調與觸發條件收窄並保留版本歷史可一鍵回滾，手動編輯過的技能絕不自動覆寫。</li>
             <li><b>主動提議探索</b>：定期從近期對話（以及預設勾選、可隨時取消的外部 CLI 對話）整理最多三個值得延伸的主題。</li>
             <li><b>重點閱讀</b>：把長回覆折疊成重點結論，並摘要每一輪對話。</li>
             <li><b>技術說明程度</b>：選擇成員預設以<b>白話優先</b>（預設，先講結果與影響、不拿架構細節考你）、<b>平衡</b>或<b>完整工程細節</b>溝通，也可在單一對話或專案覆蓋。</li>
+            <li><b>AI 協作引導</b>：預設開啟（<code>RELAY_COACHING_MODE</code>）；控制首次光影聚焦引導、首頁四階段進度卡、新對話的團隊工作法起手式、本輪重點的靜默協作提示與首席成員的需求對齊引導（見<a href="../ai-collaboration/">思維轉型與四階段</a>）。</li>
           </ul>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/settings-lead-routing-zh-TW.webp">
@@ -314,7 +321,7 @@
                 src="../../../assets/media/docs/settings-lead-routing-zh-TW.webp"
                 width="1280"
                 height="900"
-                alt="「設定 → 成員 → 首席成員」中展開「依任務種類分派模型（選用）」，列出全部十種任務與成員、模型選單以及說明文件連結。"
+                alt="「設定 → 成員 → 首席成員」中展開「依任務種類分派模型（選用）」，列出全部十一種任務與成員、模型選單以及說明文件連結。"
                 loading="lazy"
               />
             </a>
@@ -421,8 +428,10 @@
             <b>設定 → 進階</b>收錄進階工具擴充、實驗功能、雲端發布與整台伺服器的運作上限：
           </p>
           <ul>
-            <li><b>工具庫</b>：由你維護的共用記憶檔、自訂 MCP 伺服器（stdio 與 HTTP）、自訂 skill、hook 與背景工作設定。</li>
+            <li><b>工具庫</b>：由你維護的共用記憶檔、自訂 MCP 伺服器（stdio 與 HTTP）、自訂 skill、<a href="../tools/#action-guard">動作安全護欄與稽核紀錄</a>、hook 與背景工作設定。</li>
+            <li><b>外部事件與通訊通道</b>：專屬驗證權杖保護的外部事件橋接（表單、金流、GitHub／LINE Webhook 與通訊橋接），預設僅接受本機 loopback 呼叫，可選設存於系統金鑰庫的平台 HMAC 簽章密鑰，並可一鍵開啟獨立隔離埠的外網公開接收器（<a href="../automations/#webhook">查看說明</a>）。</li>
             <li><b>實驗室</b>：預設關閉的實驗功能，包含沙盒化的 <code>run_code</code> 執行與 RLM 模式。</li>
+            <li><b>遠端應用程式預覽</b>（<code>RELAY_PREVIEW_DOMAIN</code>）：設定在手機或其他裝置開啟應用程式預覽時使用的獨立 HTTPS 網域——支援輸入 DuckDNS／Cloudflare Token 一鍵自動完成萬用字元 DNS 與 Let&rsquo;s Encrypt HTTPS（僅限 Tailscale 存取）或手動輸入，並提供三步自動檢查（<a href="../phone/#app-previews">在手機上預覽應用程式</a>）。</li>
             <li><b>發布到雲端</b>：儲存 Render、Neon 與 Cloudflare 憑證，一鍵發布團隊建置的應用程式。</li>
             <li><b>已分享的對話</b>：檢視、複製或移除從對話與<a href="../projects/#share">專案</a>建立的 secret GitHub Gist 連結。</li>
             <li><b>外部 Bot</b>：預設關閉的 Remote MCP 與 OAuth 2.1 端點，讓 Claude Duet、Grok Bot、OpenAI Dot 與 Meta Muse 在權限上限、獨立側邊欄群組與前景靜默 webhook 保護下安全串接（<a href="../external-bots/">串接外部 Bot</a>）。</li>

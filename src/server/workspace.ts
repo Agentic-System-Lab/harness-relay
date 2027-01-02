@@ -802,8 +802,6 @@ const under = (path: string, folders: readonly string[]) => folders.some((f) => 
 
 /** How a folder's files are staged (`stagedTree()`). */
 interface Staging {
-  /** `git add`'s arguments. */
-  add: string[];
   /** The name of the ref that keeps what the index holds (`keepIndex()`). */
   keep: string;
   /** The folders (from the top, with `/`) never taken in: what the index holds under them is dropped. */
@@ -910,15 +908,154 @@ async function stageOnce(
   if (forced.length) await halves(forced);
   // A folder left out (`:(exclude)…`) that the repository's own rules ignore already makes git refuse the
   // command (exit 1, "The following paths are ignored…"), though it added everything else: that alone is fine.
-  const added = await git(workTree, s.add, { ...at, entries: kept, allowFail: true });
+  // An untracked nested repository with no commits yet (e.g. a subfolder auto-initialized for another chat,
+  // or an agent's `git init`) makes `git add` fail with "does not have a commit checked out": exclude all
+  // such unborn nested repositories for this staging pass and retry, never modifying the working tree.
+  const addEnv = { ...at.env, LC_ALL: 'C', LANGUAGE: '' };
+  const skip = leftOut.map((rel) => `:(exclude,literal)${rel}`);
+  const initialAdd = ['add', '-A', ...(skip.length ? ['--', '.', ...skip] : [])];
+  const unborn: string[] = [];
+  const unbornSet = new Set<string>();
+  let scannedUnborn = false;
+  let added = await git(workTree, initialAdd, { ...at, env: addEnv, entries: kept, allowFail: true });
+  for (let attempt = 0; ; attempt++) {
+    const reported = added.code === 0 ? [] : unbornNestedRepos(added.stderr);
+    let foundNew = false;
+    for (const p of reported) {
+      if (!unbornSet.has(p)) {
+        unbornSet.add(p);
+        unborn.push(p);
+        foundNew = true;
+      }
+    }
+    if (!scannedUnborn && reported.length > 0 && attempt < MAX_UNBORN_RETRIES) {
+      scannedUnborn = true;
+      // List untracked nested repositories (trailing `/`) once so many unborn subfolders exclude in one retry.
+      const scanSpecs = [...leftOut, ...unborn].map((rel) => `:(exclude,literal)${rel}`);
+      const scanArgs = ['ls-files', '-z', '--others', '--exclude-standard', ...(scanSpecs.length ? ['--', '.', ...scanSpecs] : [])];
+      const others = await git(workTree, scanArgs, { ...at, env: addEnv, allowFail: true, maxCapture: MAX_OUTPUT_BYTES });
+      if (others.code === 0 && !others.stdoutTruncated) {
+        for (const entry of others.stdout.split('\0')) {
+          if (!entry.endsWith('/')) continue;
+          const rel = entry.slice(0, -1);
+          if (!rel || unbornSet.has(rel)) continue;
+          if (isClearlyUnbornRepo(join(workTree, ...rel.split('/')))) {
+            unbornSet.add(rel);
+            unborn.push(rel);
+            foundNew = true;
+          }
+        }
+      }
+    }
+    if (
+      !shouldRetryUnbornStage({
+        attempt,
+        maxRetries: MAX_UNBORN_RETRIES,
+        exitCodeZero: added.code === 0,
+        hasReportedUnborn: reported.length > 0,
+        foundNew,
+      })
+    )
+      break;
+    const specs = ['.', ...skip, ...unborn.map((rel) => `:(exclude,literal)${rel}`)];
+    added = await git(workTree, ['add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+      ...at,
+      env: addEnv,
+      stdin: specs.map((p) => `${p}\0`).join(''),
+      entries: kept,
+      allowFail: true,
+    });
+  }
   if (added.code !== 0 && !onlyIgnoredNamed(added.stderr))
     throw new GitError(t().gitFailed('add', tail(added.stderr || added.stdout, 500)));
   return out(await git(workTree, ['write-tree'], at));
 }
 
+/** Upper bound on retries when excluding unusual unborn nested repositories one by one from `git add` stderr. */
+export const MAX_UNBORN_RETRIES = 32;
+
+/**
+ * Single bounded-retry gate for excluding unborn nested git repositories in `stageOnce()`
+ * (mirrored by `unborn_stage_retry_allowed` in `bend/security.bend`): retries ONLY when `git add`
+ * failed, attempts remain below `maxRetries`, stderr reported an unborn nested repo, and at least
+ * one newly discovered path was added to the exclude list (guaranteeing strict progress & termination).
+ */
+export function shouldRetryUnbornStage(o: {
+  attempt: number;
+  maxRetries?: number;
+  exitCodeZero: boolean;
+  hasReportedUnborn: boolean;
+  foundNew: boolean;
+}): boolean {
+  const maxRetries = Math.max(0, o.maxRetries ?? MAX_UNBORN_RETRIES);
+  return !o.exitCodeZero && o.attempt < maxRetries && o.hasReportedUnborn && o.foundNew;
+}
+
+/** Paths `git add` refused because they hold a nested git repository with no commit checked out (unborn HEAD). */
+export function unbornNestedRepos(stderr: string): string[] {
+  const paths: string[] = [];
+  for (const line of stderr.split(/\r?\n/)) {
+    const m = /^error: '(.+?)\/?' does not have a commit checked out$/.exec(line);
+    if (m?.[1]) paths.push(m[1]);
+  }
+  return paths;
+}
+
+/** True only when `path` is confirmed absent (`ENOENT`); symlinks, entries, and other errors return false (fail closed). */
+function absentEntry(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+/**
+ * Fast, symlink- and pipe-safe check for a standard files-backed nested git repository whose HEAD is
+ * clearly unborn (no commits yet) (mirrored by `unborn_repo_preskip_allowed` in `bend/security.bend`).
+ * Conservative: returns false on anything unusual (`.git` file, `commondir`, `packed-refs`,
+ * `reftable`, symlinks, non-`refs/` or unsafe ref paths) so only unambiguous unborn repos are
+ * pre-skipped and git's own stderr loop handles any remaining ones.
+ */
+export function isClearlyUnbornRepo(dir: string): boolean {
+  const dotGit = join(dir, '.git');
+  try {
+    if (!lstatSync(dir).isDirectory() || !lstatSync(dotGit).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+  const head = regularFile(join(dotGit, 'HEAD'), 4096)?.toString('utf8').trim();
+  if (!head?.startsWith('ref: ')) return false;
+  const ref = head.slice(5).trim();
+  if (!ref.startsWith('refs/') || /[\0-\x1f\x7f\\:]/.test(ref) || isAbsolute(ref)) return false;
+  const parts = ref.split('/');
+  if (parts.some((part) => !part || part === '.' || part === '..')) return false;
+  // Walk intermediate folders with lstatSync so no symlink inside `.git/refs` is ever followed.
+  let at = dotGit;
+  for (let i = 0; i < parts.length; i++) {
+    at = join(at, parts[i]!);
+    try {
+      const st = lstatSync(at);
+      if (i < parts.length - 1) {
+        if (!st.isDirectory()) return false;
+      } else {
+        return false; // final loose ref (or link/entry in its place) exists
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') break;
+      return false;
+    }
+  }
+  if (!absentEntry(join(dotGit, 'packed-refs'))) return false;
+  if (!absentEntry(join(dotGit, 'reftable'))) return false;
+  if (!absentEntry(join(dotGit, 'commondir'))) return false;
+  return true;
+}
+
 /** `git add`'s only complaint is that a path it was named is ignored (its advice and hints), nothing that failed. */
 function onlyIgnoredNamed(stderr: string): boolean {
-  const lines = stderr.split('\n').filter((l) => l.trim());
+  const lines = stderr.split(/\r?\n/).filter((l) => l.trim());
   return (
     lines[0]?.startsWith('The following paths are ignored by one of your .gitignore files:') === true &&
     !lines.some((l) => /^(fatal|error):/i.test(l))
@@ -1357,7 +1494,6 @@ async function takeSnapshot(root: string, exclude: string[]): Promise<{ commit: 
     renameSync(tmp, ownExclude);
   }
   const folders = excludedFolders(root, exclude);
-  const skip = folders.map((rel) => `:(exclude,literal)${rel}`);
   // Its own index of the folder, one for each set of folders left out, and made again from the one
   // before when the repository's top ignore rules (its `info/exclude` and `.gitignore`) or its HEAD
   // change: what an index holds stays in it while the file is there, so a file ignored or no longer
@@ -1378,7 +1514,6 @@ async function takeSnapshot(root: string, exclude: string[]): Promise<{ commit: 
   const others = readdirSync(caches).filter((n) => n.startsWith(`work-${leftOut}-`) && !n.includes('.') && n !== basename(cache));
   const newest = others.sort((a, b) => mtimeOf(join(caches, b)) - mtimeOf(join(caches, a)))[0];
   const tree = await stagedTree(store, root, cache, {
-    add: ['add', '-A', ...(skip.length ? ['--', '.', ...skip] : [])],
     keep: `work-${leftOut}`,
     leftOut: folders,
     dropEmptyGitlinks: true,
@@ -1944,7 +2079,7 @@ async function folderTree(root: string, path: string, tip: string): Promise<stri
   // A new index of it (a worktree an older Harness Relay made, or one it could not use) starts from its
   // last result, as Harness Relay recorded it: a file it tracks that an ignore rule matches stays in.
   const index = worktreeIndex(store, path);
-  return stagedTree(store, path, index, { add: ['add', '-A'], keep: basename(index), seed: tip });
+  return stagedTree(store, path, index, { keep: basename(index), seed: tip });
 }
 
 /**

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page, Request } from '@playwright/test';
-import type { Provider, SettingsView } from '../../src/shared/types';
+import type { LoginSessionView, Provider, SettingsView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import { chooseChatAction, acceptNextDialog, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
 import { defaultHome, eachCli, homeIn, logoutArgs, sessionFile, SIGNED_IN, statusInOwnFolder, type Cli, withClis } from '../support/clis';
@@ -493,5 +493,91 @@ test.describe('more than one account', () => {
     await remove.click();
     await expect(work).toHaveCount(0);
     expect(existsSync(home)).toBe(false);
+  });
+
+  test('cloud agents with both browser and device-code sign-in list browser first and device code second in EN and zh-TW', async ({
+    page,
+    relay,
+  }) => {
+    const checkProvider = async (
+      provider: 'codex' | 'grok',
+      expectedLabels: [string, string],
+      expectedBrowserMethod: 'browser' | 'oauth',
+      expectedDefaultArgs: string[],
+      expectedDeviceArgs: string[],
+      deviceCode: string,
+    ) => {
+      await openSettings(page, relay, provider);
+      const block = accountBlock(page, provider, 'Default account');
+      const labels = block.locator('.method-list .method');
+      await expect(labels).toHaveCount(2);
+      await expect(labels.nth(0)).toHaveText(expectedLabels[0]);
+      await expect(labels.nth(1)).toHaveText(expectedLabels[1]);
+      await expect(labels.nth(0).locator('input[type="radio"]')).toBeChecked();
+      await expect(labels.nth(1).locator('input[type="radio"]')).not.toBeChecked();
+
+      // Clicking Sign in / Re-login without changing selection runs the browser sign-in flow first.
+      if (provider === 'codex') acceptNextDialog(page);
+      await block.getByRole('button', { name: /^(Sign in|Sign in again)$/ }).click();
+      await expect(block.locator('.login-panel')).toContainText('Signed in ✓');
+      const browserSession = await relay.api<LoginSessionView>(`/api/providers/${provider}/login`);
+      expect(browserSession).toMatchObject({ state: 'success', method: expectedBrowserMethod });
+      const browserLog = relay
+        .fakeLog()
+        .filter((e) => e.cli === provider && JSON.stringify(e.args) === JSON.stringify(expectedDefaultArgs));
+      expect(browserLog.length).toBeGreaterThanOrEqual(1);
+
+      // Selecting the 2nd option (device code) runs the device-code flow and extracts the device code.
+      await labels.nth(1).click();
+      await expect(labels.nth(1).locator('input[type="radio"]')).toBeChecked();
+      if (provider === 'codex') acceptNextDialog(page);
+      await block.getByRole('button', { name: /^(Sign in|Sign in again)$/ }).click();
+      await expect(block.locator('.login-panel')).toContainText(deviceCode);
+      await expect(block.locator('.login-panel')).toContainText('Signed in ✓');
+      const deviceSession = await relay.api<LoginSessionView>(`/api/providers/${provider}/login`);
+      expect(deviceSession).toMatchObject({ state: 'success', method: 'device' });
+      expect(deviceSession.codes).toContain(deviceCode);
+      const deviceLog = relay.fakeLog().filter((e) => e.cli === provider && JSON.stringify(e.args) === JSON.stringify(expectedDeviceArgs));
+      expect(deviceLog.length).toBeGreaterThanOrEqual(1);
+    };
+
+    await checkProvider(
+      'codex',
+      ['ChatGPT browser sign-in', 'ChatGPT device code'],
+      'browser',
+      ['login'],
+      ['login', '--device-auth'],
+      'CDEX-1234',
+    );
+    await checkProvider(
+      'grok',
+      ['xAI browser sign-in', 'xAI device code'],
+      'oauth',
+      ['login', '--oauth'],
+      ['login', '--device-auth'],
+      'GROK-1234',
+    );
+
+    // Claude keeps its original subscription / Console order unchanged.
+    await openSettings(page, relay, 'claude');
+    const claudeLabels = accountBlock(page, 'claude', 'Default account').locator('.method-list .method');
+    await expect(claudeLabels).toHaveText(['Claude subscription', 'Anthropic Console']);
+    await expect(claudeLabels.nth(0).locator('input[type="radio"]')).toBeChecked();
+
+    // Switch to Traditional Chinese and verify both providers' localized order + narrow 320px layout.
+    await page.evaluate(() => localStorage.setItem('relay:lang', 'zh-TW'));
+    await page.setViewportSize({ width: 320, height: 720 });
+    await openSettings(page, relay, 'codex');
+    await page.reload();
+    const zhCodex = page.locator('#settings-codex .account-block').first().locator('.method-list .method');
+    await expect(zhCodex).toHaveText(['ChatGPT 瀏覽器登入', 'ChatGPT 裝置碼']);
+    await expect(zhCodex.nth(0).locator('input[type="radio"]')).toBeChecked();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+
+    await openSettings(page, relay, 'grok');
+    const zhGrok = page.locator('#settings-grok .account-block').first().locator('.method-list .method');
+    await expect(zhGrok).toHaveText(['xAI 瀏覽器登入', 'xAI 裝置碼']);
+    await expect(zhGrok.nth(0).locator('input[type="radio"]')).toBeChecked();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
   });
 });

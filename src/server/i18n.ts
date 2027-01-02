@@ -495,7 +495,28 @@ const zhTW = {
   previewProjectEntry:
     '這個資料夾沒有預覽的做法。請加上 Dockerfile（需要資料庫時加上 compose.yaml），或在 package.json 加入 start 或 build 指令碼，或選擇可直接開啟的 HTML 頁面。',
   previewOrigin: '請從 Harness Relay 的介面開啟預覽。',
-  previewRemote: '遠端預覽需要專用的 HTTPS 網域。請設定 RELAY_PREVIEW_DOMAIN，或從本機開啟。',
+  previewRemote:
+    '從手機或其他裝置開啟應用程式預覽需要專用的 HTTPS 網域。請到「設定 → 進階 → 遠端應用程式預覽」設定（或設定 RELAY_PREVIEW_DOMAIN），或在執行 Relay 的電腦上本機開啟。',
+  previewRemoteHttps: '從其他裝置開啟應用程式預覽必須透過 HTTPS 連線。請改用 HTTPS 網址（例如 Tailscale）開啟，或改在電腦本機開啟。',
+  previewRemoteSameSite:
+    '遠端預覽網域不能和聊天網址共用同一個主網域，才能把預覽頁面和登入狀態分開。請到「設定 → 進階 → 遠端應用程式預覽」更換為獨立的網域。',
+  previewDomainInvalid: '請輸入有效的網域名稱（例如 preview.example.net），不要包含 https://、萬用字元 *.、連接埠或路徑。',
+  previewDomainLocalhost: '不能使用 localhost 或 .localhost 作為遠端預覽網域：請填寫手機也連得到的獨立 HTTPS 網域。',
+  previewDomainSameSite: '這個網域和目前聊天網址共用同一個主網域。為了把預覽和登入狀態隔開，請改用另一個獨立的網域。',
+  previewAutoBusy: '遠端預覽自動設定正在進行中，請稍候完成。',
+  previewAutoProviderInvalid: '只支援 DuckDNS 或 Cloudflare 自動設定。',
+  previewAutoPortInvalid: '預覽 HTTPS 連接埠必須是 1024 到 65535 之間的整數。',
+  previewAutoDuckDnsInvalid: '請輸入有效的 DuckDNS 子網域名稱（例如 my-relay 或 my-relay.duckdns.org）。',
+  previewAutoTokenRequired: '請輸入 API Token 才能自動更新 DNS 與申請萬用字元憑證。',
+  previewAutoTailscaleRequired: '這台電腦目前沒有連上 Tailscale。請先啟動並登入 Tailscale，讓預覽網域只指向私有的 Tailscale 內網 IP。',
+  previewAutoNotConfigured: '尚未設定自動遠端預覽憑證。',
+  previewCheckDnsOk: (host: string, ip: string) => `萬用字元 DNS 正常（${host} → ${ip}）。`,
+  previewCheckDnsFail: (host: string, err: string) => `無法解析 ${host}：${err}。請確認 *.你的網域 已設定 DNS 紀錄。`,
+  previewCheckTlsOk: (domain: string, expires: string) => `*.${domain} 的萬用字元 HTTPS 憑證有效（到期日：${expires}）。`,
+  previewCheckTlsFail: (domain: string, err: string) => `*.${domain} 的 HTTPS 憑證驗證失敗：${err}。`,
+  previewCheckProxyOk: (host: string) => `已成功透過 ${host} 連回 Harness Relay，Host 標頭完整保留。`,
+  previewCheckProxyFail: (host: string, err: string) => `無法透過 ${host} 驗證回連 Harness Relay：${err}。`,
+  previewCheckSkipped: '前一步未通過，暫時略過此項檢查。',
   previewBusy: '預覽正在啟動或已達數量上限，請稍後再試。',
   previewFailed: '無法啟動預覽。',
   previewServiceFailed: '預覽伺服器沒有回應。請重建預覽並檢查啟動訊息。',
@@ -539,6 +560,7 @@ const zhTW = {
   permission: { 'read-only': '唯讀', edit: '允許修改檔案', full: '完全存取' } as Record<Permission, string>,
   grokRefusedReadOnly: '唯讀模式不允許，已告知 Grok 改用唯讀工具',
   grokRefusedPublish: '「允許修改檔案」不包括推送或發佈',
+  grokRefusedMcp: '外部 MCP 工具在「完全存取」以下需要確認',
   grokCancelledNoReason: 'Grok 自行中止了這一輪（stopReason: cancelled），沒有給出原因。',
   grokCancelled: (tool: string, reason: string | undefined) => `Grok 在執行工具「${tool}」時中止了這一輪${reason ? `（${reason}）` : ''}。`,
   grokCancelHint: (permission: string) => `目前的權限是「${permission}」；若這個操作是必要的，可以把權限改成「完全存取」再試。`,
@@ -666,6 +688,20 @@ const zhTW = {
   memoryPinnedFull: (max: number) => `釘選記憶已達上限 ${max} 則，請先解除一些釘選再接受。`,
   memoryDryRunSummary: (scanned: number, rule: number, near: number) =>
     `預覽掃描 ${scanned} 則使用中記憶：${rule} 則完全重複、${near} 則近重複候選。`,
+
+  // Experience distillation (Settings → Members → Lead member)
+  experienceOff: '經驗沈澱已關閉。',
+  experienceDreaming: '首席成員正在進行經驗沈澱，請等它完成。',
+  experienceDreamUnparsable: '首席成員的回覆裡沒有 JSON 格式的經驗沈澱結果。',
+  experienceNothingToDream: '目前還沒有新的對話、記憶或外部紀錄可供經驗沈澱。',
+  experienceSkillNotFound: '找不到這個沈澱技能。',
+  experiencePatternNotFound: '找不到這個觀察中模式。',
+  experienceVersionNotFound: '找不到這個技能版本快照。',
+  experienceNoPendingAction: '這個技能目前沒有待確認的動作。',
+  experienceScopeNeedsFolder: '專案資料夾範圍的技能必須指定資料夾路徑。',
+  experienceFull: (max: number) => `啟用中的沈澱技能已達上限 ${max} 個，請先封存或移除部分技能。`,
+  experienceDryRunSummary: (chats: number, outside: number, memories: number, lowPrecision: number) =>
+    `預覽掃描 ${chats} 場對話、${outside} 筆外部 CLI 紀錄、${memories} 則記憶；發現 ${lowPrecision} 個待收窄觸發條件的技能。`,
 
   // Suggestions to explore (Settings → Members → Lead member)
   suggestions: {
@@ -1962,7 +1998,8 @@ const zhTW = {
     `上游專案「${project}」已完成目前所有執行任務（${done}/${total}）。`,
   projectRelayAnswerNote: (targetProject: string, answer: string) => `[跨專案首席回覆 · ${targetProject}]\n${answer}`,
   workspaceAskInterrupted: '伺服器在首席成員回答快速提問時停止。請按重試再試一次。',
-  workspaceAskBusy: '首席成員正在回答上一個問題，請等回答完成或先停止。',
+  workspaceAskNotFound: '找不到這則首席成員問答紀錄。',
+  workspaceAskBusy: '首席成員正在回答這個問題，請等回答完成或先停止。',
   workspaceAskEmpty: '請輸入問題或附上檔案。',
   sideFollowUpInterrupted: '伺服器在成員回答這則側欄追問時停止。請按重試再試一次。',
   askResumedAfterRestart: 'Harness Relay 在回答中途停止，重啟後已自動繼續回答。',
@@ -1975,7 +2012,7 @@ const zhTW = {
   projectDiscoveryTitle: '需求釐清',
   projectDiscoveryPurpose: '與首席成員透過對話釐清專案範圍、限制與驗收標準，再整理成目標並規劃任務。',
   projectDiscoveryRole:
-    '首席成員：在動工前先透過簡潔、有結構的問題釐清專案需求、範圍、非目標、限制與驗收標準。只讀取資料夾與附加檔案，不修改檔案。',
+    '首席成員：在動工前先透過簡潔、有結構的問題釐清專案需求、範圍、非目標、限制與驗收標準。檢視資料夾與附加檔案，不修改專案檔案。',
   projectBriefEmpty: '這則對話還沒有可以整理的需求討論內容',
   projectBriefWrongGroup: '這個對話不屬於這個專案',
   projectBriefNotDiscovery: '這個對話不是需求釐清對話',
@@ -2013,6 +2050,7 @@ const zhTW = {
   projectSecretLine: (path: string) => `${path}：新增的內容裡有看起來像密鑰的值`,
   projectCwdFixed: '這個對話使用專案資料夾，工作目錄請到專案設定修改',
   projectApplyShares: '這個對話的成果要用「分享到專案」放進專案資料夾',
+  discoveryCannotApply: '需求釐清對話只用於釐清需求，不能套用檔案變更',
   projectFilesReadOnly: '這裡只能看。要改檔案，請從專案裡的對話打開檔案面板。',
   projectSharing: '正在將變更分享到專案。請在分享完成後再試一次。',
   projectMovePending: '對話正在處理其他變更。請在操作完成後再移動。',
@@ -2275,7 +2313,7 @@ const zhTW = {
   meetingAlreadyRecording: (title: string) => `「${title}」正在錄音中。一台伺服器同時只能錄一場會議，請先暫停或結束那一場。`,
   meetingNotRecording: '這場會議目前沒有在錄音。',
   meetingSegmentNotFound: '找不到這段逐字稿。',
-  meetingImportEmpty: '請貼上至少一段逐字稿或文字內容。',
+  meetingImportEmpty: '請上傳逐字稿檔案，或貼上至少一段逐字稿或文字內容。',
   leadAloneRole: '你是首席成員。依會議的逐字稿與使用者的速記，整理使用者要的會議紀錄。',
   meetingLimitReached: '這場會議的逐字稿段數已達上限。',
   voiceTooLong: (seconds: number) => `錄音太長，一次最多 ${seconds} 秒。`,
@@ -2427,10 +2465,10 @@ const zhTW = {
   login: {
     claudeSubscription: ['Claude 訂閱帳號', '用 Claude Pro / Max 帳號登入。開啟連結授權後，把頁面顯示的授權碼貼回來。'],
     claudeConsole: ['Anthropic Console', '用 Console 帳號登入（依 API 用量計費）。'],
-    codexDevice: ['ChatGPT 裝置碼', '開啟連結、登入 ChatGPT，輸入下方一次性代碼。'],
     codexBrowser: ['ChatGPT 瀏覽器登入', '在這台電腦開啟瀏覽器完成登入（需要本機 localhost 回呼）。'],
-    grokDevice: ['xAI 裝置碼', '開啟連結並確認下方代碼。'],
+    codexDevice: ['ChatGPT 裝置碼', '開啟連結、登入 ChatGPT，輸入下方一次性代碼。'],
     grokBrowser: ['xAI 瀏覽器登入', '在這台電腦開啟瀏覽器完成 OAuth 登入。'],
+    grokDevice: ['xAI 裝置碼', '開啟連結並確認下方代碼。'],
     antigravityGoogle: [
       'Google 帳號',
       '開啟下方連結，在任何一台裝置的瀏覽器登入 Google，再把頁面顯示的授權碼（或整個網址）貼回來。之後 Harness Relay 只用你方案內的 Gemini 模型執行它，不用 Claude、GPT 等其他廠商的模型。Google 只允許由一個人親自操作，不允許其他 agent 或自動任務驅動它：團隊、自動任務與排程請改用 Gemini API key（見使用者說明）。',
@@ -2769,7 +2807,32 @@ const en: ServerMessages = {
   previewProjectEntry:
     'This folder has no way to preview it. Add a Dockerfile (and compose.yaml if it needs a database), a start or build script to package.json, or select a ready-to-serve HTML page.',
   previewOrigin: 'Open the preview from the Harness Relay interface.',
-  previewRemote: 'Remote previews require a dedicated HTTPS domain. Set RELAY_PREVIEW_DOMAIN or open Relay locally.',
+  previewRemote:
+    'Opening app previews from a phone or another device needs a dedicated HTTPS domain. Set one in Settings → Advanced → Remote app previews (or RELAY_PREVIEW_DOMAIN), or open Relay on your computer.',
+  previewRemoteHttps:
+    'Remote app previews require opening Harness Relay over HTTPS. Use your HTTPS address (such as Tailscale), or open Relay on your computer.',
+  previewRemoteSameSite:
+    'The remote preview domain must be a separate domain from this chat’s address so preview pages stay isolated from your sign-in. Update it in Settings → Advanced → Remote app previews.',
+  previewDomainInvalid: 'Enter a valid domain name (for example, preview.example.net) without https://, *., a port, or a path.',
+  previewDomainLocalhost:
+    'Cannot use localhost or .localhost for remote previews: enter a dedicated HTTPS domain reachable from your phone.',
+  previewDomainSameSite:
+    'This domain shares the same root domain as your chat address. Choose a separate domain so preview pages stay isolated from your sign-in.',
+  previewAutoBusy: 'Automatic remote preview setup is already in progress. Please wait a moment.',
+  previewAutoProviderInvalid: 'Only DuckDNS or Cloudflare automatic setup is supported.',
+  previewAutoPortInvalid: 'The preview HTTPS port must be an integer between 1024 and 65535.',
+  previewAutoDuckDnsInvalid: 'Enter a valid DuckDNS subdomain (for example, my-relay or my-relay.duckdns.org).',
+  previewAutoTokenRequired: 'Enter your API token so Harness Relay can update DNS and obtain a wildcard certificate.',
+  previewAutoTailscaleRequired:
+    'Tailscale is not connected on this computer. Start and sign in to Tailscale first so your preview domain points only to your private Tailscale IP.',
+  previewAutoNotConfigured: 'Automatic remote preview TLS is not configured yet.',
+  previewCheckDnsOk: (host: string, ip: string) => `Wildcard DNS resolves (${host} → ${ip}).`,
+  previewCheckDnsFail: (host: string, err: string) => `Could not resolve ${host}: ${err}. Check that *.your-domain has a DNS record.`,
+  previewCheckTlsOk: (domain: string, expires: string) => `Wildcard HTTPS certificate for *.${domain} is valid (expires ${expires}).`,
+  previewCheckTlsFail: (domain: string, err: string) => `Wildcard HTTPS certificate check for *.${domain} failed: ${err}.`,
+  previewCheckProxyOk: (host: string) => `Reached Harness Relay over ${host} with the incoming Host header preserved.`,
+  previewCheckProxyFail: (host: string, err: string) => `Could not verify reachability back to Harness Relay over ${host}: ${err}.`,
+  previewCheckSkipped: 'Skipped because the previous step did not pass.',
   previewBusy: 'A preview is starting or the preview limit has been reached. Try again shortly.',
   previewFailed: 'The preview could not start.',
   previewServiceFailed: 'The preview server stopped responding. Rebuild the preview and check its startup output.',
@@ -2811,6 +2874,7 @@ const en: ServerMessages = {
   permission: { 'read-only': 'Read-only', edit: 'Allow file changes', full: 'Full access' },
   grokRefusedReadOnly: 'Not allowed in read-only mode; Grok was told to use read-only tools',
   grokRefusedPublish: 'Pushing or publishing is not allowed with "Allow file changes"',
+  grokRefusedMcp: 'External MCP tools require approval below "Full access"',
   grokCancelledNoReason: 'Grok ended the turn by itself (stopReason: cancelled) without giving a reason.',
   grokCancelled: (tool, reason) => `Grok ended the turn while running "${tool}"${reason ? ` (${reason})` : ''}.`,
   grokCancelHint: (permission) =>
@@ -2945,6 +3009,19 @@ const en: ServerMessages = {
   memoryPinnedFull: (max: number) => `Pinned notes are at their limit (${max}): unpin one before accepting.`,
   memoryDryRunSummary: (scanned: number, rule: number, near: number) =>
     `Preview scanned ${scanned} active notes: ${rule} exact duplicate(s), ${near} near-duplicate candidate(s).`,
+
+  experienceOff: 'Experience distillation is off.',
+  experienceDreaming: 'The lead member is distilling experience right now: wait until it finishes.',
+  experienceDreamUnparsable: "The lead member's reply held no distillation actions as JSON.",
+  experienceNothingToDream: 'There are no new conversations, memories, or external sessions to distill yet.',
+  experienceSkillNotFound: 'Distilled skill not found.',
+  experiencePatternNotFound: 'Observing pattern not found.',
+  experienceVersionNotFound: 'Skill version snapshot not found.',
+  experienceNoPendingAction: 'This skill has no pending action to confirm.',
+  experienceScopeNeedsFolder: 'A project-scoped skill needs a folder path.',
+  experienceFull: (max: number) => `Active distilled skills are at their limit (${max}): archive or delete one first.`,
+  experienceDryRunSummary: (chats: number, outside: number, memories: number, lowPrecision: number) =>
+    `Preview scanned ${chats} chats, ${outside} external CLI sessions, and ${memories} memories; ${lowPrecision} skill(s) flagged for tighter triggers.`,
 
   suggestions: {
     notFound: 'Suggestion not found',
@@ -4305,7 +4382,8 @@ const en: ServerMessages = {
     `Upstream project “${project}” finished all current execution tasks (${done}/${total}).`,
   projectRelayAnswerNote: (targetProject: string, answer: string) => `[Cross-project lead reply · ${targetProject}]\n${answer}`,
   workspaceAskInterrupted: 'The server stopped while the lead member was answering your question. Click Retry to try again.',
-  workspaceAskBusy: 'The lead member is already answering a question. Wait for it to finish or stop it first.',
+  workspaceAskNotFound: 'This lead member Q&A thread was not found.',
+  workspaceAskBusy: 'The lead member is already answering in this thread. Wait for it to finish or stop it first.',
   workspaceAskEmpty: 'Enter a question or attach a file first.',
   sideFollowUpInterrupted: 'The server stopped while the member was answering this follow-up. Click Retry to try again.',
   askResumedAfterRestart: 'Harness Relay stopped while answering; automatically continuing after restart.',
@@ -4318,7 +4396,7 @@ const en: ServerMessages = {
   projectDiscoveryTitle: 'Clarify requirements',
   projectDiscoveryPurpose: 'Clarify project scope, constraints, and acceptance criteria with the lead member before planning tasks.',
   projectDiscoveryRole:
-    'Lead member: clarify project requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before planning or implementation. Read-only.',
+    'Lead member: clarify project requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before planning or implementation. Inspect files without modifying project deliverables.',
   projectBriefEmpty: 'This conversation has no discussion to summarize yet',
   projectBriefWrongGroup: 'This conversation does not belong to this project',
   projectBriefNotDiscovery: 'This conversation is not a requirements-clarification chat',
@@ -4361,6 +4439,7 @@ const en: ServerMessages = {
   projectSecretLine: (path: string) => `${path}: an added line holds what looks like a secret`,
   projectCwdFixed: 'This chat uses the project’s folders: manage extra folders in Project settings',
   projectApplyShares: 'Share this chat’s work with the project to put it in the project’s folder',
+  discoveryCannotApply: 'Requirements-clarification chats cannot apply file changes',
   projectFilesReadOnly: 'Read only here. To change files, open the Files panel from one of the project’s chats.',
   projectSharing: 'Changes are being shared with the project. Try again when sharing finishes.',
   projectMovePending: 'A chat is being updated. Wait for the update to finish before moving it.',
@@ -4629,7 +4708,7 @@ const en: ServerMessages = {
     `"${title}" is already recording. One meeting records at a time on a server — pause or stop it first.`,
   meetingNotRecording: 'This meeting is not recording right now.',
   meetingSegmentNotFound: 'That transcript segment was not found.',
-  meetingImportEmpty: 'Paste at least one line of transcript or notes to import.',
+  meetingImportEmpty: 'Upload a transcript file or paste at least one line of transcript or notes to import.',
   leadAloneRole:
     "You are the lead member. Write the meeting notes the user asks for, from the meeting's transcript and the user's scratch notes.",
   meetingLimitReached: 'This meeting has reached the maximum number of transcript segments.',
@@ -4791,10 +4870,10 @@ const en: ServerMessages = {
       'Sign in with a Claude Pro / Max account. Open the link, authorise, then paste back the code the page shows.',
     ],
     claudeConsole: ['Anthropic Console', 'Sign in with a Console account (billed by API usage).'],
-    codexDevice: ['ChatGPT device code', 'Open the link, sign in to ChatGPT and enter the one-time code below.'],
     codexBrowser: ['ChatGPT browser sign-in', 'Opens a browser on this computer to sign in (needs a localhost callback).'],
-    grokDevice: ['xAI device code', 'Open the link and confirm the code below.'],
+    codexDevice: ['ChatGPT device code', 'Open the link, sign in to ChatGPT and enter the one-time code below.'],
     grokBrowser: ['xAI browser sign-in', 'Opens a browser on this computer to finish the OAuth sign-in.'],
+    grokDevice: ['xAI device code', 'Open the link and confirm the code below.'],
     antigravityGoogle: [
       'Google account',
       "Open the link below in a browser on any device, sign in to Google, then paste back the code the page shows (or its whole address). Harness Relay then runs it on your plan's Gemini models only, never another maker's such as Claude or GPT. Google allows this only with one person driving it, not another agent or an automation: for teams, automations and schedules, use a Gemini API key (see the user guide).",

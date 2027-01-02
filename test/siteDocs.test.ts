@@ -29,5 +29,9 @@ describe("the app's links to the website's docs", () => {
     expect(siteDocUrl('zh-TW', 'externalBotHttpsSetup')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/external-bots/#external-bots-https`);
     expect(siteDocUrl('en', 'externalBotWebhookSetup')).toBe(`${HARNESS_RELAY_URL}docs/external-bots/#external-bots-webhook`);
     expect(siteDocUrl('zh-TW', 'externalBotWebhookSetup')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/external-bots/#external-bots-webhook`);
+    expect(siteDocUrl('en', 'remotePreview')).toBe(`${HARNESS_RELAY_URL}docs/phone/#app-previews`);
+    expect(siteDocUrl('zh-TW', 'remotePreview')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/phone/#app-previews`);
+    expect(siteDocUrl('en', 'aiCollaboration')).toBe(`${HARNESS_RELAY_URL}docs/ai-collaboration/#mindset-shift`);
+    expect(siteDocUrl('zh-TW', 'aiCollaboration')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/ai-collaboration/#mindset-shift`);
   });
 });

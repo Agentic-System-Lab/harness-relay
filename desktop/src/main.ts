@@ -574,7 +574,8 @@ function smokeTest(report: string | undefined, clis: string | undefined, wsl: bo
           `- asks no agent a question (${wsl ? 'in WSL2: the fake CLIs are programs of Windows' : 'no --smoke-test-clis folder'})`,
         );
       check(printsNoCode(output), 'prints no sign-in code');
-      check((await supervisor.busy()) === 0, 'says no conversation has agents at work');
+      const busy = await supervisor.busy();
+      check(busy === 0, busy === 0 ? 'says no conversation has agents at work' : `says no conversation has agents at work (got ${busy})`);
 
       const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
       await win.loadURL(chatAddress(url, await supervisor.signInLink()));

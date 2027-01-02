@@ -36,3 +36,6 @@ compose.override.yaml
 
 # The security watch's SARIF, when run here with --sarif security-watch-sarif.
 security-watch-sarif/
+
+# Raw local Lead Eval runs (curated final reports live in eval/results/final/).
+eval/results/raw/

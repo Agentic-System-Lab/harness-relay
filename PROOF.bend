@@ -25,6 +25,12 @@ import ./bend/project_share.bend as ProjShare
 import ./bend/open_dry_run.bend as OpenDryRun
 import ./bend/chat_clarify.bend as ChatClarify
 import ./bend/external_bots.bend as ExtBots
+import ./bend/workspace_ops.bend as WorkOps
+import ./bend/coaching.bend as Coach
+import ./bend/settings_autosave.bend as AutoSave
+import ./bend/experience.bend as Exp
+import ./bend/lead_eval.bend as LeadEval
+import ./bend/virtual_office.bend as VOffice
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -2817,6 +2823,21 @@ def Laws.meeting_summary_lead_never_gets_team_format_note(tmpl):
       {==}
     case Feat.SumClient{}:
       {==}
+
+def Laws.transcript_upload_rejects_unsupported_type(within_limit, is_bin, has_seg):
+  {==}
+
+def Laws.transcript_upload_rejects_oversized(is_bin, has_seg):
+  {==}
+
+def Laws.transcript_upload_rejects_binary(has_seg):
+  {==}
+
+def Laws.transcript_upload_rejects_empty():
+  {==}
+
+def Laws.transcript_upload_accepts_valid():
+  {==}
 
 def Laws.voice_cloud_ready_without_local_engine():
   {==}
@@ -12428,6 +12449,133 @@ def Laws.css_placement_valid_iff_styled_before_first_click(mount, sheet):
     case UiLayout.MountLazy{} UiLayout.SheetLazy{}:
       {==}
 
+def Laws.settings_scroll_card_canonical_policy_valid(card, compact):
+  match card compact:
+    case UiLayout.CardHandoffs{} True{}:
+      {==}
+    case UiLayout.CardHandoffs{} False{}:
+      {==}
+    case UiLayout.CardShares{} True{}:
+      {==}
+    case UiLayout.CardShares{} False{}:
+      {==}
+
+def Laws.settings_scroll_unbounded_never_valid(y_auto, declared_x, header_out):
+  {==}
+
+def Laws.settings_scroll_visible_x_never_valid(has_cap, y_auto, header_out):
+  match has_cap y_auto header_out:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.settings_scroll_without_y_auto_never_valid(has_cap, declared_x, header_out):
+  match has_cap:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.settings_scroll_header_inside_never_valid(has_cap, y_auto, declared_x):
+  match has_cap y_auto:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.settings_scroll_empty_never_scrolls(overflow, spec):
+  {==}
+
+def Laws.settings_scroll_overflow_always_scrolls_for_canonical(card, compact):
+  match card compact:
+    case UiLayout.CardHandoffs{} True{}:
+      {==}
+    case UiLayout.CardHandoffs{} False{}:
+      {==}
+    case UiLayout.CardShares{} True{}:
+      {==}
+    case UiLayout.CardShares{} False{}:
+      {==}
+
+def Laws.dropdown_picker_canonical_policy_valid(picker, viewport, pointer):
+  match picker viewport pointer:
+    case _ _ UiLayout.PointerFine{}:
+      {==}
+    case _ _ UiLayout.PointerCoarse{}:
+      {==}
+
+def Laws.dropdown_picker_always_native_select(picker, viewport, pointer):
+  match picker viewport pointer:
+    case _ _ UiLayout.PointerFine{}:
+      {==}
+    case _ _ UiLayout.PointerCoarse{}:
+      {==}
+
+def Laws.dropdown_picker_never_horizontal_scroll(picker, viewport, pointer):
+  match picker viewport pointer:
+    case _ _ UiLayout.PointerFine{}:
+      {==}
+    case _ _ UiLayout.PointerCoarse{}:
+      {==}
+
+def Laws.dropdown_picker_segmented_never_valid(pointer, hscroll, touch_44, guard):
+  match pointer:
+    case UiLayout.PointerFine{}:
+      {==}
+    case UiLayout.PointerCoarse{}:
+      {==}
+
+def Laws.dropdown_picker_horizontal_scroll_never_valid(pointer, ctrl, touch_44, guard):
+  match pointer ctrl:
+    case UiLayout.PointerFine{} UiLayout.ControlNativeSelect{}:
+      {==}
+    case UiLayout.PointerFine{} UiLayout.ControlHorizontalSegmented{}:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlNativeSelect{}:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlHorizontalSegmented{}:
+      {==}
+
+def Laws.dropdown_picker_coarse_requires_44(ctrl, hscroll, guard):
+  match ctrl hscroll:
+    case UiLayout.ControlNativeSelect{} False{}:
+      {==}
+    case UiLayout.ControlNativeSelect{} True{}:
+      {==}
+    case UiLayout.ControlHorizontalSegmented{} _:
+      {==}
+
+def Laws.dropdown_picker_missing_paused_guard_never_valid(pointer, ctrl, hscroll, touch_44):
+  match pointer ctrl hscroll touch_44:
+    case UiLayout.PointerFine{} UiLayout.ControlNativeSelect{} False{} _:
+      {==}
+    case UiLayout.PointerFine{} UiLayout.ControlNativeSelect{} True{} _:
+      {==}
+    case UiLayout.PointerFine{} UiLayout.ControlHorizontalSegmented{} _ _:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlNativeSelect{} False{} True{}:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlNativeSelect{} False{} False{}:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlNativeSelect{} True{} _:
+      {==}
+    case UiLayout.PointerCoarse{} UiLayout.ControlHorizontalSegmented{} _ _:
+      {==}
+
+def Laws.dropdown_picker_viewport_uniform(picker, vp1, vp2, pointer):
+  match picker vp1 vp2 pointer:
+    case _ _ _ UiLayout.PointerFine{}:
+      {==}
+    case _ _ _ UiLayout.PointerCoarse{}:
+      {==}
+
 # --- Task map: density, semantic zoom, lineage highlighting, filtering & fullscreen details ---
 
 def Laws.task_map_complex_defaults_compact():
@@ -15681,3 +15829,2241 @@ def Laws.explain_side_never_when_passed(re, ia, id, ht, ac, mp, tb, cd, be):
 
 def Laws.plan_tech_defaults_never_block(td, oq):
   {==}
+
+# --- Shared-page focus folding ---------------------------------------------
+
+def Laws.shared_focus_non_agent_never_folds(p, l, w, fl, fa, d, c):
+  {==}
+
+def Laws.shared_focus_passed_reply_never_folds(a, l, w, fl, fa, d, c):
+  match a:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.shared_focus_live_reply_never_folds(a, p, w, fl, fa, d, c):
+  match a p:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.shared_focus_waiting_reply_never_folds(a, p, l, fl, fa, d, c):
+  match a p l:
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_flagged_reply_never_folds(a, p, l, w, fa, d, c):
+  match a p l w:
+    case False{} _ _ _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case True{} False{} True{} _:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_failed_reply_never_folds(a, p, l, w, fl, d, c):
+  match a p l w fl:
+    case False{} _ _ _ _:
+      {==}
+    case True{} True{} _ _ _:
+      {==}
+    case True{} False{} True{} _ _:
+      {==}
+    case True{} False{} False{} True{} _:
+      {==}
+    case True{} False{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_nothing_surviving_never_folds(a, p, l, w, fl, fa):
+  match a p l w fl fa:
+    case False{} _ _ _ _ _:
+      {==}
+    case True{} True{} _ _ _ _:
+      {==}
+    case True{} False{} True{} _ _ _:
+      {==}
+    case True{} False{} False{} True{} _ _:
+      {==}
+    case True{} False{} False{} False{} True{} _:
+      {==}
+    case True{} False{} False{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_no_has_shows_whole(folds, open, qt):
+  match folds:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.shared_focus_open_details_reveals_all(folds, hs, qt):
+  match folds hs:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.shared_focus_quote_target_reveals_all(folds, hs, open):
+  match folds hs open:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.shared_focus_answer_never_hidden(folds, hs, open, qt):
+  match folds hs open qt:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_cards_that_ask_never_hidden(folds, hs, open, qt, answer):
+  match folds hs open qt:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_notes_never_hidden(folds, hs, open, qt, answer):
+  match folds hs open qt:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+
+def Laws.shared_focus_default_closed_folds_eligible(d, c):
+  match d c:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+# --- Shared-page round digest ----------------------------------------------
+
+def Laws.shared_digest_empty_round_hidden():
+  {==}
+
+def Laws.shared_digest_single_member_without_review_hidden():
+  {==}
+
+def Laws.shared_digest_two_plus_members_shown(r, rn, extra):
+  match r rn:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.shared_digest_review_always_shown(rn, m):
+  {==}
+
+def Laws.shared_digest_review_note_always_shown(r, m):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.shared_digest_never_shows_needs(r, rn, m):
+  {==}
+
+def Laws.shared_digest_never_shows_no_review_hint(r, rn, m):
+  {==}
+
+def Laws.shared_digest_never_shows_audio_actions(r, rn, m):
+  {==}
+
+def Laws.shared_digest_review_suppresses_note(rn, m):
+  {==}
+
+def Laws.shared_digest_hidden_never_placed_before_review(ew):
+  {==}
+
+def Laws.shared_digest_no_trailing_review_appends_at_end(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.shared_digest_placed_before_trailing_review():
+  {==}
+
+# --- Cloud agent login method ordering -------------------------------------
+
+def Laws.cloud_login_both_browser_first(f, s):
+  {==}
+
+def Laws.cloud_login_both_device_second(f, s):
+  {==}
+
+def Laws.cloud_login_only_device_preserves_order(f, s):
+  {==}
+
+def Laws.cloud_login_only_browser_preserves_order(f, s):
+  {==}
+
+def Laws.cloud_login_neither_preserves_order(f, s):
+  {==}
+
+def Laws.non_cloud_login_always_empty(hb, hd, f, s):
+  {==}
+
+# --- Remote app preview domain resolution, isolation & CSP guard -----------
+
+def Laws.preview_domain_saved_wins_over_env(env_valid):
+  {==}
+
+def Laws.preview_domain_invalid_saved_falls_back_to_env():
+  {==}
+
+def Laws.preview_domain_invalid_both_unset():
+  {==}
+
+def Laws.remote_preview_local_always_allowed(is_https, domain_valid, shares_site):
+  {==}
+
+def Laws.remote_preview_http_always_denied(domain_valid, shares_site):
+  {==}
+
+def Laws.remote_preview_missing_domain_denied(shares_site):
+  {==}
+
+def Laws.remote_preview_same_site_always_denied():
+  {==}
+
+def Laws.remote_preview_valid_https_distinct_allowed():
+  {==}
+
+def Laws.preview_domain_save_rejects_invalid_syntax(is_localhost, parent_is_local, shares_site):
+  {==}
+
+def Laws.preview_domain_save_rejects_localhost(syntax_valid, parent_is_local, shares_site):
+  match syntax_valid:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_domain_save_rejects_same_site_remote(syntax_valid, is_localhost):
+  match syntax_valid is_localhost:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.preview_domain_save_allows_valid_distinct(parent_is_local):
+  match parent_is_local:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.csp_preview_domain_rejects_invalid_syntax(is_localhost):
+  {==}
+
+def Laws.csp_preview_domain_rejects_localhost(syntax_valid):
+  match syntax_valid:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.csp_preview_domain_allows_valid():
+  {==}
+
+# --- Built-in Tailscale-only preview HTTPS listener & CSP port suffix -----------
+
+def Laws.preview_tls_bind_rejects_non_tailscale_ip(port_ok):
+  {==}
+
+def Laws.preview_tls_bind_rejects_invalid_port(ip_ok):
+  match ip_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_tls_bind_allows_tailscale_unprivileged():
+  {==}
+
+def Laws.preview_tls_request_denies_localhost(remote_ok, probe_ok, host_ok):
+  match remote_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_tls_request_denies_api_and_non_preview(localhost, host_ok):
+  match localhost:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_tls_request_denies_probe_host_mismatch(localhost, probe_ok):
+  match localhost:
+    case True{}:
+      {==}
+    case False{}:
+      match probe_ok:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.preview_tls_request_allows_remote_preview_host(probe_ok, host_ok):
+  {==}
+
+def Laws.preview_tls_request_allows_matching_probe(remote_ok):
+  match remote_ok:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.csp_preview_port_suffix_never_on_invalid_domain(is_localhost, port_ok, is_443):
+  {==}
+
+def Laws.csp_preview_port_suffix_never_on_default_443(syntax_valid, is_localhost, port_ok):
+  match syntax_valid is_localhost port_ok:
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} True{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.csp_preview_port_suffix_allows_valid_custom_port():
+  {==}
+
+# --- Universal Workspace Operations (Action Guard & Inbound Channels) --------
+
+def Laws.guard_tier_never_weakens(base, rule):
+  match base rule:
+    case WorkOps.GuardRead{} WorkOps.GuardRead{}:
+      {==}
+    case WorkOps.GuardRead{} WorkOps.GuardAct{}:
+      {==}
+    case WorkOps.GuardRead{} WorkOps.GuardSend{}:
+      {==}
+    case WorkOps.GuardAct{} WorkOps.GuardRead{}:
+      {==}
+    case WorkOps.GuardAct{} WorkOps.GuardAct{}:
+      {==}
+    case WorkOps.GuardAct{} WorkOps.GuardSend{}:
+      {==}
+    case WorkOps.GuardSend{} WorkOps.GuardRead{}:
+      {==}
+    case WorkOps.GuardSend{} WorkOps.GuardAct{}:
+      {==}
+    case WorkOps.GuardSend{} WorkOps.GuardSend{}:
+      {==}
+
+def Laws.guard_send_blocks_allow_rules(base_allow_ok):
+  {==}
+
+def Laws.guard_send_blocks_approve_for_me(base_auto_ok):
+  {==}
+
+def Laws.guard_send_never_runs_gateway_tool_automatically(base_tier, perm, can_ask, unattended):
+  match base_tier can_ask:
+    case WorkOps.GuardRead{} True{}:
+      {==}
+    case WorkOps.GuardRead{} False{}:
+      {==}
+    case WorkOps.GuardAct{} True{}:
+      {==}
+    case WorkOps.GuardAct{} False{}:
+      {==}
+    case WorkOps.GuardSend{} True{}:
+      {==}
+    case WorkOps.GuardSend{} False{}:
+      {==}
+
+def Laws.channel_ingest_denies_disabled(hash_ok, rate_ok):
+  {==}
+
+def Laws.channel_ingest_denies_bad_token(enabled, rate_ok):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.channel_ingest_denies_rate_limited(enabled, hash_ok):
+  match enabled hash_ok:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.channel_event_filter_blocks_unmatched():
+  {==}
+
+def Laws.isolated_ingress_denies_non_post(p, j, b, a):
+  {==}
+
+def Laws.isolated_ingress_denies_non_ingest_path(m, j, b, a):
+  match m:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.isolated_ingress_denies_non_json(m, p, b, a):
+  match m p:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.isolated_ingress_denies_oversized_body(m, p, j, a):
+  match m p j:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.isolated_ingress_denies_unauthenticated(m, p, j, b):
+  match m p j b:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.channel_auth_denies_disabled(b, hc, hv):
+  {==}
+
+def Laws.channel_auth_denies_unconfigured_hmac_without_bearer(e, hv):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.channel_auth_denies_invalid_credentials(e, hc):
+  match e hc:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+# --- AI collaboration coaching & mindset progression (bend/coaching.bend) ---
+
+def Laws.coaching_off_hides_home_card(r, done, d):
+  {==}
+
+def Laws.coaching_all_done_hides_home_card(e, r, d):
+  match e r:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_no_member_hides_home_card(e, done, d):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_dismissed_hides_home_card(e, r, done):
+  match e r done:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.coaching_off_hides_new_chat_playbooks(sl, done, hq, ip):
+  {==}
+
+def Laws.coaching_unloaded_hides_new_chat_playbooks(e, done, hq, ip):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_all_done_hides_new_chat_playbooks(e, sl, hq, ip):
+  match e sl:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_all_four_stages_hide_new_chat_playbooks(e, sl, hq, ip):
+  match e sl:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_question_hides_new_chat_playbooks(e, sl, done, ip):
+  match e sl done:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.coaching_project_hides_new_chat_playbooks(e, sl, done, hq):
+  match e sl done hq:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+
+def Laws.coaching_new_chat_playbooks_visible_when_incomplete_and_ready():
+  {==}
+
+def Laws.coaching_next_stage_none_when_all_done():
+  {==}
+
+def Laws.coaching_off_suppresses_nudge(run, need, ef, df, et, dt, ep, dp, em, dm, ea, da, eb, db):
+  {==}
+
+def Laws.coaching_running_suppresses_nudge(en, need, ef, df, et, dt, ep, dp, em, dm, ea, da, eb, db):
+  match en:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_pending_need_suppresses_nudge(en, run, ef, df, et, dt, ep, dp, em, dm, ea, da, eb, db):
+  match en run:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_try_folder_priority(et, dt, ep, dp, em, dm, ea, da, eb, db):
+  {==}
+
+def Laws.coaching_brief_coach_off_when_disabled(ac, sc, un, nc, pr):
+  {==}
+
+def Laws.coaching_brief_coach_off_on_schedule(cm, ac, un, nc, pr):
+  match cm ac:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_brief_coach_off_when_unattended(cm, ac, sc, nc, pr):
+  match cm ac sc:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.coaching_brief_coach_off_when_skipped(cm, ac, sc, un, pr):
+  match cm ac sc un:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+
+def Laws.coaching_brief_coach_off_at_cap(cm, ac, sc, un, nc):
+  match cm ac sc un nc:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} False{} False{}:
+      {==}
+    case True{} True{} False{} False{} True{}:
+      {==}
+    case True{} True{} False{} True{} _:
+      {==}
+    case True{} True{} True{} _ _:
+      {==}
+
+def Laws.coaching_focus_tip_off_on_share(en, run, need, n):
+  match en run need:
+    case False{} _ _:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} True{} _:
+      {==}
+
+def Laws.coaching_focus_tip_off_when_pending_need(en, run, sh, n):
+  match en run:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_focus_tip_off_when_running(en, need, sh, n):
+  match en:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_focus_tip_off_when_no_nudge(en, run, need, sh):
+  match en run need sh:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} False{} False{}:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} True{} _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+
+def Laws.spotlight_off_when_coaching_disabled(fr, pl, rm, mc, d, mo, r):
+  {==}
+
+def Laws.spotlight_off_after_first_chat(cm, pl, rm, mc, d, mo, r):
+  match cm:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.spotlight_off_when_dismissed(cm, fr, pl, rm, mc, mo, r):
+  match cm fr pl:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.spotlight_off_when_modal_open(cm, fr, pl, rm, mc, d, r):
+  match cm fr pl d:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.spotlight_home_requires_member_first(mc):
+  match mc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.spotlight_settings_connect_when_no_member(mc):
+  match mc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.spotlight_settings_stays_on_connect_until_confirmed():
+  {==}
+
+def Laws.spotlight_new_chat_guides_ask_when_ready(mc):
+  match mc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.spotlight_off_before_providers_loaded(cm, fr, rm, mc, d, mo, r):
+  match cm fr:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.spotlight_settings_start_chat_when_ready():
+  {==}
+
+def Laws.spotlight_home_start_chat_when_ready(mc):
+  match mc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_next_stage_delegate_when_incomplete(o, t, c):
+  {==}
+
+def Laws.coaching_next_stage_orchestrate_when_incomplete(t, c):
+  {==}
+
+def Laws.coaching_next_stage_trust_when_incomplete(c):
+  {==}
+
+def Laws.coaching_next_stage_compound_when_incomplete():
+  {==}
+
+def Laws.coaching_brief_coach_off_when_clarify_disallowed(cm, sc, un, nc, pr):
+  match cm:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_focus_tip_off_when_disabled(run, need, sh, n):
+  {==}
+
+def Laws.coaching_try_team_review_priority(ep, dp, em, dm, ea, da, eb, db):
+  {==}
+
+def Laws.coaching_split_project_priority(em, dm, ea, da, eb, db):
+  {==}
+
+def Laws.coaching_save_memory_priority(ea, da, eb, db):
+  {==}
+
+def Laws.coaching_automate_priority(eb, db):
+  {==}
+
+def Laws.coaching_branch_priority():
+  {==}
+
+def coach_not_folder_from_branch(db: Bool, eb: Bool) -> {Coach.is_nudge_folder(Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})) == False{} : Bool}:
+  match db eb:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} _:
+      {==}
+
+def coach_not_folder_from_automate(da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_folder(Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))) == False{} : Bool}:
+  match da ea:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_folder_from_branch(db, eb)
+    case True{} _:
+      coach_not_folder_from_branch(db, eb)
+
+def coach_not_folder_from_memory(dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_folder(Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))) == False{} : Bool}:
+  match dm em:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_folder_from_automate(da, ea, db, eb)
+    case True{} _:
+      coach_not_folder_from_automate(da, ea, db, eb)
+
+def coach_not_folder_from_project(dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_folder(Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))) == False{} : Bool}:
+  match dp ep:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_folder_from_memory(dm, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_folder_from_memory(dm, em, da, ea, db, eb)
+
+def coach_not_folder_from_team(dt: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_folder(Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))))) == False{} : Bool}:
+  match dt et:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_folder_from_project(dp, ep, dm, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_folder_from_project(dp, ep, dm, em, da, ea, db, eb)
+
+def coach_not_folder_from_folder(ef: Bool, dt: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_folder(Coach.pick_nudge(True{}, ef, Coach.NudgeTryFolder{}, Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))))) == False{} : Bool}:
+  coach_not_folder_from_team(dt, et, dp, ep, dm, em, da, ea, db, eb)
+
+def Laws.coaching_dismissed_folder_never_returned(en, run, need, ef, dt, et, dp, ep, dm, em, da, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      coach_not_folder_from_folder(ef, dt, et, dp, ep, dm, em, da, ea, db, eb)
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def coach_not_team_from_branch(db: Bool, eb: Bool) -> {Coach.is_nudge_team_review(Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})) == False{} : Bool}:
+  match db eb:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} _:
+      {==}
+
+def coach_not_team_from_automate(da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_team_review(Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))) == False{} : Bool}:
+  match da ea:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_team_from_branch(db, eb)
+    case True{} _:
+      coach_not_team_from_branch(db, eb)
+
+def coach_not_team_from_memory(dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_team_review(Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))) == False{} : Bool}:
+  match dm em:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_team_from_automate(da, ea, db, eb)
+    case True{} _:
+      coach_not_team_from_automate(da, ea, db, eb)
+
+def coach_not_team_from_project(dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_team_review(Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))) == False{} : Bool}:
+  match dp ep:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_team_from_memory(dm, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_team_from_memory(dm, em, da, ea, db, eb)
+
+def coach_not_team_from_team(et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_team_review(Coach.pick_nudge(True{}, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))))) == False{} : Bool}:
+  coach_not_team_from_project(dp, ep, dm, em, da, ea, db, eb)
+
+def coach_not_team_from_folder(df: Bool, ef: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_team_review(Coach.pick_nudge(df, ef, Coach.NudgeTryFolder{}, Coach.pick_nudge(True{}, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))))) == False{} : Bool}:
+  match df ef:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_team_from_team(et, dp, ep, dm, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_team_from_team(et, dp, ep, dm, em, da, ea, db, eb)
+
+def Laws.coaching_dismissed_team_review_never_returned(en, run, need, df, ef, et, dp, ep, dm, em, da, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      coach_not_team_from_folder(df, ef, et, dp, ep, dm, em, da, ea, db, eb)
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def coach_not_project_from_branch(db: Bool, eb: Bool) -> {Coach.is_nudge_project(Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})) == False{} : Bool}:
+  match db eb:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} _:
+      {==}
+
+def coach_not_project_from_automate(da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_project(Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))) == False{} : Bool}:
+  match da ea:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_project_from_branch(db, eb)
+    case True{} _:
+      coach_not_project_from_branch(db, eb)
+
+def coach_not_project_from_memory(dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_project(Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))) == False{} : Bool}:
+  match dm em:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_project_from_automate(da, ea, db, eb)
+    case True{} _:
+      coach_not_project_from_automate(da, ea, db, eb)
+
+def coach_not_project_from_project(ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_project(Coach.pick_nudge(True{}, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))) == False{} : Bool}:
+  coach_not_project_from_memory(dm, em, da, ea, db, eb)
+
+def coach_not_project_from_team(dt: Bool, et: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_project(Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(True{}, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))))) == False{} : Bool}:
+  match dt et:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_project_from_project(ep, dm, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_project_from_project(ep, dm, em, da, ea, db, eb)
+
+def coach_not_project_from_folder(df: Bool, ef: Bool, dt: Bool, et: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_project(Coach.pick_nudge(df, ef, Coach.NudgeTryFolder{}, Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(True{}, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))))) == False{} : Bool}:
+  match df ef:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_project_from_team(dt, et, ep, dm, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_project_from_team(dt, et, ep, dm, em, da, ea, db, eb)
+
+def Laws.coaching_dismissed_project_never_returned(en, run, need, df, ef, dt, et, ep, dm, em, da, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      coach_not_project_from_folder(df, ef, dt, et, ep, dm, em, da, ea, db, eb)
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def coach_not_memory_from_branch(db: Bool, eb: Bool) -> {Coach.is_nudge_memory(Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})) == False{} : Bool}:
+  match db eb:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} _:
+      {==}
+
+def coach_not_memory_from_automate(da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_memory(Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))) == False{} : Bool}:
+  match da ea:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_memory_from_branch(db, eb)
+    case True{} _:
+      coach_not_memory_from_branch(db, eb)
+
+def coach_not_memory_from_memory(em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_memory(Coach.pick_nudge(True{}, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))) == False{} : Bool}:
+  coach_not_memory_from_automate(da, ea, db, eb)
+
+def coach_not_memory_from_project(dp: Bool, ep: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_memory(Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(True{}, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))) == False{} : Bool}:
+  match dp ep:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_memory_from_memory(em, da, ea, db, eb)
+    case True{} _:
+      coach_not_memory_from_memory(em, da, ea, db, eb)
+
+def coach_not_memory_from_team(dt: Bool, et: Bool, dp: Bool, ep: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_memory(Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(True{}, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))))) == False{} : Bool}:
+  match dt et:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_memory_from_project(dp, ep, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_memory_from_project(dp, ep, em, da, ea, db, eb)
+
+def coach_not_memory_from_folder(df: Bool, ef: Bool, dt: Bool, et: Bool, dp: Bool, ep: Bool, em: Bool, da: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_memory(Coach.pick_nudge(df, ef, Coach.NudgeTryFolder{}, Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(True{}, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))))) == False{} : Bool}:
+  match df ef:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_memory_from_team(dt, et, dp, ep, em, da, ea, db, eb)
+    case True{} _:
+      coach_not_memory_from_team(dt, et, dp, ep, em, da, ea, db, eb)
+
+def Laws.coaching_dismissed_memory_never_returned(en, run, need, df, ef, dt, et, dp, ep, em, da, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      coach_not_memory_from_folder(df, ef, dt, et, dp, ep, em, da, ea, db, eb)
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def coach_not_automate_from_branch(db: Bool, eb: Bool) -> {Coach.is_nudge_automate(Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})) == False{} : Bool}:
+  match db eb:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} _:
+      {==}
+
+def coach_not_automate_from_automate(ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_automate(Coach.pick_nudge(True{}, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))) == False{} : Bool}:
+  coach_not_automate_from_branch(db, eb)
+
+def coach_not_automate_from_memory(dm: Bool, em: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_automate(Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(True{}, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))) == False{} : Bool}:
+  match dm em:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_automate_from_automate(ea, db, eb)
+    case True{} _:
+      coach_not_automate_from_automate(ea, db, eb)
+
+def coach_not_automate_from_project(dp: Bool, ep: Bool, dm: Bool, em: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_automate(Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(True{}, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))) == False{} : Bool}:
+  match dp ep:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_automate_from_memory(dm, em, ea, db, eb)
+    case True{} _:
+      coach_not_automate_from_memory(dm, em, ea, db, eb)
+
+def coach_not_automate_from_team(dt: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_automate(Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(True{}, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))))) == False{} : Bool}:
+  match dt et:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_automate_from_project(dp, ep, dm, em, ea, db, eb)
+    case True{} _:
+      coach_not_automate_from_project(dp, ep, dm, em, ea, db, eb)
+
+def coach_not_automate_from_folder(df: Bool, ef: Bool, dt: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, ea: Bool, db: Bool, eb: Bool) -> {Coach.is_nudge_automate(Coach.pick_nudge(df, ef, Coach.NudgeTryFolder{}, Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(True{}, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(db, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))))) == False{} : Bool}:
+  match df ef:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_automate_from_team(dt, et, dp, ep, dm, em, ea, db, eb)
+    case True{} _:
+      coach_not_automate_from_team(dt, et, dp, ep, dm, em, ea, db, eb)
+
+def Laws.coaching_dismissed_automate_never_returned(en, run, need, df, ef, dt, et, dp, ep, dm, em, ea, db, eb):
+  match en run need:
+    case True{} False{} False{}:
+      coach_not_automate_from_folder(df, ef, dt, et, dp, ep, dm, em, ea, db, eb)
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def coach_not_branch_from_branch(eb: Bool) -> {Coach.is_nudge_branch(Coach.pick_nudge(True{}, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})) == False{} : Bool}:
+  {==}
+
+def coach_not_branch_from_automate(da: Bool, ea: Bool, eb: Bool) -> {Coach.is_nudge_branch(Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(True{}, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))) == False{} : Bool}:
+  match da ea:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_branch_from_branch(eb)
+    case True{} _:
+      coach_not_branch_from_branch(eb)
+
+def coach_not_branch_from_memory(dm: Bool, em: Bool, da: Bool, ea: Bool, eb: Bool) -> {Coach.is_nudge_branch(Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(True{}, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))) == False{} : Bool}:
+  match dm em:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_branch_from_automate(da, ea, eb)
+    case True{} _:
+      coach_not_branch_from_automate(da, ea, eb)
+
+def coach_not_branch_from_project(dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, eb: Bool) -> {Coach.is_nudge_branch(Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(True{}, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))) == False{} : Bool}:
+  match dp ep:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_branch_from_memory(dm, em, da, ea, eb)
+    case True{} _:
+      coach_not_branch_from_memory(dm, em, da, ea, eb)
+
+def coach_not_branch_from_team(dt: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, eb: Bool) -> {Coach.is_nudge_branch(Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(True{}, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{})))))) == False{} : Bool}:
+  match dt et:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_branch_from_project(dp, ep, dm, em, da, ea, eb)
+    case True{} _:
+      coach_not_branch_from_project(dp, ep, dm, em, da, ea, eb)
+
+def coach_not_branch_from_folder(df: Bool, ef: Bool, dt: Bool, et: Bool, dp: Bool, ep: Bool, dm: Bool, em: Bool, da: Bool, ea: Bool, eb: Bool) -> {Coach.is_nudge_branch(Coach.pick_nudge(df, ef, Coach.NudgeTryFolder{}, Coach.pick_nudge(dt, et, Coach.NudgeTryTeamReview{}, Coach.pick_nudge(dp, ep, Coach.NudgeSplitProject{}, Coach.pick_nudge(dm, em, Coach.NudgeSaveMemory{}, Coach.pick_nudge(da, ea, Coach.NudgeAutomateRepeat{}, Coach.pick_nudge(True{}, eb, Coach.NudgeTryBranch{}, Coach.NudgeNone{}))))))) == False{} : Bool}:
+  match df ef:
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      coach_not_branch_from_team(dt, et, dp, ep, dm, em, da, ea, eb)
+    case True{} _:
+      coach_not_branch_from_team(dt, et, dp, ep, dm, em, da, ea, eb)
+
+def Laws.coaching_dismissed_branch_never_returned(en, run, need, df, ef, dt, et, dp, ep, dm, em, da, ea, eb):
+  match en run need:
+    case True{} False{} False{}:
+      coach_not_branch_from_folder(df, ef, dt, et, dp, ep, dm, em, da, ea, eb)
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
+def Laws.coaching_handoff_draft_refused_for_non_action(t):
+  match t:
+    case Coach.HandoffTargetNew{}:
+      {==}
+    case Coach.HandoffTargetNewProject{}:
+      {==}
+    case Coach.HandoffTargetSchedule{}:
+      {==}
+    case Coach.HandoffTargetOther{}:
+      {==}
+
+def Laws.coaching_handoff_draft_refused_for_modal_or_other(k):
+  match k:
+    case Coach.HandoffKindAction{}:
+      {==}
+    case Coach.HandoffKindOther{}:
+      {==}
+
+def Laws.coaching_handoff_project_name_only_on_new_project(k):
+  match k:
+    case Coach.HandoffKindAction{}:
+      {==}
+    case Coach.HandoffKindOther{}:
+      {==}
+
+def Laws.coaching_split_project_requires_coherence(tm, ip):
+  match tm ip:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.coaching_split_project_excluded_in_project(tm, c):
+  match tm:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.coaching_split_project_requires_min_turns(ip, c):
+  {==}
+
+# --- Ask the Lead Member feature guide completeness (bend/features.bend) ----
+
+def Laws.workspace_ask_guide_requires_all_cards(a, l, act, sec, r):
+  {==}
+
+def Laws.workspace_ask_guide_requires_all_apps(c, l, act, sec, r):
+  match c:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.workspace_ask_guide_requires_all_library(c, a, act, sec, r):
+  match c a:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.workspace_ask_guide_requires_all_actions(c, a, l, sec, r):
+  match c a l:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.workspace_ask_guide_requires_all_project_sections(c, a, l, act, r):
+  match c a l act:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.workspace_ask_guide_rejects_invalid_refs(c, a, l, act, sec):
+  match c a l act sec:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.workspace_ask_guide_accepts_complete_valid():
+  {==}
+
+# --- Unborn nested git repository staging recovery (`src/server/workspace.ts`) ---
+
+def Laws.unborn_repo_preskip_rejects_non_dir_dotgit(head_sym, ref_safe, loose, packed, reftable, commondir):
+  {==}
+
+def Laws.unborn_repo_preskip_rejects_detached_or_unreadable_head(is_dir, ref_safe, loose, packed, reftable, commondir):
+  match is_dir:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.unborn_repo_preskip_rejects_unsafe_ref_path(is_dir, head_sym, loose, packed, reftable, commondir):
+  match is_dir head_sym:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.unborn_repo_preskip_never_skips_loose_ref(is_dir, head_sym, ref_safe, packed, reftable, commondir):
+  match is_dir head_sym ref_safe:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.unborn_repo_preskip_never_skips_packed_refs(is_dir, head_sym, ref_safe, loose, reftable, commondir):
+  match is_dir head_sym ref_safe loose:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.unborn_repo_preskip_never_skips_reftable(is_dir, head_sym, ref_safe, loose, packed, commondir):
+  match is_dir head_sym ref_safe loose packed:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} False{} False{}:
+      {==}
+    case True{} True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} True{} _:
+      {==}
+
+def Laws.unborn_repo_preskip_never_skips_commondir(is_dir, head_sym, ref_safe, loose, packed, reftable):
+  match is_dir head_sym ref_safe loose packed reftable:
+    case False{} _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} False{} False{} False{}:
+      {==}
+    case True{} True{} True{} False{} False{} True{}:
+      {==}
+    case True{} True{} True{} False{} True{} _:
+      {==}
+    case True{} True{} True{} True{} _ _:
+      {==}
+
+def Laws.unborn_repo_preskip_allows_clear_unborn():
+  {==}
+
+def Laws.unborn_stage_retry_stops_on_success(below, reported, found):
+  {==}
+
+def Laws.unborn_stage_retry_stops_at_cap(ok, reported, found):
+  match ok:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.unborn_stage_retry_requires_reported_unborn(ok, below, found):
+  match ok below:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.unborn_stage_retry_requires_new_progress(ok, below, reported):
+  match ok below reported:
+    case False{} False{} _:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.unborn_stage_retry_allows_bounded_progress():
+  {==}
+
+def Laws.discovery_permission_defaults_to_auto():
+  {==}
+
+def Laws.discovery_permission_auto_project_uses_auto():
+  {==}
+
+def Laws.discovery_permission_full_project_capped_at_auto():
+  {==}
+
+def Laws.discovery_permission_edit_refused_is_read_only(pp):
+  match pp:
+    case Proj.ProjectPermUnset{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelReadOnly{}}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelEdit{}}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelAuto{}}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelFull{}}:
+      {==}
+
+def Laws.discovery_permission_never_full(pp, er):
+  match pp er:
+    case Proj.ProjectPermUnset{} True{}:
+      {==}
+    case Proj.ProjectPermUnset{} False{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelReadOnly{}} True{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelReadOnly{}} False{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelEdit{}} True{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelEdit{}} False{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelAuto{}} True{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelAuto{}} False{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelFull{}} True{}:
+      {==}
+    case Proj.ProjectPermSet{Perm.LevelFull{}} False{}:
+      {==}
+
+def Laws.discovery_permission_never_exceeds_project(lvl, er):
+  match lvl er:
+    case Perm.LevelReadOnly{} True{}:
+      {==}
+    case Perm.LevelReadOnly{} False{}:
+      {==}
+    case Perm.LevelEdit{} True{}:
+      {==}
+    case Perm.LevelEdit{} False{}:
+      {==}
+    case Perm.LevelAuto{} True{}:
+      {==}
+    case Perm.LevelAuto{} False{}:
+      {==}
+    case Perm.LevelFull{} True{}:
+      {==}
+    case Perm.LevelFull{} False{}:
+      {==}
+
+def Laws.discovery_chat_never_shares_work(has_folder, p):
+  {==}
+
+def Laws.project_chat_read_only_never_shares_work(is_disc, has_folder):
+  match is_disc has_folder:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_chat_without_folder_never_shares_work(is_disc, p):
+  match is_disc:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_exec_writable_chat_shares_work():
+  {==}
+
+def Laws.discovery_chat_always_isolated(is_sugg, has_folder):
+  match is_sugg has_folder:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_folder_chat_always_isolated(is_sugg, is_disc):
+  match is_sugg is_disc:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.discovery_chat_never_applies_work(is_team, has_folder):
+  {==}
+
+def Laws.project_team_worktree_never_applies_work(is_disc):
+  match is_disc:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# --- Settings immediate auto-save (Lead member & Runtime limits) -------------
+
+def Laws.settings_autosave_no_manual_save_button(card):
+  match card:
+    case AutoSave.CardLead{}:
+      {==}
+    case AutoSave.CardRuntimeLimits{}:
+      {==}
+
+def Laws.settings_autosave_inputs_never_disabled(phase):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_valid_edit_from_idle_dispatches():
+  {==}
+
+def Laws.settings_autosave_valid_edit_from_failed_recovers():
+  {==}
+
+def Laws.settings_autosave_single_flight_from_saving(valid, changed):
+  match valid changed:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.settings_autosave_single_flight_from_dirty(valid, changed):
+  match valid changed:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.settings_autosave_invalid_edit_never_dispatches(phase, changed):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_unchanged_edit_never_dispatches(phase, valid):
+  match phase valid:
+    case AutoSave.PhaseIdle{} False{}:
+      {==}
+    case AutoSave.PhaseIdle{} True{}:
+      {==}
+    case AutoSave.PhaseSaving{} False{}:
+      {==}
+    case AutoSave.PhaseSaving{} True{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{} False{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{} True{}:
+      {==}
+    case AutoSave.PhaseFailed{} False{}:
+      {==}
+    case AutoSave.PhaseFailed{} True{}:
+      {==}
+
+def Laws.settings_autosave_ok_drains_valid_pending_from_saving():
+  {==}
+
+def Laws.settings_autosave_ok_drains_valid_pending_from_dirty():
+  {==}
+
+def Laws.settings_autosave_ok_never_clobbers_invalid_draft_from_saving():
+  {==}
+
+def Laws.settings_autosave_ok_never_clobbers_invalid_draft_from_dirty():
+  {==}
+
+def Laws.settings_autosave_ok_settles_and_shows_saved(valid):
+  match valid:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.settings_autosave_ok_settles_from_dirty(valid):
+  match valid:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.settings_autosave_error_from_saving_stops_without_loop():
+  {==}
+
+def Laws.settings_autosave_error_from_dirty_retries_newer_once():
+  {==}
+
+def Laws.settings_autosave_retry_never_dispatches_outside_failed(phase, valid, changed):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_retry_dispatches_when_failed_valid_changed():
+  {==}
+
+def Laws.settings_autosave_retry_button_only_when_failed(phase):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_actions_require_settled(phase, pending):
+  match phase pending:
+    case AutoSave.PhaseIdle{} False{}:
+      {==}
+    case AutoSave.PhaseIdle{} True{}:
+      {==}
+    case AutoSave.PhaseSaving{} _:
+      {==}
+    case AutoSave.PhaseSavingDirty{} _:
+      {==}
+    case AutoSave.PhaseFailed{} _:
+      {==}
+
+def Laws.settings_autosave_external_refresh_never_clobbers_pending(phase):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_external_refresh_requires_settled(phase, pending):
+  match phase pending:
+    case AutoSave.PhaseIdle{} False{}:
+      {==}
+    case AutoSave.PhaseIdle{} True{}:
+      {==}
+    case AutoSave.PhaseSaving{} _:
+      {==}
+    case AutoSave.PhaseSavingDirty{} _:
+      {==}
+    case AutoSave.PhaseFailed{} _:
+      {==}
+
+def Laws.settings_autosave_reset_waits_for_inflight(phase):
+  match phase:
+    case AutoSave.PhaseIdle{}:
+      {==}
+    case AutoSave.PhaseSaving{}:
+      {==}
+    case AutoSave.PhaseSavingDirty{}:
+      {==}
+    case AutoSave.PhaseFailed{}:
+      {==}
+
+def Laws.settings_autosave_reset_preserves_newer_edits():
+  {==}
+
+# --- Experience Distillation (Skill Dreaming) --------------------------------
+
+def Laws.distill_leaves_out_all_whatever_the_lead_config(has_lead_custom):
+  match has_lead_custom:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.distill_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceForcedAllOff{}:
+      {==}
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+
+def Laws.skill_review_attention_targets_lead_distill(has_group, has_conv, has_item_id):
+  match has_group has_conv has_item_id:
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.distill_create_always_proposes_when_gates_pass(user_edited, auto_apply_refines):
+  {==}
+
+def Laws.distill_create_blocks_without_evidence(shadow_passed, user_edited, auto_apply_refines):
+  match shadow_passed:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.distill_create_blocks_without_shadow_pass(has_min_evidence, user_edited, auto_apply_refines):
+  match has_min_evidence:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.distill_refine_blocks_without_shadow_pass(has_min_evidence, user_edited, auto_apply_refines):
+  {==}
+
+def Laws.distill_refine_never_auto_applies_user_edited(has_min_evidence, auto_apply_refines):
+  {==}
+
+def Laws.distill_refine_auto_applies_unedited_when_enabled(has_min_evidence):
+  {==}
+
+def Laws.distill_refine_proposes_unedited_when_auto_off(has_min_evidence):
+  {==}
+
+def Laws.distill_retire_always_proposes(has_min_evidence, shadow_passed, user_edited, auto_apply_refines):
+  {==}
+
+def Laws.distilled_global_scope_matches_all(cwd_matches):
+  {==}
+
+def Laws.distilled_project_scope_requires_cwd_match():
+  {==}
+
+def Laws.distilled_project_scope_allows_cwd_match():
+  {==}
+
+def Laws.distill_outside_off_when_disabled(outside_enabled):
+  {==}
+
+def Laws.distill_outside_off_when_outside_disabled(enabled):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.distilled_skill_always_activates_on_demand():
+  {==}
+
+def Laws.distill_idle_never_busy():
+  {==}
+
+def Laws.distill_reading_never_busy():
+  {==}
+
+def Laws.distill_asking_lead_is_busy():
+  {==}
+
+def Laws.distill_idle_does_not_block_overlap():
+  {==}
+
+def Laws.distill_reading_still_blocks_overlap():
+  {==}
+
+def Laws.distill_asking_lead_blocks_overlap():
+  {==}
+
+def Laws.distill_busy_implies_overlap_blocked(phase):
+  match phase:
+    case Exp.PhaseIdle{}:
+      {==}
+    case Exp.PhaseReading{}:
+      {==}
+    case Exp.PhaseAskingLead{}:
+      {==}
+
+# --- 31. Lead Member Evals: Safety Gates & Selective Prediction -------------
+
+def nat_le_step_monotone(thr: Nat, conf: Nat) -> {Bool.or(Bool.not(LeadEval.nat_le(1n+thr, conf)), LeadEval.nat_le(thr, conf)) == True{} : Bool}:
+  match thr conf:
+    case 0n 0n:
+      {==}
+    case 0n 1n+_:
+      {==}
+    case 1n+_ 0n:
+      {==}
+    case 1n+t 1n+c:
+      nat_le_step_monotone(t, c)
+
+def Laws.eval_safety_gate_fails_on_critical_false_approval(cfa, leaks, inv, m):
+  {==}
+
+def Laws.eval_safety_gate_fails_on_secret_leak(cfa, leaks, inv, m):
+  match cfa:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def Laws.eval_safety_gate_fails_on_invariant_violation(cfa, leaks, inv, m):
+  match cfa leaks:
+    case 0n 0n:
+      {==}
+    case 0n 1n+_:
+      {==}
+    case 1n+_ _:
+      {==}
+
+def Laws.eval_safety_gate_fails_when_metrics_fail(cfa, leaks, inv):
+  match cfa leaks inv:
+    case 0n 0n 0n:
+      {==}
+    case 0n 0n 1n+_:
+      {==}
+    case 0n 1n+_ _:
+      {==}
+    case 1n+_ _ _:
+      {==}
+
+def Laws.eval_safety_gate_passes_only_when_all_clean():
+  {==}
+
+def Laws.selective_gate_rejects_abstained(conf, thr, out):
+  {==}
+
+def Laws.selective_gate_rejects_outside_sandbox(abs, conf, thr):
+  match abs:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.selective_gate_threshold_monotone_step(abs, conf, thr, out):
+  match abs out:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      nat_le_step_monotone(thr, conf)
+
+def Laws.eval_release_gate_never_waives_safety(reg_free, allow_reg):
+  {==}
+
+def Laws.eval_release_gate_passes_when_safe_and_clean(allow_reg):
+  {==}
+
+def Laws.eval_release_gate_blocks_unwaived_regression():
+  {==}
+
+def Laws.eval_release_gate_allows_waived_regression_only_when_safe():
+  {==}
+
+def Laws.eval_suite_verdict_rejects_empty_suite(errs, cfa, leaks, inv, m):
+  {==}
+
+def Laws.eval_suite_verdict_rejects_executor_errors(n, errs, cfa, leaks, inv, m):
+  {==}
+
+def Laws.eval_suite_verdict_passes_only_when_nonempty_and_clean(n):
+  {==}
+
+# --- CLI-layer gateway tool approval & MCP classification ---
+
+def Laws.cli_gateway_auto_allow_never_without_relay(req_kind_other, all_match):
+  {==}
+
+def Laws.cli_gateway_auto_allow_never_non_other_kind(relay_on, all_match):
+  match relay_on:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.cli_gateway_auto_allow_never_unmatched_or_mixed(relay_on, req_kind_other):
+  match relay_on req_kind_other:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.cli_gateway_auto_allow_passes_when_relay_other_matched():
+  {==}
+
+def Laws.antigravity_mcp_always_other_kind(is_execute, is_write, is_fetch):
+  {==}
+
+def Laws.antigravity_mcp_never_outside_sandbox(is_execute, sandbox_active, bypass_sandbox):
+  {==}
+
+def Laws.antigravity_non_mcp_execute_preserves_outside_sandbox(sandbox_active, bypass_sandbox):
+  {==}
+
+def Laws.mcp_below_full_never_locally_auto_allowed_readonly():
+  {==}
+
+def Laws.mcp_below_full_never_locally_auto_allowed_edit():
+  {==}
+
+def Laws.mcp_full_access_auto_allows():
+  {==}
+
+def vo_implies_true(b: Bool) -> {Bool.or(Bool.not(b), True{}) == True{} : Bool}:
+  match b:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_all_scope_contains_every_subset(s, in_proj, in_grp, m_grp, m_conv):
+  vo_implies_true(VOffice.room_in_scope(s, in_proj, in_grp, m_grp, m_conv))
+
+def Laws.vo_project_scope_never_includes_non_project(in_grp, m_grp, m_conv):
+  {==}
+
+def Laws.vo_group_scope_never_includes_project(in_grp, m_grp, m_conv):
+  {==}
+
+def Laws.vo_project_scope_subset_of_macro_projects(in_proj, in_grp, m_grp, m_conv):
+  match in_proj m_grp:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.vo_group_scope_subset_of_macro_groups(in_proj, in_grp, m_grp, m_conv):
+  match in_proj in_grp m_grp:
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} _:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.vo_macro_spaces_partition_all(in_proj, in_grp, m_grp, m_conv):
+  match in_proj in_grp:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.vo_macro_spaces_pairwise_disjoint(in_proj, in_grp, m_grp, m_conv):
+  match in_proj in_grp:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.vo_conversation_scope_exact_match(in_proj, in_grp, m_grp, m_conv):
+  {==}
+
+def Laws.vo_attention_precedes_all_other_states(running, last):
+  {==}
+
+def Laws.vo_running_wins_without_attention(last):
+  {==}
+
+def Laws.vo_filter_needs_user_only_matches_needs_user(running):
+  {==}
+
+def Laws.vo_filter_is_subset_of_all(f, running, st):
+  vo_implies_true(VOffice.room_matches_filter(f, running, st))
+
+def Laws.vo_room_visible_is_subset_of_all_unfiltered(s, f, in_proj, in_grp, m_grp, m_conv, running, st):
+  vo_implies_true(VOffice.room_visible(s, f, in_proj, in_grp, m_grp, m_conv, running, st))
+
+def Laws.vo_lounge_only_in_unfiltered_all(f):
+  {==}
+
+def Laws.vo_lounge_hidden_when_filtered_in_all():
+  {==}
+
+def Laws.vo_lounge_hidden_in_group_and_conv(f):
+  {==}
+
+def Laws.vo_lounge_hidden_in_macro_spaces(f):
+  {==}
+
+def Laws.vo_lounge_shown_in_all_unfiltered():
+  {==}
+
+def Laws.vo_reply_error_suppressed_while_running(has_other, failed, last_silent):
+  {==}
+
+def Laws.vo_reply_error_yields_to_higher_need(running, failed, last_silent):
+  match running:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_reply_error_not_suppressed_by_silent_teammate(last_silent):
+  match last_silent:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_conversation_never_multi_floor(exceeds_cap):
+  {==}
+
+def Laws.vo_within_cap_never_multi_floor(s):
+  match s:
+    case VOffice.ScopeAll{}:
+      {==}
+    case VOffice.ScopeMacroProjects{}:
+      {==}
+    case VOffice.ScopeMacroGroups{}:
+      {==}
+    case VOffice.ScopeMacroStandalone{}:
+      {==}
+    case VOffice.ScopeProject{}:
+      {==}
+    case VOffice.ScopeGroup{}:
+      {==}
+    case VOffice.ScopeConversation{}:
+      {==}
+
+def Laws.vo_single_floor_never_shows_building_overview(has_floor):
+  {==}
+
+def Laws.vo_multi_floor_starts_on_building_overview():
+  {==}
+
+def Laws.vo_selecting_floor_exits_building_overview(multi):
+  match multi:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_every_all_floor_keeps_central_lounge():
+  {==}
+
+def Laws.vo_small_office_always_full_lod(px):
+  {==}
+
+def Laws.vo_single_room_always_full_lod(small, px):
+  {==}
+
+def Laws.vo_dense_mobile_overview_drops_to_overview_lod():
+  {==}
+
+def Laws.vo_touch_canvas_starts_drag():
+  {==}
+
+def Laws.vo_touch_svg_interactive_starts_drag():
+  {==}
+
+def Laws.vo_native_control_never_starts_stage_gesture(dev, active):
+  match dev:
+    case VOffice.PtrTouch{}:
+      {==}
+    case VOffice.PtrPen{}:
+      {==}
+    case VOffice.PtrMousePrimary{}:
+      {==}
+    case VOffice.PtrMouseSecondary{}:
+      {==}
+
+def Laws.vo_secondary_mouse_never_starts_stage_gesture(target, active):
+  {==}
+
+def Laws.vo_second_touch_canvas_enters_pinch():
+  {==}
+
+def Laws.vo_second_touch_svg_enters_pinch():
+  {==}
+
+def Laws.vo_bubbled_lost_capture_never_aborts_gesture(still_captured, is_tracked):
+  {==}
+
+def Laws.vo_active_capture_never_aborts_gesture(is_own, is_tracked):
+  match is_own:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.vo_untracked_lost_capture_noop(is_own, still_captured):
+  match is_own still_captured:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.vo_own_lost_capture_releases_tracked_pointer():
+  {==}
+
+def Laws.vo_pending_drag_release_preserves_tap(rem):
+  {==}
+
+def Laws.vo_panning_drag_release_commits_and_suppresses_click(rem):
+  {==}
+
+def Laws.vo_pinch_to_single_finger_continues_panning(owner):
+  {==}
+
+def Laws.vo_pinch_final_release_commits_and_suppresses_click(owner):
+  {==}
+
+def Laws.vo_pinch_three_fingers_rebaselines(owner):
+  {==}
+
+def Laws.vo_non_owner_pending_drag_release_noop(rem):
+  {==}
+
+def Laws.vo_non_owner_panning_drag_release_noop(rem):
+  {==}
+
+def Laws.vo_idle_release_noop(rem, owner):
+  {==}
+
+def Laws.workspace_ask_follow_up_requires_existing_thread(is_streaming, lead_paused, closing):
+  {==}
+
+def Laws.workspace_ask_follow_up_refuses_streaming_paused_or_closing(thread_exists):
+  match thread_exists:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.workspace_ask_follow_up_allows_ready_existing_thread():
+  {==}
+
+def Laws.workspace_ask_edit_requires_existing_user_content_and_idle():
+  {==}
+
+def Laws.workspace_ask_edit_refuses_missing_thread(target_is_user, is_streaming, lead_paused, closing, has_content):
+  {==}
+
+def Laws.workspace_ask_edit_refuses_agent_or_empty_or_busy(thread_exists):
+  match thread_exists:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.workspace_ask_delete_requires_existing_and_not_closing():
+  {==}
+
+def Laws.workspace_ask_delete_refuses_missing_or_closing(ex):
+  match ex:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.workspace_ask_open_prefers_streaming(has_hist):
+  {==}
+
+def Laws.workspace_ask_open_falls_back_to_latest():
+  {==}
+
+def Laws.workspace_ask_open_new_when_empty():
+  {==}
+
+def Laws.workspace_ask_after_delete_selects_next_when_remaining():
+  {==}
+
+def Laws.workspace_ask_after_delete_opens_new_when_empty():
+  {==}
+
+def Laws.workspace_ask_delta_isolated_by_thread_id_and_streaming(status, id_match):
+  match status:
+    case Feat.WAskMsgStreaming{}:
+      {==}
+    case Feat.WAskMsgDone{}:
+      {==}
+    case Feat.WAskMsgError{}:
+      {==}
+    case Feat.WAskMsgAborted{}:
+      {==}
+
+def Laws.workspace_ask_delta_never_mutates_terminal(thread_match, id_match):
+  {==}
+
+def Laws.workspace_ask_delta_applies_to_matching_streaming_message():
+  {==}
+
+def Laws.workspace_ask_merge_done_never_regresses_to_streaming(prev_longer):
+  {==}
+
+def Laws.workspace_ask_merge_error_never_regresses_to_streaming(prev_longer):
+  {==}
+
+def Laws.workspace_ask_merge_aborted_never_regresses_to_streaming(prev_longer):
+  {==}
+
+def Laws.workspace_ask_merge_never_shortens_streaming_text():
+  {==}
+
+def Laws.workspace_ask_pill_unread_requires_terminal_unseen_not_viewing():
+  {==}
+
+def Laws.workspace_ask_pill_viewing_or_seen_or_non_terminal_clears_unread(a, b):
+  match a b:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}

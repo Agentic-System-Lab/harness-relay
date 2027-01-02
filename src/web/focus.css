@@ -1,6 +1,7 @@
-/* Focus reading (src/web/focus.ts, design/design-language.md 4: 重點閱讀). Every rule that hides is under the
-   chat's own `.chat.focus-reading`: a shared page (another root, with no such class) shows each reply whole,
-   and nothing here depends on where this file loads beside styles.css (two classes or more each). */
+/* Focus reading (src/web/focus.ts, design/design-language.md 4: 重點閱讀). Every rule that hides in the app
+   is under the chat's own `.chat.focus-reading`; a shared page folds eligible replies with its own zero-JS
+   `<details class="share-focus-fold">` rules in `SHARE_CSS` (`src/web/share.ts`), and nothing here depends on
+   where this file loads beside styles.css (two classes or more each). */
 
 /* A folded reply: what it said on the way and its tool calls hidden, its answer to its opening. */
 .chat.focus-reading .msg-agent.focus-folded .focus-detail {

@@ -16,6 +16,8 @@ export const SITE_DOCS = {
   leadModelRouting: { page: 'agents', anchor: 'lead-model-routing' },
   externalBotHttpsSetup: { page: 'external-bots', anchor: 'external-bots-https' },
   externalBotWebhookSetup: { page: 'external-bots', anchor: 'external-bots-webhook' },
+  remotePreview: { page: 'phone', anchor: 'app-previews' },
+  aiCollaboration: { page: 'ai-collaboration', anchor: 'mindset-shift' },
 } as const;
 
 /** A docs section's address on the website, in `lang` (the Chinese pages are under `zh-TW/`). */

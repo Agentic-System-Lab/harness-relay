@@ -265,6 +265,91 @@
 }
 
 /* Global Ask-the-Lead right-hand side panel (inherits unified .side-follow-up-head & composer). */
+.lead-ask-new-btn {
+  gap: 4px;
+}
+
+.lead-ask-history {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 24px 8px 14px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  flex-shrink: 0;
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+}
+
+.lead-ask-history::-webkit-scrollbar {
+  display: none;
+}
+
+.lead-ask-history-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 5px;
+  max-width: 13rem;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+@media (hover: hover) {
+  .lead-ask-history-pill:hover:not(.active) {
+    border-color: color-mix(in srgb, var(--text) 30%, var(--border));
+    background: var(--surface-2);
+  }
+}
+
+.lead-ask-history-pill:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.lead-ask-history-pill.active {
+  border-color: color-mix(in srgb, var(--text) 38%, var(--border));
+  background: var(--bg);
+  font-weight: 600;
+}
+
+.lead-ask-history-pill.unread {
+  font-weight: 600;
+}
+
+.lead-ask-pill-dot {
+  flex: none;
+}
+
+.lead-ask-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.lead-ask-pill-turns {
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
 .lead-ask-welcome {
   display: flex;
   flex-direction: column;
@@ -385,6 +470,60 @@
 .lead-ask-route-card:focus-visible {
   outline: 2px solid var(--info);
   outline-offset: -2px;
+}
+
+.lead-ask-route-card.is-handoff {
+  border-color: color-mix(in srgb, var(--info) 45%, var(--border));
+  background: color-mix(in srgb, var(--info) 5%, var(--surface));
+}
+
+.lead-ask-handoff-prompt-box {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  margin-top: 2px;
+}
+
+.lead-ask-handoff-prompt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.lead-ask-handoff-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.lead-ask-handoff-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.lead-ask-handoff-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  color: var(--text);
+  font-weight: 600;
 }
 
 .lead-ask-route-icon {
@@ -757,6 +896,7 @@
 
   .lead-ask-starter,
   .lead-ask-route-card,
+  .lead-ask-history-pill,
   .lead-ask-empty-actions > * {
     min-height: 44px;
   }
@@ -1189,6 +1329,46 @@
   margin: 6px 18px 12px;
 }
 
+/* Remote browser without a dedicated HTTPS preview domain: plain explanation, direct Advanced settings link, and docs link. */
+.app-preview-remote {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 6px 18px 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.app-preview-remote > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-preview-remote-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.app-preview-remote-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.app-preview-remote-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-decoration: none;
+  max-width: 100%;
+}
+
 .app-preview-edit {
   flex: 1;
   min-height: 0;
@@ -1259,6 +1439,8 @@
   }
 
   .app-preview-docker button,
+  .app-preview-remote-actions a,
+  .app-preview-remote-actions button,
   .app-preview-edit-bar button,
   .app-preview-file-select {
     min-height: 44px;

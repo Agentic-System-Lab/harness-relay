@@ -897,6 +897,7 @@ test.describe('projects', () => {
     const menu = await rowMenu(page, launch);
     await expect(menu.locator('.menu-pop-label')).toHaveText([
       'Pin',
+      'Open project office',
       'New task',
       'Share project',
       'Rename project',
@@ -1411,7 +1412,7 @@ test.describe('projects', () => {
     await page.goto(`${relay.base}/#/task/${id}`);
     const views = page.getByRole('radiogroup', { name: 'Show tasks as' });
     // The map first, and always what the board opens on — even after switching to the list.
-    await expect(views.getByRole('radio')).toHaveText(['Map', 'List']);
+    await expect(views.getByRole('radio')).toHaveText(['Map', 'Office', 'List']);
     await expect(views.getByRole('radio', { name: 'Map' })).toBeChecked();
     await expect(page.locator('.task-thread')).toHaveCount(0);
     await views.getByRole('radio', { name: 'List' }).click();
@@ -2156,7 +2157,7 @@ test.describe('projects', () => {
       await sendInProject(relay, id, chats['市場研究']!, '競品定價已整理好 e2e:taskmsg=定位', 1);
       await page.goto(`${relay.base}/#/task/${id}`);
       const views = page.getByRole('radiogroup', { name: '任務的顯示方式' });
-      await expect(views.getByRole('radio')).toHaveText(['關聯圖', '列表']);
+      await expect(views.getByRole('radio')).toHaveText(['關聯圖', '辦公室', '列表']);
       await expect(views.getByRole('radio', { name: '關聯圖' })).toBeChecked();
       const map = page.getByRole('group', { name: '專案「產品化」的任務關聯圖' });
       const view = page.locator('.task-map-view');

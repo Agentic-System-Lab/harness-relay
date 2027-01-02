@@ -590,3 +590,14 @@ export function SkipForwardIcon({ size }: { size?: number }) {
     </Svg>
   );
 }
+
+/** Isometric studio / virtual office icon. */
+export function OfficeIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M12 3L3 7.5v9L12 21l9-4.5v-9L12 3Z" />
+      <path d="M3 7.5L12 12l9-4.5" />
+      <path d="M12 12v9" />
+    </Svg>
+  );
+}

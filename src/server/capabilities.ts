@@ -9,6 +9,7 @@ import {
   toolRequestAllowed,
   toolRequestApplyAction,
 } from '../shared/capabilities';
+import { distilledSkillMatchesCwds } from '../shared/experience';
 import { RECOMMENDED_TOOLS, recommendedToolById } from '../shared/recommendedTools';
 import {
   RELAY_TOOL_GROUPS,
@@ -25,6 +26,7 @@ import {
 } from '../shared/types';
 import { isGatewayFullAccessOnly, isGatewaySandboxedMcp, type GatewayTool } from './gateway';
 import { t } from './i18n';
+import { normalizeMemoryPath } from './memoryScope';
 import type { Outbox } from './outbox';
 import type { SettingsStore } from './settings';
 import type { Store } from './store';
@@ -169,13 +171,15 @@ function localBrowserDesktopReady(
  * and curated Recommended Tools (`rec:*`, excluding CLI binaries).
  */
 export async function listCapabilities(deps: CapabilityDeps, ctx: CapabilityTurnContext): Promise<CapabilityEntry[]> {
-  const { agent, provider } = resolveAgent(deps, ctx);
+  const { conv, agent, provider } = resolveAgent(deps, ctx);
+  const convCwds = conv ? [conv.settings.cwd, ...(conv.settings.extraCwds ?? [])].filter(Boolean) : [];
+  const convNormCwds = convCwds.map((c) => normalizeMemoryPath(c)).filter((c): c is string => Boolean(c));
   const agentSpec: Pick<AgentConfig, 'provider' | 'tools'> = {
     provider,
     ...(agent?.tools ? { tools: agent.tools } : {}),
   };
   const lib = deps.settings.tools.view();
-  const agentTools = deps.settings.tools.forAgent(agentSpec);
+  const agentTools = deps.settings.tools.forAgent(agentSpec, convCwds);
   const capText = t().capability;
 
   const probeGithub = !ctx.onlyId || ctx.onlyId === 'app:github';
@@ -369,6 +373,7 @@ export async function listCapabilities(deps: CapabilityDeps, ctx: CapabilityTurn
   const configuredSkillKeys = new Set<string>();
   for (const skill of lib.skills) {
     if (skill.problem) continue;
+    if (skill.cwd && !distilledSkillMatchesCwds('project', normalizeMemoryPath(skill.cwd), convNormCwds)) continue;
     configuredSkillKeys.add(skill.name.toLowerCase());
     configuredSkillKeys.add(basename(skill.path).toLowerCase());
     const attached = agentTools.skills.some((sk) => sk.dir === skill.path);
@@ -629,7 +634,8 @@ export function capabilityTools(deps: CapabilityDeps): GatewayTool[] {
 
       const cap = all.find((c) => c.id === capId);
       const isLocalBrowser = capId === 'local_browser';
-      const agentToolsNow = agent ? deps.settings.tools.forAgent(agent) : undefined;
+      const convCwdsNow = [conv.settings.cwd, ...(conv.settings.extraCwds ?? [])].filter(Boolean);
+      const agentToolsNow = agent ? deps.settings.tools.forAgent(agent, convCwdsNow) : undefined;
       const lb = isLocalBrowser
         ? localBrowserDesktopReady(deps, provider, permission, agentToolsNow ? agentToolsNow.mcpServers.map((s) => s.name) : [])
         : undefined;

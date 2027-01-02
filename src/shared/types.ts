@@ -1061,6 +1061,10 @@ export interface SkillView {
   providers: Provider[];
   /** When true (and providers is empty), the lead agent may attach this skill on demand per task. */
   onDemand?: boolean;
+  /** Optional canonical working-directory scope for project-scoped distilled skills. */
+  cwd?: string;
+  /** Distilled skill id when managed by Experience Distillation. */
+  distilledId?: string;
   /** Why agents cannot use it right now (no SKILL.md, a name another skill has). */
   problem?: string;
 }
@@ -2157,6 +2161,91 @@ export const PREVIEW_NO_RECIPE = 'preview-no-recipe';
 /** The error code of an app a turn added that cannot run in a preview (`POST …/preview/changed`): the chat says why and offers to ask its author to fix it. */
 export const PREVIEW_NOT_READY = 'preview-not-ready';
 
+/** The error code when a remote browser tries to start an app preview without a valid separate HTTPS preview domain. */
+export const PREVIEW_REMOTE_DOMAIN = 'preview-remote-domain';
+
+/** Where the effective remote preview domain comes from: saved in Settings → Advanced, startup env (`RELAY_PREVIEW_DOMAIN`), or unset. */
+export type PreviewDomainSource = 'saved' | 'env' | 'unset';
+
+/** Default unprivileged HTTPS port for Relay's built-in Tailscale-only preview TLS listener (outside Tailscale Serve's 443/8443/10000). */
+export const PREVIEW_HTTPS_PORT_DEFAULT = 8444;
+
+/** DNS provider supported by one-click automatic remote preview HTTPS setup. */
+export type PreviewAutoProvider = 'duckdns' | 'cloudflare';
+
+/** Public (non-secret) status of Harness Relay's automatic DuckDNS / Cloudflare preview HTTPS setup. */
+export interface PreviewAutoSetupView {
+  provider: PreviewAutoProvider;
+  domain: string;
+  /** Unprivileged HTTPS port where Relay's preview-only TLS listener binds on the Tailscale IPv4. */
+  port: number;
+  /** Private Tailscale IPv4 (`100.64.0.0/10`) targeted by wildcard DNS and the preview-only listener. */
+  targetIp: string;
+  /** Whether a provider API token is saved in SecretStore (raw tokens are never returned to the client). */
+  hasToken: boolean;
+  /** Masked token preview (e.g. `••••abcd`) for recognition only. */
+  tokenMasked?: string;
+  /** Unix epoch ms when the current wildcard TLS certificate expires. */
+  certExpiresAt?: number;
+  /** Whether Relay's preview-only HTTPS listener is currently listening. */
+  listenerActive: boolean;
+  /** Last error from automatic startup, renewal, or listener bind, if any. */
+  lastError?: string;
+}
+
+/** Request payload for `POST /api/settings/preview-domain/auto`. */
+export interface PreviewAutoSetupRequest {
+  provider: PreviewAutoProvider;
+  /** Bare DuckDNS subdomain (e.g. `my-relay`) or full domain (e.g. `my-relay.duckdns.org`, `preview.example.net`). */
+  domain: string;
+  /** Provider API token; optional when re-running/renewing with an already-saved token. */
+  token?: string;
+  /** Optional custom unprivileged HTTPS port (1024..65535; defaults to 8444). */
+  port?: number;
+}
+
+export type PreviewAutoCheckStep = 'dns' | 'tls' | 'proxy';
+
+export interface PreviewAutoCheckStepResult {
+  id: PreviewAutoCheckStep;
+  ok: boolean;
+  detail: string;
+}
+
+/** Result of `POST /api/settings/preview-domain/check` (3-step automated verification). */
+export interface PreviewAutoCheckResult {
+  ok: boolean;
+  domain: string;
+  port: number;
+  steps: PreviewAutoCheckStepResult[];
+  checkedAt: number;
+}
+
+/** Settings → Advanced → Remote app previews (`GET`/`PUT /api/settings/preview-domain`). */
+export interface PreviewDomainSettingsView {
+  /** Effective remote preview domain used now (saved override wins over `RELAY_PREVIEW_DOMAIN`). */
+  effective?: string;
+  /** Optional non-443 HTTPS port used by Relay's built-in preview-only TLS listener when active. */
+  httpsPort?: number;
+  /** Domain saved in Settings → Advanced → Remote app previews, if any. */
+  saved?: string;
+  /** Startup `RELAY_PREVIEW_DOMAIN` environment variable, if set and valid. */
+  env?: string;
+  source: PreviewDomainSource;
+  /** Active one-click DuckDNS / Cloudflare automatic TLS configuration, if configured. */
+  auto?: PreviewAutoSetupView;
+  /** Private Tailscale IPv4 detected on this computer (`100.64.0.0/10`), if Tailscale is connected. */
+  detectedTailscaleIp?: string;
+  /** Whether Tailscale is currently connected on this computer. */
+  tailscaleRunning?: boolean;
+}
+
+/** Validation failure kinds for a remote preview domain entered in Settings → Advanced. */
+export type PreviewDomainValidationError = 'invalid' | 'localhost' | 'same-site';
+
+/** Why a remote browser cannot start an app preview yet (`remotePreviewFailureReason()`). */
+export type PreviewRemoteReason = 'missing' | 'not-https' | 'same-site';
+
 /**
  * Files whose change says a turn made or changed an app: what runs one (a compose file, a Dockerfile,
  * a package.json), an index page, and the usual entry of a web app or terminal program in another
@@ -2915,6 +3004,217 @@ export const SUGGESTION_LIMITS = {
   kept: 300,
 } as const;
 
+// --- Experience distillation (periodic skill dreaming) ----------------------------------------
+
+export type ExperienceScope = 'global' | 'project';
+export type DistilledSkillState = 'pending' | 'active' | 'archived' | 'declined';
+export type ExperiencePatternState = 'observing' | 'promoted' | 'dismissed';
+export type DistillOp = 'create' | 'refine' | 'retire';
+export type DistillDecision = 'block' | 'propose' | 'auto-apply';
+
+/** Settings for Settings → Members → Lead member → Experience distillation. */
+export interface ExperienceSettings {
+  /** Master switch (on unless `RELAY_EXPERIENCE_DISTILLATION=off`). */
+  enabled: boolean;
+  /** Run dreaming consolidation automatically in the background once cadence and new-evidence gates are met. */
+  autoDream: boolean;
+  /** Also read the user's own sessions with coding-agent CLIs outside Harness Relay (`outsideHistory.ts`). */
+  outside: boolean;
+  /** Auto-apply refinements / trigger tightening on unedited active distilled skills (with version snapshot + rollback). New skills and user-edited skills ALWAYS wait for confirmation. */
+  autoApplyRefines: boolean;
+}
+
+export type ExperienceEvidenceSource =
+  | { kind: 'chat'; conversationId: string; title?: string }
+  | { kind: 'outside'; cli: OutsideCli; project?: string; sourceKey?: string }
+  | { kind: 'memory'; noteId: string };
+
+export interface ShadowEvalResult {
+  positiveTotal: number;
+  positiveMatched: number;
+  negativeTotal: number;
+  negativeFalseTriggers: number;
+  passed: boolean;
+  checkedAt: number;
+}
+
+export interface DistilledSkillTelemetry {
+  attachedCount: number;
+  usedCount: number;
+  dismissedCount: number;
+  lastAttachedAt?: number;
+  lastUsedAt?: number;
+  lastDismissedAt?: number;
+}
+
+export interface DistilledSkillProposal {
+  op: 'refine' | 'retire';
+  name?: string;
+  description?: string;
+  whenToUse?: string;
+  doNotUseWhen?: string;
+  body?: string;
+  reason?: string;
+  shadowEval?: ShadowEvalResult;
+  at: number;
+}
+
+export interface DistilledSkill {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  whenToUse: string;
+  doNotUseWhen: string;
+  body: string;
+  scope: ExperienceScope;
+  /** Original folder path when `scope === 'project'`. */
+  cwd?: string;
+  /** Canonical normalized folder path for hard-filtering when `scope === 'project'`. */
+  normalizedCwd?: string;
+  state: DistilledSkillState;
+  /** Disk folder `<dataDir>/skills/distilled/<slug>` once materialized and registered. */
+  skillPath?: string;
+  /** SHA-256 of the last SKILL.md written by Harness Relay; divergence marks the skill user-edited. */
+  contentHash?: string;
+  /** True once the user edits SKILL.md on disk or via the UI: dreaming never auto-overwrites it. */
+  userEdited: boolean;
+  evidenceCount: number;
+  evidenceSources: ExperienceEvidenceSource[];
+  shadowEval?: ShadowEvalResult;
+  telemetry: DistilledSkillTelemetry;
+  /** Pending refinement (for user-edited skills or when autoApplyRefines is off) or retirement awaiting user decision. */
+  proposal?: DistilledSkillProposal;
+  currentVersion: number;
+  declinedReason?: string;
+  createdAt: number;
+  updatedAt: number;
+  archivedAt?: number;
+}
+
+export interface DistilledSkillVersion {
+  id: string;
+  skillId: string;
+  version: number;
+  name: string;
+  description: string;
+  whenToUse: string;
+  doNotUseWhen: string;
+  body: string;
+  contentHash: string;
+  author: 'lead' | 'user' | 'rollback';
+  reason?: string;
+  createdAt: number;
+}
+
+export interface ExperiencePattern {
+  id: string;
+  title: string;
+  summary: string;
+  scope: ExperienceScope;
+  cwd?: string;
+  normalizedCwd?: string;
+  evidenceCount: number;
+  evidenceSources: ExperienceEvidenceSource[];
+  state: ExperiencePatternState;
+  createdAt: number;
+  updatedAt: number;
+  lastSeenAt: number;
+}
+
+export interface ExperienceDreamRun {
+  id: string;
+  startedAt: number;
+  endedAt: number;
+  auto: boolean;
+  dryRun: boolean;
+  scannedChats: number;
+  scannedOutside: number;
+  scannedMemories: number;
+  observed: number;
+  created: number;
+  autoRefined: number;
+  proposedRefines: number;
+  retired: number;
+  shadowBlocked: number;
+  summary?: string;
+  error?: string;
+}
+
+export interface ExperienceEpisodeDigest {
+  sourceKey: string;
+  sourceKind: 'chat' | 'outside';
+  sourceId: string;
+  title: string;
+  cwd?: string;
+  normalizedCwd?: string;
+  digestText: string;
+  sourceUpdated: number;
+  createdAt: number;
+}
+
+export interface ExperienceDryRunPreview {
+  scannedChats: number;
+  scannedOutside: number;
+  scannedMemories: number;
+  newDigests: number;
+  stalePatterns: number;
+  lowPrecisionSkills: { id: string; name: string; attachedCount: number; usedCount: number; dismissedCount: number }[];
+  summary: string;
+}
+
+export interface ExperienceView {
+  settings: ExperienceSettings;
+  skills: DistilledSkill[];
+  patterns: ExperiencePattern[];
+  versions: Record<string, DistilledSkillVersion[]>;
+  chats: Record<string, string>;
+  dreamRuns: ExperienceDreamRun[];
+  lastDream?: ExperienceDreamRun;
+  dreaming: boolean;
+  pendingCount: number;
+  outsideFolders: OutsideFolder[];
+}
+
+/** Lifecycle phase of an experience distillation pass (mirrors `DistillPassPhase` in `bend/experience.bend`). */
+export type DistillPassPhase = 'idle' | 'reading' | 'asking-lead';
+
+export const EXPERIENCE_LIMITS = {
+  /** Automatic dreaming cadence cooldown (hours). */
+  dreamHours: 24,
+  /** Minimum new finished chats or outside sessions since last dream before auto-dream fires. */
+  minNewEpisodes: 3,
+  /** Minimum distinct evidence episodes/sources before a pattern may become a pending skill. */
+  minEvidence: 2,
+  /** Maximum active distilled skills kept at once to preserve high signal-to-noise. */
+  maxActiveSkills: 16,
+  /** Maximum pending skill proposals awaiting confirmation at once. */
+  maxPendingSkills: 5,
+  /** Maximum observing patterns kept in the buffer. */
+  maxPatterns: 30,
+  /** Observing patterns unseen for this many days decay automatically. */
+  patternDecayDays: 30,
+  /** Maximum versions retained per distilled skill for rollback. */
+  maxVersionsPerSkill: 15,
+  /** Skill field budgets. */
+  nameChars: 80,
+  descriptionChars: 320,
+  triggerChars: 240,
+  bodyChars: 3500,
+  summaryChars: 500,
+  /** Episode scan budgets per dream pass. */
+  maxChatsPerPass: 24,
+  maxChatDigestChars: 1200,
+  maxOutsideSessions: 20,
+  maxOutsideChars: 800,
+  maxOutsideTotalChars: 10_000,
+  maxMemoriesPerPass: 60,
+  firstDays: 21,
+  /** Shadow replay sample sizes. */
+  shadowPositiveSamples: 4,
+  shadowNegativeSamples: 6,
+} as const;
+
 /** Quiet hours for push notifications: defers non-urgent pushes until the window ends. */
 export interface QuietHours {
   enabled: boolean;
@@ -3458,18 +3758,20 @@ export const LEAD_RUN_KINDS = [
   'data-draft',
   'project-draft',
   'suggest',
+  'distill',
   'doctor',
 ] as const;
 export type LeadRunKind = (typeof LEAD_RUN_KINDS)[number];
 
 /**
  * The lead runs that read what lies beyond the chat it answers in: the user's own sessions with the CLIs and their
- * chats (`suggest`), a project board's chats (`data-draft`) and a project folder's files (`project-draft`). They leave
+ * chats (`suggest`, `distill`), a project board's chats (`data-draft`) and a project folder's files (`project-draft`). They leave
  * out everything the CLI loads by itself and turn nothing on, whatever the config says (Bend:
  * `lead_run_forced_all_off`). The other lead runs read agents' replies, requests and notes too (review, Approve for me,
  * tidying memory) with the config loaded, as before it existed.
  */
-export const leadRunForcedAllOff = (kind: LeadRunKind): boolean => kind === 'data-draft' || kind === 'project-draft' || kind === 'suggest';
+export const leadRunForcedAllOff = (kind: LeadRunKind): boolean =>
+  kind === 'data-draft' || kind === 'project-draft' || kind === 'suggest' || kind === 'distill';
 
 /**
  * The lead runs that may turn on what the config turns on (workflows, ultracode): only a built-in skill's turn (the
@@ -5978,6 +6280,12 @@ export interface ConversationSummary {
   /** How the latest agent reply ended (absent before the first one). */
   lastStatus?: MessageStatus;
   /**
+   * Whether any member's latest reply in the current round (since the latest user message) ended with an
+   * error and has no pending automatic `usage_reset` retry timer, requiring the user to retry or intervene.
+   * Explicitly `false` when `lastStatus === 'error'` is suppressed (auto-retrying or completed discovery).
+   */
+  failedReply?: boolean;
+  /**
    * The latest agent reply's id: another one since the last look means the team replied, also in a
    * run shorter than the time between two looks (the alerts, `src/shared/notify.ts`).
    */
@@ -6151,7 +6459,7 @@ export interface TaskGroupInfo {
   budget?: BudgetLimit;
 }
 
-/** Special role of a thread inside a project (`'discovery'` for a read-only requirements clarification chat). */
+/** Special role of a thread inside a project (`'discovery'` for a requirements clarification chat). */
 export type TaskThreadRole = 'discovery';
 
 /** Why an idle project task is stalling downstream held tasks or another task awaiting its reply (`TaskThread.stalled`). */
@@ -6935,6 +7243,8 @@ export const WORKSPACE_ASK_LIMITS = {
   maxSearchHits: 15,
   maxInboxItems: 20,
   maxExcerptChars: 360,
+  draftPromptChars: 4000,
+  draftCwdChars: 512,
 } as const;
 
 /** Kind of verified in-app destination returned by Ask the Lead Member (`POST /api/workspace/ask`). */
@@ -6954,6 +7264,22 @@ export interface WorkspaceAskHistoryEntry {
 }
 
 /** A server-verified in-app destination the lead member recommends for more detail or next steps. */
+/**
+ * Optional pre-filled creation draft attached to an `'action'` route (`'new'`, `'new-project'`, or `'schedule'`)
+ * so clicking the route jumps straight to the destination form with the co-crafted prompt, folder(s),
+ * Lead review setting, and any files attached during the Ask-Lead coaching session.
+ */
+export interface WorkspaceAskRouteDraft {
+  /** Ready-to-send prompt (New chat / New automation) or project goal (New project). */
+  prompt?: string;
+  /** Short project title (allowed only when `target === 'new-project'`). */
+  projectName?: string;
+  /** Optional working folder path(s) to pre-fill on the destination form (never auto-sent). */
+  cwds?: string[];
+  /** Whether to pre-enable Lead review on the destination form. */
+  leadReview?: boolean;
+}
+
 export interface WorkspaceAskRoute {
   kind: WorkspaceAskRouteKind;
   /** Conversation ID (chat/automation), project group ID (project), settings target (`lead`, `apps/mail`, `tools/jobs`, …), or action target. */
@@ -6964,6 +7290,8 @@ export interface WorkspaceAskRoute {
   label: string;
   /** Short explanation of why this destination answers or advances the user's question. */
   reason: string;
+  /** Optional pre-filled draft for `'action'` creation routes (`'new'`, `'new-project'`, `'schedule'`). */
+  draft?: WorkspaceAskRouteDraft;
 }
 
 /** Read-only answer from the lead member across the entire Harness Relay workspace. */
@@ -6994,16 +7322,38 @@ export interface WorkspaceAskMessage {
   meta?: MessageMeta;
 }
 
+/** Target opened when opening the global Ask-the-Lead side panel (`workspaceAskOpenTarget`). */
+export type WorkspaceAskOpenTarget = 'streaming' | 'latest' | 'new';
+
+/** Selection outcome after deleting the currently viewed global Ask-the-Lead thread (`workspaceAskAfterDelete`). */
+export type WorkspaceAskAfterDelete = 'next' | 'new';
+
+/** Lightweight summary of one persisted global Ask-the-Lead thread (newest `updatedAt` first). */
+export interface WorkspaceAskListItem {
+  id: string;
+  question: string;
+  status: WorkspaceAskMessageStatus;
+  turns: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 /** Persisted global Ask-the-Lead Q&A thread (runs in the background; survives panel close and page reload). */
 export interface WorkspaceAskThread {
+  /** Persisted thread ID (`workspace_ask_threads.id`); omitted only on an empty unsaved placeholder thread. */
+  id?: string;
   leadProvider: Provider;
   leadName: string;
+  createdAt?: number;
   updatedAt: number;
   messages: WorkspaceAskMessage[];
 }
 
-/** Live Server-Sent Events emitted by `GET /api/workspace/ask/events`. */
-export type WorkspaceAskStreamEvent = { type: 'thread'; thread: WorkspaceAskThread } | { type: 'delta'; messageId: string; text: string };
+/** Live Server-Sent Events emitted by `GET /api/workspace/ask/events` and `GET /api/workspace/asks/:askId/events`. */
+export type WorkspaceAskStreamEvent =
+  | { type: 'thread'; thread: WorkspaceAskThread }
+  | { type: 'delta'; threadId?: string; messageId: string; text: string }
+  | { type: 'threads'; threads: WorkspaceAskListItem[] };
 /** Lifecycle state of a background project brief synthesis run. */
 export type ProjectBriefSynthesisState = 'synthesizing' | 'ready' | 'failed';
 
@@ -8358,6 +8708,12 @@ export interface SettingsView {
    * May be overridden per project or per conversation (`src/shared/communication.ts`).
    */
   techDepth: TechDepth;
+  /**
+   * AI collaboration coaching mode (`src/shared/coaching.ts`): 4-stage behavioral milestones,
+   * real-work workflow playbooks, Lead Brief Coach clarifications, just-in-time workflow nudges,
+   * and plain-language safety reassurance. On by default (`RELAY_COACHING_MODE=off` disables).
+   */
+  coachingMode: boolean;
   /** Whether deterministic quiet-run & repeat-failure silence is enabled (`RELAY_QUIET_RUNS`, default on). */
   quietRuns: boolean;
   /**
@@ -8531,6 +8887,8 @@ export interface SettingsUpdate {
   focusReading?: boolean;
   /** Default technical explanation depth (`SettingsView.techDepth`). */
   techDepth?: TechDepth;
+  /** Whether AI collaboration coaching mode is enabled (`SettingsView.coachingMode`). */
+  coachingMode?: boolean;
   /** Whether deterministic quiet-run & repeat-failure silence is enabled (`SettingsView.quietRuns`). */
   quietRuns?: boolean;
   /** Whether member character avatars and clickable role profile modals are enabled (`SettingsView.memberAvatars`). */
@@ -10118,6 +10476,10 @@ export const MEETING_LIMITS = {
   maxToolChars: 16_000,
   /** Maximum segments stored per meeting. */
   maxSegments: 4_000,
+  /** Maximum size in bytes of an uploaded transcript file. */
+  maxImportBytes: 512 * 1024,
+  /** Maximum character length of imported transcript text. */
+  maxImportChars: 512 * 1024,
 } as const;
 
 export type MeetingStatus = 'prep' | 'recording' | 'paused' | 'ended';
@@ -10128,6 +10490,11 @@ export type MeetingPausedReason = 'user' | 'lease' | 'silence' | 'limit';
 export type MeetingSummaryRunner = 'team' | 'lead';
 /** The summary format End & summarize asks for; `auto` (Auto-detect, the default) leaves it to the members, from what they know of the meeting. */
 export type MeetingSummaryTemplate = 'auto' | 'onepage' | 'decisions' | 'client';
+/** Validation failure codes when uploading a transcript file into meeting notes. */
+export type TranscriptFileError = 'unsupported-type' | 'too-large' | 'binary' | 'empty' | 'multiple-files' | 'read-failed';
+/** Result of validating and decoding an uploaded transcript file. */
+export type TranscriptUploadResult =
+  { ok: true; text: string; segmentCount: number } | { ok: false; reason: Exclude<TranscriptFileError, 'multiple-files' | 'read-failed'> };
 
 export interface MeetingContext {
   time?: string;
@@ -10336,4 +10703,230 @@ export interface ExternalBotConsentView {
   redirectOrigin: string;
   maxPermission: ExternalBotMaxPermission;
   expiresAt: number;
+}
+
+/** Universal Action Guard safety tier: only tightens `read` < `act` < `send`, never weakens. */
+export type ActionGuardTier = 'read' | 'act' | 'send';
+
+export interface ActionGuardRule {
+  id: string;
+  /** Case-insensitive glob matching tool name (e.g. `*refund*`, `*deploy*`, `*mail*send*`). */
+  toolPattern: string;
+  label: string;
+  reason: string;
+  tier: ActionGuardTier;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type InboundChannelKind = 'webhook' | 'github' | 'payment' | 'line' | 'telegram' | 'slack' | 'email-bridge' | 'form';
+
+export const INBOUND_CHANNEL_KINDS: readonly InboundChannelKind[] = [
+  'webhook',
+  'github',
+  'payment',
+  'line',
+  'telegram',
+  'slack',
+  'email-bridge',
+  'form',
+];
+
+export interface InboundChannel {
+  id: string;
+  kind: InboundChannelKind;
+  name: string;
+  /** Optional comma-separated event type filter (empty = accept all events). */
+  eventFilter: string;
+  /** Instruction sent to the target chat alongside the incoming `<event>` payload. */
+  promptTemplate: string;
+  targetConversationId?: string;
+  targetGroupId?: string;
+  /** Whether a platform HMAC signing secret is stored in SecretStore (the secret itself is never returned). */
+  hasSigningSecret?: boolean;
+  enabled: boolean;
+  eventCount: number;
+  lastEventAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type ChannelTunnelProvider = 'cloudflared' | 'tailscale';
+
+export interface ChannelTunnelStatus {
+  state: 'off' | 'starting' | 'running' | 'error';
+  provider?: ChannelTunnelProvider;
+  publicUrl?: string;
+  ingressPort?: number;
+  error?: string;
+  available: {
+    cloudflared: boolean;
+    tailscale: boolean;
+    tailscaleHost?: string;
+  };
+}
+
+export type OpsAuditCategory = 'guard' | 'outbox' | 'channel';
+
+export interface OpsAuditEntry {
+  id: string;
+  category: OpsAuditCategory;
+  action: string;
+  summary: string;
+  actor: string;
+  conversationId?: string;
+  createdAt: number;
+}
+
+export interface GlobalOutboxItem extends OutboxItem {
+  conversationTitle: string;
+}
+
+// --- AI collaboration coaching & mindset milestones (src/shared/coaching.ts) -----------------
+
+/** The four progressive behavioral milestones for learning AI team collaboration. */
+export const COACHING_STAGES = ['delegate', 'orchestrate', 'trust', 'compound'] as const;
+export type CoachingStageId = (typeof COACHING_STAGES)[number];
+
+/** Just-in-time workflow upgrade nudges derived from real usage patterns (at most one active at a time). */
+export const COACHING_NUDGE_KINDS = [
+  'try-folder',
+  'try-team-review',
+  'split-project',
+  'save-memory',
+  'automate-repeat',
+  'try-branch',
+] as const;
+export type CoachingNudgeKind = (typeof COACHING_NUDGE_KINDS)[number];
+
+/** First-mile real-work playbooks offered on New Chat when collaboration coaching is on. */
+export const COACHING_PLAYBOOK_IDS = ['ask-first', 'brief-review', 'compare-options', 'live-prototype'] as const;
+export type CoachingPlaybookId = (typeof COACHING_PLAYBOOK_IDS)[number];
+
+/** Guided first-run spotlight steps from connecting the first member to sending the first new chat. */
+export const SPOTLIGHT_STEPS = [
+  'home-add-member',
+  'settings-connect-member',
+  'settings-start-chat',
+  'home-start-chat',
+  'new-chat-ask',
+] as const;
+export type FirstRunSpotlightStep = (typeof SPOTLIGHT_STEPS)[number];
+
+/** Read-only behavioral signals aggregated from SQLite to evaluate coaching stages and workflow nudges. */
+export interface CoachingSignals {
+  /** Total conversations that have at least one finished agent reply. */
+  completedChats: number;
+  /** Completed conversations using an editable permission (`edit` or `full`). */
+  editableCompletedChats: number;
+  /** Conversations that included at least one uploaded file/folder attachment. */
+  chatsWithAttachments: number;
+  /** Finished agent replies that recorded file changes in a working directory or worktree. */
+  repliesWithFileChanges: number;
+  /** Conversations where 2 or more distinct agent members replied. */
+  multiMemberChats: number;
+  /** Conversations with at least one completed lead review. */
+  reviewedChats: number;
+  /** Conversations created by branching from a reply or topic. */
+  branchedChats: number;
+  /** Private side follow-up threads started by the user. */
+  sideFollowUpCount: number;
+  /** Standalone (non-project, non-schedule) conversations with 8 or more coherent/related user turns. */
+  longStandaloneChats: number;
+  /** Active (non-archived) long-term memories (including agent auto-saved notes). */
+  memoryCount: number;
+  /** Active long-term memories written or pinned by the user (`author.kind === 'user' || pinned === 'user'`). */
+  userMemoryCount: number;
+  /** Saved custom team templates. */
+  customTemplateCount: number;
+  /** Configured automations (schedules). */
+  scheduleCount: number;
+  /** Multi-task projects. */
+  projectCount: number;
+  /** User-turn count of the requested conversation, when `conversationId` was queried. */
+  currentChatUserTurns?: number;
+  /** Whether the requested conversation already belongs to a project. */
+  currentChatInProject?: boolean;
+  /** Whether the requested conversation's user turns form a coherent multi-step thread. */
+  currentChatCoherent?: boolean;
+}
+
+export interface CoachingStageStatus {
+  id: CoachingStageId;
+  done: boolean;
+}
+
+/** `GET /api/coaching`: behavioral milestone progress, active coaching nudge, and summary signals. */
+export interface CoachingSnapshot {
+  enabled: boolean;
+  stages: CoachingStageStatus[];
+  completedCount: number;
+  nextStage: CoachingStageId | null;
+  recommendedNudge: CoachingNudgeKind | null;
+  signals: CoachingSignals;
+}
+
+/** Visual activity state of a member inside the 2.5D isometric virtual office. */
+export type VirtualOfficeAgentState = 'working' | 'needs-user' | 'done' | 'error' | 'idle';
+
+/** Visual urgency / activity state of a conversation room inside the virtual office. */
+export type VirtualOfficeRoomState = 'needs-user' | 'working' | 'error' | 'done' | 'idle';
+
+/** Reason a room needs the user's attention inside the virtual office (strictly user-intervention-required states). */
+export type VirtualOfficeAttentionKind =
+  'approval' | 'confirm-team' | 'asking' | 'blocked' | 'handed-back' | 'policy-handoff' | 'reply-error';
+
+/** Top-level permanent wing inside the unified virtual office campus. */
+export type VirtualOfficeMacroKind = 'projects' | 'groups' | 'standalone';
+
+/** Which subset of the unified virtual office campus is shown. */
+export type VirtualOfficeScope =
+  | { kind: 'all' }
+  | { kind: 'macro'; macro: VirtualOfficeMacroKind }
+  | { kind: 'project'; groupId: string }
+  | { kind: 'group'; groupId: string }
+  | { kind: 'conversation'; convId: string };
+
+/** Quick status filter on the virtual office floor. */
+export type VirtualOfficeFilter = 'all' | 'working' | 'needs-user';
+
+/** One member inside a conversation's virtual office room (`GET /api/office`). */
+export interface VirtualOfficeMember {
+  id: string;
+  name: string;
+  provider: Provider;
+  role: string;
+  isLead?: boolean;
+  state: VirtualOfficeAgentState;
+  /** Short live activity label (e.g. current tool or step), when available. */
+  activity?: string;
+}
+
+/** One conversation's virtual office room (`GET /api/office`). */
+export interface VirtualOfficeRoom {
+  id: string;
+  title: string;
+  /** Sidebar group or project id; absent when the conversation is standalone ("Other"). */
+  groupId?: string;
+  updatedAt: number;
+  mode: Mode;
+  permission: Permission;
+  taskRole?: TaskThreadRole;
+  taskPurpose?: string;
+  state: VirtualOfficeRoomState;
+  attention?: VirtualOfficeAttentionKind;
+  running: boolean;
+  agents: VirtualOfficeMember[];
+  /** Latest speaking agent id in this room (used for visual highlight & relay arc). */
+  lastSpeakerId?: string;
+  /** Previous speaking agent id when a handoff occurred in this room. */
+  handoffFromId?: string;
+}
+
+/** Full read-only snapshot of the unified virtual office campus (`GET /api/office`). */
+export interface VirtualOfficeSnapshot {
+  generatedAt: number;
+  groups: ConversationGroup[];
+  rooms: VirtualOfficeRoom[];
 }

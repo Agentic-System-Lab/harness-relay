@@ -67,9 +67,11 @@ export const LEAD_ROWS = {
   routing: 'settings-lead-routing',
   chatTitles: 'settings-lead-titles',
   longTerm: 'settings-lead-memory',
+  experience: 'settings-lead-experience',
   suggestions: 'settings-lead-suggestions',
   focus: 'settings-lead-focus',
   techDepth: 'settings-lead-tech-depth',
+  coaching: 'settings-lead-coaching',
 } as const;
 
 export const BACKENDS_ROWS = {
@@ -164,9 +166,11 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
   leadRow('routing', t.longTerm.routingTitle, t.longTerm.routingSummary);
   leadRow('chatTitles', s.chatTitles, s.chatTitlesSummary);
   leadRow('longTerm', t.longTerm.title, t.longTerm.summary);
+  leadRow('experience', t.experience.title, t.experience.summary);
   leadRow('suggestions', t.suggestions.title, t.suggestions.summary);
   leadRow('focus', t.focus.title, t.focus.summary);
   leadRow('techDepth', t.techDepth.title, t.techDepth.summary);
+  leadRow('coaching', t.coaching.settings.title, t.coaching.settings.summary);
   for (const p of [...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS]) {
     const open = isOpenProvider(p);
     entries.push({
@@ -511,6 +515,7 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
     jobs: t.tools.jobs.title,
     ui: t.tools.generativeUi.title,
     cost: t.tools.costOptimization.title,
+    guard: t.workspaceOps.guard.title,
     hooks: t.checks.hooks,
     checks: t.tools.checksDefault,
   };
@@ -670,6 +675,7 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
     keywords: [...words('handoffs'), t.handoffs.settings.secrets, t.handoffs.settings.commands],
     shared: [],
   });
+  card('channels', t.workspaceOps.channels.title, t.workspaceOps.channels.hint, 'channels');
   card('sessions', s.sessions, s.sessionsHint, 'sessions');
   entries.push(
     {
@@ -693,6 +699,7 @@ export function settingsEntries(t: Messages, customAcp: readonly CustomAcpHarnes
       shared: [],
     },
   );
+  card('remote-preview', t.remotePreview.title, t.remotePreview.hint, 'remotePreview');
   entries.push({
     id: 'publish',
     section: 'publish',

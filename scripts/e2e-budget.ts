@@ -53,8 +53,14 @@ export type System = (typeof SYSTEMS)[number];
  * 78.3 minutes (run 50198330397 landed both Linux parts on ~1.3x slower runners than 49819750199),
  * macOS 81.9 to 118.7, Windows 140.0 to 196.4. Set with the same ~20-25% headroom over the slowest
  * observed run on Linux and matching room on macOS and Windows.
+ * Raised on 2027-01-02 for the tests added since 2026-12-18 (1,005 tests in Chromium on Linux, 159
+ * added including multi-root projects, Lead Member eval explorer, experience distillation, native
+ * dropdowns, and the Virtual Office suite). Across the five runs from 2026-12-31 to 2027-01-02
+ * (52930712536 to 53222061508), Linux took 80.3 to 96.4 minutes (crossing the 95-minute budget in
+ * run 53222061508), macOS 113.9 to 129.6, Windows 168.2 to 271.0. Set with the same ~20-25%
+ * headroom over the slowest observed run on Linux and matching room on macOS and Windows.
  */
-export const BUDGET_MINUTES: Record<System, number> = { Linux: 95, macOS: 140, Windows: 220 };
+export const BUDGET_MINUTES: Record<System, number> = { Linux: 120, macOS: 165, Windows: 300 };
 
 /** The systems whose budget fails the check; the others' is reported. */
 export const ENFORCED: readonly System[] = ['Linux'];

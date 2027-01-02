@@ -415,7 +415,13 @@ test.describe('the sidebar', () => {
     const groupsSection = page.getByRole('group', { name: 'Groups', exact: true });
     await expect(groupsSection.getByRole('region', { name: 'Billing', exact: true })).toBeVisible();
     const menu = await rowMenu(page, billing);
-    await expect(menu.locator('.menu-pop-label')).toHaveText(['Pin', 'Rename group', 'Make it a project', 'Delete group']);
+    await expect(menu.locator('.menu-pop-label')).toHaveText([
+      'Pin',
+      'Open group office',
+      'Rename group',
+      'Make it a project',
+      'Delete group',
+    ]);
     await page.keyboard.press('Escape');
 
     /**
@@ -538,6 +544,7 @@ test.describe('the sidebar', () => {
       'Files',
       'Automation',
       'Team settings',
+      'Office',
       'Preview',
       'Meeting',
       'Computer',

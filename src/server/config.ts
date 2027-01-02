@@ -19,6 +19,7 @@ import {
   type ServerLimits,
   type TechDepth,
 } from '../shared/types';
+import { validatePreviewDomainSyntax } from '../shared/previewDomain';
 import { parseDirectComputer, type DirectComputer } from './computer/direct';
 
 /**
@@ -31,6 +32,8 @@ import { parseDirectComputer, type DirectComputer } from './computer/direct';
 export interface ServerConfig extends ServerLimits {
   turnTimeoutMs: number;
   previewDomain?: string;
+  /** Optional ACME v2 directory URL override (`RELAY_ACME_DIRECTORY_URL`, https or loopback stand-in; default Let's Encrypt production). */
+  acmeDirectoryUrl?: string;
   /** The folder the voice models are in (`<base>/<file>`); undefined = Hugging Face, pinned to one commit. */
   voiceModelBaseUrl?: string;
   /** The folder the voice engine's archives are in (`<base>/<asset>`); undefined = whisper.cpp's release on GitHub (or `whisper-<tag>` for macOS prebuilt builds). */
@@ -101,6 +104,11 @@ export interface ServerConfig extends ServerLimits {
    */
   techDepth: TechDepth;
   /**
+   * AI collaboration coaching mode (`src/shared/coaching.ts`), until changed in Settings → Members → Lead member
+   * (`SettingsStore.coachingMode`): on unless `RELAY_COACHING_MODE=off`.
+   */
+  coachingMode: boolean;
+  /**
    * Whether deterministic quiet runs and once-per-failure alert deduplication are enabled (`SettingsStore.quietRuns`):
    * on unless `RELAY_QUIET_RUNS=off`.
    */
@@ -127,6 +135,11 @@ export interface ServerConfig extends ServerLimits {
    * changed in Settings → Members → Lead member: on unless `RELAY_SUGGESTIONS=off`.
    */
   suggestions: boolean;
+  /**
+   * Whether experience distillation (periodic skill dreaming) is on (`ExperienceDistillation.config`), until it is
+   * changed in Settings → Members → Lead member: on unless `RELAY_EXPERIENCE_DISTILLATION=off`.
+   */
+  experienceDistillation: boolean;
   /**
    * Whether members may start background jobs (`SettingsStore.jobsOn()`, `src/server/jobs.ts`), until it is
    * changed in Settings → Tools → Tool library: on unless `RELAY_BACKGROUND_JOBS=off`.
@@ -397,6 +410,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     problems.push(`RELAY_TECH_DEPTH=${env.RELAY_TECH_DEPTH} must be plain, balanced or technical.`);
     return 'plain';
   })();
+  const coachingMode = onUnlessOff('RELAY_COACHING_MODE');
   const quietRuns = onUnlessOff('RELAY_QUIET_RUNS');
   const memberAvatars = onUnlessOff('RELAY_MEMBER_AVATARS');
   const longTermMemory = onUnlessOff('RELAY_LONG_TERM_MEMORY');
@@ -428,6 +442,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     model: memoryEmbeddingModel,
   };
   const suggestions = onUnlessOff('RELAY_SUGGESTIONS');
+  const experienceDistillation = onUnlessOff('RELAY_EXPERIENCE_DISTILLATION');
   const backgroundJobs = onUnlessOff('RELAY_BACKGROUND_JOBS');
   const generativeUi = onUnlessOff('RELAY_GENERATIVE_UI');
   if (rlmModel && env.RELAY_RUN_CODE?.trim().toLowerCase() === 'off')
@@ -494,13 +509,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     problems.push(
       `RELAY_JOBS_PER_CHAT=${jobsPerChat} is more than the background jobs this server runs at once (RELAY_JOBS_RUNNING=${jobsRunning}): raise that too, or lower it.`,
     );
-  const previewDomain = env.RELAY_PREVIEW_DOMAIN?.trim().toLowerCase();
-  if (
-    previewDomain &&
-    (previewDomain.length > 240 ||
-      !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(previewDomain) ||
-      previewDomain.endsWith('.localhost'))
-  )
+  const previewDomainRaw = env.RELAY_PREVIEW_DOMAIN?.trim().toLowerCase();
+  const previewDomainCheck = previewDomainRaw ? validatePreviewDomainSyntax(previewDomainRaw) : undefined;
+  const previewDomain = previewDomainCheck?.ok ? previewDomainCheck.domain : undefined;
+  if (previewDomainRaw && !previewDomainCheck?.ok)
     problems.push('RELAY_PREVIEW_DOMAIN must be a DNS domain for the dedicated HTTPS preview hosts.');
 
   const expectReplyReminderHours = whole('RELAY_EXPECT_REPLY_REMINDER_HOURS', DEFAULT_LIMITS.expectReplyReminderHours);
@@ -510,8 +522,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
       `RELAY_EXPECT_REPLY_TIMEOUT_HOURS=${expectReplyTimeoutHours} must be greater than RELAY_EXPECT_REPLY_REMINDER_HOURS=${expectReplyReminderHours} when both are enabled.`,
     );
   }
+  const acmeDirectoryUrl = secure('RELAY_ACME_DIRECTORY_URL');
   const config: ServerConfig = {
     ...(previewDomain ? { previewDomain } : {}),
+    ...(acmeDirectoryUrl ? { acmeDirectoryUrl } : {}),
     maxAccounts: whole('RELAY_MAX_ACCOUNTS', DEFAULT_LIMITS.maxAccounts),
     maxTeamAgents,
     maxAutoTeamAgents,
@@ -577,6 +591,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     chatTitles,
     focusReading,
     techDepth,
+    coachingMode,
     quietRuns,
     memberAvatars,
     longTermMemory,
@@ -584,6 +599,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     memoryLegacyRanking,
     memoryEmbedding,
     suggestions,
+    experienceDistillation,
     backgroundJobs,
     generativeUi,
     ...(rlmModel ? { rlmModel } : {}),

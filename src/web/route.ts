@@ -14,6 +14,7 @@ import {
   type BuiltinProvider,
   type CustomAcpProvider,
   type Provider,
+  type VirtualOfficeScope,
 } from '../shared/types';
 import { prefersReducedMotion, scrollInContainer } from './scroll';
 
@@ -24,6 +25,7 @@ export type Route =
   | { page: 'schedule' }
   | { page: 'newProject' }
   | { page: 'projectsMap' }
+  | { page: 'office'; scope: VirtualOfficeScope }
   | { page: 'chat'; id: string; messageId?: string; brief?: true }
   | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true; share?: true; pendingSeq?: number; pendingLedgerId?: string }
   | { page: 'settings'; section?: SettingsSection; item?: SettingsItem }
@@ -74,7 +76,9 @@ export const CATEGORY_SECTIONS = {
     'sandboxes',
     'limits',
     'handoffs',
+    'channels',
     'sessions',
+    'remote-preview',
     'publish',
     'shares',
     'browsers',
@@ -122,7 +126,7 @@ export const APPS_ITEMS = [
   'browser',
   'computer',
 ] as const;
-export const LIBRARY_ITEMS = ['mcp', 'skills', 'memory', 'jobs', 'ui', 'cost', 'hooks', 'checks'] as const;
+export const LIBRARY_ITEMS = ['mcp', 'skills', 'memory', 'jobs', 'ui', 'cost', 'guard', 'hooks', 'checks'] as const;
 export type AppsItem = (typeof APPS_ITEMS)[number];
 export type LibraryItem = (typeof LIBRARY_ITEMS)[number];
 export type SettingsItem = AppsItem | LibraryItem;
@@ -199,6 +203,27 @@ export function routeFromHash(hash: string): Route {
   if (h === 'schedule') return { page: 'schedule' };
   if (h === 'new-project') return { page: 'newProject' };
   if (h === 'projects/map') return { page: 'projectsMap' };
+  if (h === 'office' || h === 'office/') return { page: 'office', scope: { kind: 'all' } };
+  if (h.startsWith('office/')) {
+    const rest = h.slice('office/'.length);
+    const slash = rest.indexOf('/');
+    if (slash > 0) {
+      const kind = rest.slice(0, slash);
+      const rawId = rest.slice(slash + 1);
+      try {
+        const id = decodeURIComponent(rawId);
+        if (kind === 'wing' && (id === 'projects' || id === 'groups' || id === 'standalone')) {
+          return { page: 'office', scope: { kind: 'macro', macro: id } };
+        }
+        if (id && kind === 'project') return { page: 'office', scope: { kind: 'project', groupId: id } };
+        if (id && kind === 'group') return { page: 'office', scope: { kind: 'group', groupId: id } };
+        if (id && kind === 'chat') return { page: 'office', scope: { kind: 'conversation', convId: id } };
+      } catch {
+        return { page: 'office', scope: { kind: 'all' } };
+      }
+    }
+    return { page: 'office', scope: { kind: 'all' } };
+  }
   if (h === 'settings') return { page: 'settings' };
   if (h.startsWith('settings/')) {
     const [name = '', item, ...more] = h.slice('settings/'.length).split('/');
@@ -247,6 +272,13 @@ export function hashFor(r: Route): string {
   if (r.page === 'schedule') return '#/schedule';
   if (r.page === 'newProject') return '#/new-project';
   if (r.page === 'projectsMap') return '#/projects/map';
+  if (r.page === 'office') {
+    if (r.scope.kind === 'macro') return `#/office/wing/${r.scope.macro}`;
+    if (r.scope.kind === 'project') return `#/office/project/${encodeURIComponent(r.scope.groupId)}`;
+    if (r.scope.kind === 'group') return `#/office/group/${encodeURIComponent(r.scope.groupId)}`;
+    if (r.scope.kind === 'conversation') return `#/office/chat/${encodeURIComponent(r.scope.convId)}`;
+    return '#/office';
+  }
   return '#/';
 }
 

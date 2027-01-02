@@ -1999,9 +1999,11 @@ function PlanCard({
       className={`${plan.source ?? ''} ${awaiting ? 'awaiting' : ''}`}
       head={
         <header className="plan-head">
-          <Logo size={18} />
-          <strong>{fallback ? planHeadline(plan, t) : t.plan.title}</strong>
-          {!fallback && !plan.leadUnavailable && <span className="muted small">{t.plan.by(lead)}</span>}
+          <span className="plan-head-title">
+            <Logo size={18} />
+            <strong>{fallback ? planHeadline(plan, t) : t.plan.title}</strong>
+          </span>
+          {!fallback && !plan.leadUnavailable && <span className="muted small plan-head-by">{t.plan.by(lead)}</span>}
           {foldable && (
             <button type="button" className="route-choice plan-fold" aria-expanded onClick={() => setOpen(false)}>
               {t.plan.hideTeam}
@@ -3223,13 +3225,14 @@ function AgentMessage({
   );
 
   // Focus reading: the reply folds to its answer's opening (src/web/focus.ts). Everything stays in the page,
-  // hidden by the stylesheet only under the chat's `focus-reading`, so a share and the review's marks have it all.
+  // hidden by the stylesheet only under the chat's `focus-reading` (or a shared page's zero-JS toggle), so
+  // segment layers are always marked and review marks and shared pages have every word.
   const root = useRef<HTMLDivElement>(null);
   const answerBox = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState(false);
   const [lead, setLead] = useState<{ cut: number; masked: boolean } | undefined>();
-  const layers = focus ? segmentLayers(shown, live) : undefined;
-  const answerAt = layers ? answerIndex(shown) : -1;
+  const layers = segmentLayers(shown, live);
+  const answerAt = answerIndex(shown);
   // Whether it could fold, its length aside: measured only then.
   const foldable = replyFolds({
     focus: Boolean(focus),

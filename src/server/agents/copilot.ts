@@ -14,7 +14,15 @@ import {
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
-import { agentLimitsFor, endpointEffort, PROVIDER_LABEL, type NativeItemsOff, type NativePart, type Permission } from '../../shared/types';
+import {
+  agentLimitsFor,
+  endpointEffort,
+  GATEWAY_SERVER_NAME,
+  PROVIDER_LABEL,
+  type NativeItemsOff,
+  type NativePart,
+  type Permission,
+} from '../../shared/types';
 import { versionBefore } from '../../shared/cliVersions';
 import { endpointRunModel, type EndpointModel } from '../backends';
 import { outputReserve, runLimits } from '../contextWindow';
@@ -1158,8 +1166,44 @@ export function copilotConfigPath(cwd: string, path: string, dir: string): boole
   return agentConfigPath(cwd, path, dir);
 }
 
+/**
+ * Whether a Copilot `session/request_permission` call is an MCP tool call rather than a built-in shell,
+ * file, or web tool: Copilot names MCP tools as `<server>-<tool>` (e.g. `relay-relay_guide`,
+ * `relay-computer_shell`, `github-mcp-server-push_files`), whereas real Copilot shell commands carry
+ * Copilot's parsed `rawInput.commands: string[]` array alongside `rawInput.command`. Checking
+ * `rawInput.commands` (instead of rejecting every string `rawInput.command`) keeps MCP tools that accept
+ * a `command` parameter (like `relay-computer_shell` or third-party MCP runners) classified as `other`,
+ * so `gatewayToolNamed` recognizes Relay's own tools while third-party MCP tools are never auto-allowed
+ * locally below full access.
+ */
+export function isCopilotMcpCall(call: CopilotToolCall): boolean {
+  const title = call.title?.trim();
+  if (!title) return false;
+  if (
+    call.kind === 'execute' &&
+    typeof call.rawInput?.command === 'string' &&
+    (Array.isArray(call.rawInput?.commands) || call.rawInput.command.trim() === title)
+  ) {
+    return false;
+  }
+  if (
+    title.startsWith(`${GATEWAY_SERVER_NAME}-`) ||
+    title.startsWith(`${GATEWAY_SERVER_NAME}:`) ||
+    title.startsWith(`${GATEWAY_SERVER_NAME}_`) ||
+    title.startsWith(`${GATEWAY_SERVER_NAME}/`) ||
+    title.startsWith(`${GATEWAY_SERVER_NAME}.`) ||
+    /^(?:mcp_|mcp__)/i.test(title) ||
+    /^MCP Tool\s+\S/.test(title)
+  ) {
+    return true;
+  }
+  // Third-party Copilot MCP tools use `<server>-<tool>` (a single identifier token with a hyphen).
+  return /^[a-z0-9][a-z0-9_.-]*-[a-z0-9_]+$/i.test(title);
+}
+
 /** A write, edit, delete or move. */
-const isWrite = (call: CopilotToolCall) => call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move';
+const isWrite = (call: CopilotToolCall) =>
+  !isCopilotMcpCall(call) && (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move');
 
 /** What to do with a call Copilot asks about: run it, ask the user, or refuse it without asking. */
 export type CopilotDecision = { run: 'allow' } | { run: 'ask' } | { run: 'refuse'; reason: string };
@@ -1185,6 +1229,7 @@ export function copilotPermissionDecision(
   if (permission === 'full') return { run: 'allow' };
   const paths = copilotPaths(call);
   if (paths.some((path) => protectedPaths.some((p) => within(cwd, path, p)))) return { run: 'refuse', reason: t().copilotProtected };
+  if (isCopilotMcpCall(call)) return { run: 'ask' };
   // A write it asks about to one of the team's protected paths (its own tools mostly refuse them first).
   if (isWrite(call) && paths.some((path) => isGuarded(guard, resolve(cwd, path)))) return { run: 'refuse', reason: t().guardRefused };
   if (call.kind === 'fetch') return { run: 'allow' };
@@ -1217,6 +1262,14 @@ export function copilotApprovalRequest(
   addDirs: readonly string[] = [],
 ): ApprovalRequest {
   const input = call.rawInput ?? {};
+  if (isCopilotMcpCall(call)) {
+    return {
+      kind: 'other',
+      tool: call.title || call.kind || 'tool',
+      detail: summarizeInput(input, { wholePaths: true }) ?? acpContentText(call.content),
+      reason: call.title,
+    };
+  }
   if (call.kind === 'execute') {
     const description = typeof input.description === 'string' && input.description ? input.description : undefined;
     // Below full access it runs in Copilot's sandbox once allowed: no `outsideSandbox`.

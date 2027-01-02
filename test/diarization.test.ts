@@ -15,6 +15,7 @@ import {
   resolveChunkTurns,
   SEGMENTATION_MODEL,
   SHERPA_BUILDS,
+  SHERPA_TAG,
   silencePcm16,
   slicePcm16,
   WARM_AGAIN_MS,
@@ -225,7 +226,7 @@ describe('DiarizationService & MeetingService integration', () => {
   it('uses the files that come with the installation (RELAY_VOICE_PROVIDED), and never installs or removes them', async () => {
     const dir = join(tmp, 'diarization');
     const build = SHERPA_BUILDS['darwin-arm64']!;
-    const binPath = join(dir, 'engine', 'v2.0.3', build.bin);
+    const binPath = join(dir, 'engine', SHERPA_TAG, build.bin);
     mkdirSync(join(dir, 'models'), { recursive: true });
     mkdirSync(dirname(binPath), { recursive: true });
     writeFileSync(binPath, '#!/bin/sh\n');
@@ -287,7 +288,7 @@ describe('DiarizationService & MeetingService integration', () => {
 
     const dir = join(tmp, 'diarization');
     const build = SHERPA_BUILDS['darwin-arm64']!;
-    const binPath = join(dir, 'engine', 'v2.0.3', build.bin);
+    const binPath = join(dir, 'engine', SHERPA_TAG, build.bin);
     mkdirSync(join(dir, 'models'), { recursive: true });
     mkdirSync(join(binPath, '..'), { recursive: true });
     writeFileSync(binPath, '#!/bin/sh\n');
@@ -359,7 +360,7 @@ describe('DiarizationService & MeetingService integration', () => {
 
     const dir = join(tmp, 'diarization');
     const build = SHERPA_BUILDS['darwin-arm64']!;
-    const binPath = join(dir, 'engine', 'v2.0.3', build.bin);
+    const binPath = join(dir, 'engine', SHERPA_TAG, build.bin);
     mkdirSync(join(dir, 'models'), { recursive: true });
     mkdirSync(join(binPath, '..'), { recursive: true });
     writeFileSync(binPath, '#!/bin/sh\n');
@@ -447,7 +448,7 @@ describe('DiarizationService & MeetingService integration', () => {
 
     const dir = join(tmp, 'diarization');
     const build = SHERPA_BUILDS['darwin-arm64']!;
-    const binPath = join(dir, 'engine', 'v2.0.3', build.bin);
+    const binPath = join(dir, 'engine', SHERPA_TAG, build.bin);
     mkdirSync(join(dir, 'models'), { recursive: true });
     mkdirSync(join(binPath, '..'), { recursive: true });
     writeFileSync(binPath, '#!/bin/sh\n');
@@ -534,7 +535,7 @@ describe('DiarizationService & MeetingService integration', () => {
 
     const dir = join(tmp, 'diarization');
     const build = SHERPA_BUILDS['darwin-arm64']!;
-    const binPath = join(dir, 'engine', 'v2.0.3', build.bin);
+    const binPath = join(dir, 'engine', SHERPA_TAG, build.bin);
     mkdirSync(join(dir, 'models'), { recursive: true });
     mkdirSync(join(binPath, '..'), { recursive: true });
     writeFileSync(binPath, '#!/bin/sh\n');
@@ -622,7 +623,7 @@ describe('DiarizationService & MeetingService integration', () => {
     const settings = new SettingsStore(db);
     const dir = mkdtempSync(join(tmpdir(), 'relay-diar-warmup-'));
     const build = SHERPA_BUILDS['darwin-arm64']!;
-    const binPath = join(dir, 'engine', 'v2.0.3', build.bin);
+    const binPath = join(dir, 'engine', SHERPA_TAG, build.bin);
     mkdirSync(dirname(binPath), { recursive: true });
     mkdirSync(join(dir, 'models'), { recursive: true });
     writeFileSync(binPath, 'fake');
@@ -698,7 +699,7 @@ describe('DiarizationService & MeetingService integration', () => {
     settings.setVoice({ diarization: true });
     const dir = mkdtempSync(join(tmpdir(), 'relay-diar-uninstall-'));
     const build = SHERPA_BUILDS['darwin-arm64']!;
-    const binPath = join(dir, 'engine', 'v2.0.3', build.bin);
+    const binPath = join(dir, 'engine', SHERPA_TAG, build.bin);
     mkdirSync(dirname(binPath), { recursive: true });
     mkdirSync(join(dir, 'models'), { recursive: true });
     writeFileSync(binPath, 'fake');

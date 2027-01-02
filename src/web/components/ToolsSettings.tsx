@@ -33,6 +33,7 @@ import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialo
 import { JobsSection } from './JobsSettings';
 import { GenerativeUiSection } from './GenerativeUiSettings';
 import { CostOptimizationSection } from './CostOptimizationSettings';
+import { ActionGuardSection } from './ActionGuardSettings';
 import { ConnectorsSettings } from './ConnectorsSettings';
 import { McpSignIn } from './McpSignIn';
 import { SectionTitle } from './SectionTitle';
@@ -265,6 +266,7 @@ export function ToolsCard({
             <JobsSection />
             <GenerativeUiSection />
             <CostOptimizationSection />
+            <ActionGuardSection />
             {settings && (
               <>
                 <ChecksDefaultSection part="hooks" defaults={settings.checksDefault} env={env} />
@@ -1307,20 +1309,23 @@ function MemorySection({
   return (
     <LibraryCategory item="memory" title={t.tools.memory} hint={t.tools.categories.memory}>
       <p className="muted small">{t.tools.memoryHint}</p>
-      <div className="segmented cli-picker memory-scopes" role="tablist" aria-label={t.tools.memory}>
-        {scopes.map((s) => (
-          <button
-            key={s}
-            role="tab"
-            aria-selected={activeScope === s}
-            className={activeScope === s ? 'on' : ''}
-            style={s === 'all' ? undefined : { ['--accent' as string]: providerColor(s) }}
-            onClick={() => setScope(s)}
-          >
-            {scopeName(s)}
-            {(memory[s] ?? '').trim() && <span className="scope-dot" aria-hidden="true" />}
-          </button>
-        ))}
+      <div
+        className="cli-picker-wrap memory-scopes-wrap"
+        style={activeScope === 'all' ? undefined : { ['--accent' as string]: providerColor(activeScope) }}
+      >
+        <span className={`cli-picker-dot${activeScope === 'all' ? ' all' : ''}`} aria-hidden="true" />
+        <select
+          className="cli-picker memory-scopes"
+          aria-label={t.tools.memory}
+          value={activeScope}
+          onChange={(e) => setScope(e.target.value as MemoryScope)}
+        >
+          {scopes.map((s) => (
+            <option key={s} value={s}>
+              {(memory[s] ?? '').trim() ? `${scopeName(s)} •` : scopeName(s)}
+            </option>
+          ))}
+        </select>
       </div>
       <textarea
         className="memory-input"

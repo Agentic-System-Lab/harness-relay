@@ -73,6 +73,18 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/first-chat/" />
   </url>
   <url>
+    <loc>https://harnessrelay.app/docs/ai-collaboration/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/ai-collaboration/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/ai-collaboration/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/ai-collaboration/" />
+  </url>
+  <url>
+    <loc>https://harnessrelay.app/zh-TW/docs/ai-collaboration/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/ai-collaboration/" />
+    <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/ai-collaboration/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://harnessrelay.app/docs/ai-collaboration/" />
+  </url>
+  <url>
     <loc>https://harnessrelay.app/docs/teams/</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/teams/" />
     <xhtml:link rel="alternate" hreflang="zh-TW" href="https://harnessrelay.app/zh-TW/docs/teams/" />

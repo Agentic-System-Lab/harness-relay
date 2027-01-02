@@ -62,6 +62,13 @@ export function withoutOwnSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 /** The user's credentials for the CLIs and GitHub (API keys and tokens), by their names. */
 const CREDENTIALS = /^(ANTHROPIC_|OPENAI_|XAI_|GROK_|CODEX_|GH_|GITHUB_TOKEN$|GITHUB_ENTERPRISE_TOKEN$)|_(API_KEY|TOKEN)$/i;
 
+/** External CLI session/data directory overrides that must not leak the user's real history into a smoke run. */
+const OUTSIDE_SESSION_ENV =
+  /^(COPILOT_HOME|PI_CODING_AGENT_(DIR|SESSION_DIR)|OPENCODE_DB|GOOSE_PATH_ROOT|CLINE_(DIR|DATA_DIR|SESSION_DATA_DIR)|OPENHANDS_(PERSISTENCE_DIR|CONVERSATIONS_DIR))$/i;
+
+/** Home/config directory keys that `withFakeClis` replaces (stripped case-insensitively first for Windows). */
+const ISOLATED_HOME_ENV = /^(HOME|USERPROFILE|XDG_CONFIG_HOME|XDG_DATA_HOME|CLAUDE_CONFIG_DIR|CODEX_HOME|GROK_HOME)$/i;
+
 /**
  * The server's environment for a turn with stand-ins for the CLIs (e2e/fake-cli/, installed in
  * `fakeDir` by e2e/support/fake-cli.ts): they come first on its PATH, found by name as the real ones
@@ -74,7 +81,8 @@ export function withFakeClis(env: NodeJS.ProcessEnv, fakeDir: string, root: stri
   const home = join(root, 'home');
   const cwd = join(root, 'work');
   const out: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(env)) if (!CREDENTIALS.test(k)) out[k] = v;
+  for (const [k, v] of Object.entries(env))
+    if (!CREDENTIALS.test(k) && !OUTSIDE_SESSION_ENV.test(k) && !ISOLATED_HOME_ENV.test(k)) out[k] = v;
   // Windows spells it Path; a second spelling would leave the server one of the two.
   const pathKey = Object.keys(out).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
   out[pathKey] = [fakeDir, out[pathKey]].filter(Boolean).join(delimiter);
@@ -82,11 +90,22 @@ export function withFakeClis(env: NodeJS.ProcessEnv, fakeDir: string, root: stri
     HOME: home,
     USERPROFILE: home,
     XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_DATA_HOME: join(home, '.local', 'share'),
     CLAUDE_CONFIG_DIR: join(home, '.claude'),
     CODEX_HOME: join(home, '.codex'),
     GROK_HOME: join(home, '.grok'),
+    // Isolates Goose on Windows too, where an unset GOOSE_PATH_ROOT falls back to the host's %APPDATA%.
+    GOOSE_PATH_ROOT: join(home, '.goose'),
   });
-  for (const dir of [out.XDG_CONFIG_HOME!, out.CLAUDE_CONFIG_DIR!, out.CODEX_HOME!, out.GROK_HOME!, cwd])
+  for (const dir of [
+    out.XDG_CONFIG_HOME!,
+    out.XDG_DATA_HOME!,
+    out.CLAUDE_CONFIG_DIR!,
+    out.CODEX_HOME!,
+    out.GROK_HOME!,
+    out.GOOSE_PATH_ROOT!,
+    cwd,
+  ])
     mkdirSync(dir, { recursive: true });
   writeFileSync(join(cwd, 'README.md'), '# Smoke test\n\nThe folder the desktop app check asks its agents a question in.\n');
   mkdirSync(join(cwd, 'site'), { recursive: true });

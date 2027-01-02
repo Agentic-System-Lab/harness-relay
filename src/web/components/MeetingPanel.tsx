@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   MEETING_LIMITS,
   levelSettings,
@@ -9,11 +9,15 @@ import {
   type MeetingView,
 } from '../../shared/types';
 import {
+  MEETING_IMPORT_ACCEPT,
   MEETING_SUMMARY_TEMPLATES,
   formatMeetingTime,
   meetingNoticeText,
+  parseImportedTranscript,
   segmentLooksActionable,
   segmentSpeakerLabel,
+  validateTranscriptFileMeta,
+  validateTranscriptUpload,
 } from '../../shared/meeting';
 import { api } from '../api';
 import { useI18n } from '../i18n';
@@ -113,6 +117,7 @@ export function MeetingPanel({
   const notesTimer = useRef<number | undefined>(undefined);
   const pendingNotes = useRef<{ convId: string; text: string } | null>(null);
   const lastMeetingId = useRef<string | undefined>(meeting?.id);
+  const importReadSeq = useRef(0);
 
   useEffect(() => {
     if (!meeting) return;
@@ -124,6 +129,7 @@ export function MeetingPanel({
 
   useEffect(
     () => () => {
+      importReadSeq.current += 1;
       if (notesTimer.current !== undefined) {
         clearTimeout(notesTimer.current);
         notesTimer.current = undefined;
@@ -145,6 +151,10 @@ export function MeetingPanel({
   const choiceId = useId();
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
+  const [importFile, setImportFile] = useState<{ name: string; size: number; segments: number; text: string } | null>(null);
+  const [importError, setImportError] = useState('');
+  const [draggingImport, setDraggingImport] = useState(false);
+  const importFileInputRef = useRef<HTMLInputElement>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const lastSummaryToken = useRef(openSummaryToken ?? 0);
@@ -317,18 +327,108 @@ export function MeetingPanel({
     }
   };
 
+  const importLimitLabel = formatBytes(MEETING_LIMITS.maxImportBytes);
+  const importFileErrorMessage = (reason: keyof typeof m.importFileErrors) => {
+    const entry = m.importFileErrors[reason];
+    return typeof entry === 'function' ? entry(importLimitLabel) : entry;
+  };
+  const importEditedSegments = useMemo(() => {
+    if (!importFile || importText === importFile.text) return null;
+    return parseImportedTranscript(importText).length;
+  }, [importFile, importText]);
+
+  const closeImport = () => {
+    importReadSeq.current += 1;
+    setImportOpen(false);
+    setImportText('');
+    setImportFile(null);
+    setImportError('');
+    setDraggingImport(false);
+  };
+
+  const clearImportFile = () => {
+    importReadSeq.current += 1;
+    setImportText('');
+    setImportFile(null);
+    setImportError('');
+  };
+
+  const handleImportFile = async (file: File | undefined) => {
+    if (!file || busy) return;
+    const seq = ++importReadSeq.current;
+    setImportError('');
+    const metaErr = validateTranscriptFileMeta(file);
+    if (metaErr) {
+      setImportError(importFileErrorMessage(metaErr));
+      return;
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } catch {
+      if (seq === importReadSeq.current) setImportError(importFileErrorMessage('read-failed'));
+      return;
+    }
+    if (seq !== importReadSeq.current) return;
+    const result = validateTranscriptUpload(file, bytes);
+    if (!result.ok) {
+      setImportError(importFileErrorMessage(result.reason));
+      return;
+    }
+    setImportText(result.text);
+    setImportFile({ name: file.name, size: bytes.byteLength, segments: result.segmentCount, text: result.text });
+    setImportError('');
+  };
+
+  const handleImportDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    if (!busy) setDraggingImport(true);
+  };
+
+  const handleImportDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+  };
+
+  const handleImportDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDraggingImport(false);
+  };
+
+  const handleImportDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    setDraggingImport(false);
+    if (busy) return;
+    if (e.dataTransfer.files.length > 1) {
+      setImportError(importFileErrorMessage('multiple-files'));
+      return;
+    }
+    void handleImportFile(e.dataTransfer.files?.[0]);
+  };
+
   const handleImport = async () => {
     if (!importText.trim()) return;
+    if (importText.includes('\u0000')) {
+      setImportError(importFileErrorMessage('binary'));
+      return;
+    }
+    if (importText.length > MEETING_LIMITS.maxImportChars) {
+      setImportError(importFileErrorMessage('too-large'));
+      return;
+    }
     setBusy(true);
     setLocalError('');
+    setImportError('');
     try {
       const { meeting: next } = await api.importMeetingTranscript(conv.id, importText, meeting?.title || conv.title);
       onMeeting(next);
-      setImportText('');
-      setImportOpen(false);
+      closeImport();
       setTab('transcript');
     } catch (err) {
-      setLocalError((err as Error).message);
+      setImportError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -1013,9 +1113,15 @@ export function MeetingPanel({
           portal
           wide
           title={m.importModalTitle}
-          onClose={() => setImportOpen(false)}
+          onClose={closeImport}
           dirty={Boolean(importText.trim())}
           closeDisabled={busy}
+          dialogProps={{
+            onDragEnter: handleImportDragEnter,
+            onDragOver: handleImportDragOver,
+            onDragLeave: handleImportDragLeave,
+            onDrop: handleImportDrop,
+          }}
           footer={(close) => (
             <>
               <button type="button" className="ghost" disabled={busy} onClick={close}>
@@ -1033,11 +1139,57 @@ export function MeetingPanel({
           )}
         >
           <p className="relay-dialog-intro">{m.importModalIntro}</p>
+          <div className={`meeting-import-dropzone ${draggingImport ? 'dragging' : ''}`}>
+            <div className="meeting-import-dropzone-copy">
+              <strong>{importFile ? importFile.name : m.importFilePrompt}</strong>
+              <span className="muted small" role="status" aria-live="polite">
+                {importFile
+                  ? importEditedSegments !== null
+                    ? m.importFileEdited(importEditedSegments)
+                    : m.importFileLoaded(importFile.segments, formatBytes(importFile.size))
+                  : m.importFileHint(importLimitLabel)}
+              </span>
+            </div>
+            <div className="meeting-import-dropzone-actions">
+              <input
+                ref={importFileInputRef}
+                type="file"
+                accept={MEETING_IMPORT_ACCEPT}
+                className="visually-hidden"
+                tabIndex={-1}
+                aria-hidden="true"
+                disabled={busy}
+                onChange={(e) => {
+                  void handleImportFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              <button type="button" className="ghost small-button" disabled={busy} onClick={() => importFileInputRef.current?.click()}>
+                {importFile ? m.importReplaceFile : m.importChooseFile}
+              </button>
+              {importFile && (
+                <button type="button" className="ghost small-button" disabled={busy} onClick={clearImportFile}>
+                  {m.importClearFile}
+                </button>
+              )}
+            </div>
+          </div>
+          {importError && (
+            <div className="meeting-box error" role="alert">
+              {importError}
+            </div>
+          )}
           <textarea
             rows={8}
             value={importText}
+            aria-label={m.importTextareaLabel}
             placeholder={m.importPlaceholder}
-            onChange={(e) => setImportText(e.target.value)}
+            disabled={busy}
+            onChange={(e) => {
+              setImportText(e.target.value);
+              setImportError('');
+              if (!e.target.value.trim()) setImportFile(null);
+            }}
             data-autofocus
           />
         </DialogShell>

@@ -157,6 +157,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="../../eval/">Evals</a>
               <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
@@ -200,6 +201,10 @@
             <li><a href="../install/">Install</a></li>
             <li><a href="../agents/">Add members</a></li>
             <li><a href="../first-chat/">Your first chat</a></li>
+          </ul>
+          <p class="doc-nav-title">AI collaboration</p>
+          <ul>
+            <li><a href="../ai-collaboration/">Mindset and habits</a></li>
           </ul>
           <p class="doc-nav-title">Work with your team</p>
           <ul>
@@ -371,6 +376,7 @@
                       <li><a href="#background-jobs">Background jobs</a></li>
                       <li><a href="#interactive-replies">Interactive replies</a></li>
                       <li><a href="#token-cost-optimization">Token cost optimization</a></li>
+                      <li><a href="#action-guard">Action guard</a></li>
                       <li><a href="#hooks">Hooks</a></li>
                       <li><a href="#default-team-checks">Default team checks</a></li>
                     </ol>
@@ -821,7 +827,7 @@
             <h2 id="library-title">Tool library</h2>
             <p>At its top, choose <b>Open member settings</b> to select a member and manage <a href="#own-setup">the tools it loads itself</a>.</p>
             <p>
-              <b>Settings → Tools → Tool library</b> opens with eight collapsed rows. Use <b>MCP servers</b>, <b>Skills</b> or <b>Memory</b> to add something to the members’ own setup, <a href="#background-jobs"><b>Background jobs</b></a> to let members hand long commands to run in the background, <a href="#interactive-replies"><b>Interactive replies</b></a> to let members answer with interactive cards and visual canvases, and <a href="#token-cost-optimization"><b>Token cost optimization</b></a> to cut repeated input tokens automatically (all three on by default). Use <b>Hooks</b> and <b>Default team checks</b> for rules that new chats and automations start with. Changes reach a member at its next turn.
+              <b>Settings → Tools → Tool library</b> opens with nine collapsed rows. Use <b>MCP servers</b>, <b>Skills</b> or <b>Memory</b> to add something to the members’ own setup, <a href="#background-jobs"><b>Background jobs</b></a> to let members hand long commands to run in the background, <a href="#interactive-replies"><b>Interactive replies</b></a> to let members answer with interactive cards and visual canvases, <a href="#token-cost-optimization"><b>Token cost optimization</b></a> to cut repeated input tokens automatically (all three on by default), and <a href="#action-guard"><b>Action guard</b></a> to require explicit confirmation for high-risk tools and commands. Use <b>Hooks</b> and <b>Default team checks</b> for rules that new chats and automations start with. Changes reach a member at its next turn.
             </p>
             <p><a href="../../assets/media/docs/tools-library-desktop-en.webp">Tool library on desktop</a> · <a href="../../assets/media/docs/tools-library-phone-en.webp">Tool library on a phone</a></p>
           </section>
@@ -847,7 +853,7 @@
           <section id="memory" aria-labelledby="memory-title">
             <h2 id="memory-title">Memory</h2>
             <p>Notes every member gets in every conversation, such as your preferences and your project's conventions: for
-                <b>All members</b>, or in each program's own tab—including any connected <a href="../agents/#custom-acp">custom ACP harnesses</a>—only for the members on it.</p>
+                <b>All members</b>, or under each program's own entry—including any connected <a href="../agents/#custom-acp">custom ACP harnesses</a>—only for the members on it.</p>
           </section>
 
           <section id="background-jobs" aria-labelledby="background-jobs-title">
@@ -985,6 +991,32 @@
                 across many subsequent LLM calls (10–44% fewer cumulative tool-output characters with prompt-cache prefixes
                 preserved). Single-turn chat, first-time reads of unique files, or PDF/image-heavy conversations have little
                 redundant text output to compact, though <code>workspace_index</code> and on-demand tool loading still apply.
+              </li>
+            </ul>
+          </section>
+
+          <section id="action-guard" aria-labelledby="action-guard-title">
+            <h2 id="action-guard-title">Action guard</h2>
+            <p>
+              Open <b>Settings → Tools → Tool library → Action guard</b> to set universal safety rules using wildcard patterns
+              (for example <code>*refund*</code>, <code>*deploy*</code>, <code>*mail*send*</code>, or <code>*browser_click*</code>).
+              Rules only ever tighten safety—they can never weaken a tool’s default tier:
+            </p>
+            <ul>
+              <li>
+                <b>Overrides Approve for me and Always allow</b>: under Edit mode, any tool or command matching an enabled
+                <b>Always ask me</b> rule pauses for your explicit confirmation even when <b>Approve for me</b> is enabled or a
+                saved <b>Always allow</b> rule exists in that conversation.
+              </li>
+              <li>
+                <b>Covers built-in Harness Relay tools even under Full access</b>: matching Harness Relay Gateway tools (browser,
+                mail, calendar, Drive, etc.) still pause for confirmation in Full access. Native CLI shell commands and
+                third-party MCP servers skip Harness Relay’s approval flow in Full access, so use Edit + Approve for me for
+                high-stakes work.
+              </li>
+              <li>
+                <b>Activity audit log</b>: expand <b>Recent activity log</b> to inspect guard changes, blocked auto-approvals,
+                outbox decisions, and inbound channel events, or copy them as JSON.
               </li>
             </ul>
           </section>
@@ -1192,7 +1224,7 @@
           <section id="runtime-limits" aria-labelledby="runtime-limits-title">
             <h2 id="runtime-limits-title">Runtime limits</h2>
             <p>
-              Open <b>Settings → Advanced → Runtime limits</b> to customize the limits that shape team size, turn timeouts, automatic check fixes, accounts per CLI, background jobs, how a turn whose model fails is tried again or moved and a conversation Harness Relay stopping cut off carries on, and how an automation's failed event is sent again and when it reminds you of its question. The limits come in four groups, folded like the tool library's rows (<b>Teams &amp; turns</b>, <b>Failures &amp; restarts</b>, <b>Automations</b>, <b>Background jobs</b>): click one to open it, or search Settings for a limit's name or variable to open its group. Saved values take effect immediately without restarting the server and override any startup environment variables. Each row shows whether its active value comes from <b>Custom</b> (Settings), <b>From env</b> (startup environment), or <b>Default</b>, and lets you reset a single value or reset all back to the environment or built-in defaults.
+              Open <b>Settings → Advanced → Runtime limits</b> to customize the limits that shape team size, turn timeouts, automatic check fixes, accounts per CLI, background jobs, how a turn whose model fails is tried again or moved and a conversation Harness Relay stopping cut off carries on, and how an automation's failed event is sent again and when it reminds you of its question. The limits come in five groups, folded like the tool library's rows (<b>Teams &amp; turns</b>, <b>Projects</b>, <b>Failures &amp; restarts</b>, <b>Automations</b>, <b>Background jobs</b>): click one to open it, or search Settings for a limit's name or variable to open its group. Changes save and take effect immediately without restarting the server and override any startup environment variables. Each row shows whether its active value comes from <b>Custom</b> (Settings), <b>From env</b> (startup environment), or <b>Default</b>, and lets you reset a single value or reset all back to the environment or built-in defaults.
             </p>
             <table class="doc-table">
               <thead>

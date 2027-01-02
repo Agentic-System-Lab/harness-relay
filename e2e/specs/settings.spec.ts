@@ -100,6 +100,7 @@ test('each row of Apps and tools has an address of its own, which opens it in it
     jobs: 'Background jobs',
     ui: 'Interactive replies',
     cost: 'Token cost optimization',
+    guard: 'Action guard',
     hooks: 'Hooks',
     checks: 'Default team checks',
   };
@@ -207,12 +208,13 @@ test.describe('first ready member becomes lead automatically', () => {
     const lead = page.locator('#settings-lead');
     await expect(lead).toBeVisible();
     const adopted = (['opencode', 'goose'] as const).find((p) => belowFull(p));
+    const leadSelect = lead.getByRole('combobox', { name: 'Lead member' });
     if (adopted) {
-      await expect(lead.getByRole('radio', { name: adopted === 'opencode' ? 'OpenCode' : 'Goose', exact: true })).toBeChecked();
+      await expect(leadSelect).toHaveValue(adopted);
       await expect(lead.locator('.warn-line')).toHaveCount(0);
     } else {
       // None adopted: the lead member stays the default, Claude Code, which is not installed here, and the card says so.
-      await expect(lead.getByRole('radio', { name: 'Anthropic Claude Code', exact: true })).toBeChecked();
+      await expect(leadSelect).toHaveValue('claude');
       await expect(lead.locator('.warn-line')).toBeVisible();
     }
     expect((await relay.api<{ lead: { provider: string } }>('/api/settings')).lead.provider).toBe(adopted ?? 'claude');
@@ -820,7 +822,7 @@ test.describe('settings', () => {
       await expect(note).toHaveCount(0);
 
       const lead = page.locator('#settings-lead');
-      await lead.getByRole('radio', { name: 'Cline', exact: true }).click();
+      await lead.getByRole('combobox', { name: 'Lead member' }).selectOption('cline');
       await expect(lead.locator('.model-picker-note')).toBeVisible();
       await expect(lead.locator('.model-picker-note')).toContainText("Cline does not use this endpoint's context window");
 
@@ -875,8 +877,8 @@ test.describe('settings', () => {
   test('another CLI can be the lead agent', async ({ page, relay }) => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const lead = page.locator('#settings-lead');
-    await lead.getByRole('radio', { name: 'OpenAI Codex' }).click();
-    await lead.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(lead.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+    await lead.getByRole('combobox', { name: 'Lead member' }).selectOption('codex');
     await expect(lead.locator('.saved-note')).toHaveText('Saved');
     await page.getByRole('button', { name: 'New chat' }).first().click();
     await expect(page.getByText(/OpenAI Codex will choose a team/)).toBeVisible();
@@ -897,7 +899,16 @@ test('missing GitHub CLI and browser install in their rows and refresh after com
     route.fulfill({ json: { status: states.github === 'ready' ? 'signed-out' : 'missing' } }),
   );
   await page.route('**/api/tools', async (route) => {
-    const response = await route.fetch();
+    // Retry transient keep-alive resets on Windows when route.fetch() hits an idle socket closing during reload.
+    let response;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        response = await route.fetch();
+        break;
+      } catch (err) {
+        if (attempt >= 3 || !/ECONNRESET|ECONNREFUSED|socket hang up/.test(String(err))) throw err;
+      }
+    }
     const tools = await response.json();
     await route.fulfill({ json: { ...tools, browser: states.browser === 'ready' ? { using: '/installed/browser' } : {} } });
   });
@@ -925,27 +936,31 @@ test('missing GitHub CLI and browser install in their rows and refresh after com
       });
     });
   }
-  await page.goto(relay.base + '/#/settings/apps');
-  for (const name of ['github', 'browser'] as const) {
-    const row = page.getByRole('listitem', { name: name === 'github' ? 'GitHub' : 'Browser', exact: true });
-    const summary = row.locator('.app-options > summary');
-    await summary.click();
-    expect(clicks[name]).toBe(0);
-    await row.getByRole('button', { name: name === 'github' ? 'Install GitHub CLI' : 'Install a browser', exact: true }).click();
-    await expect(row.getByRole('status')).toContainText('Installing');
-    await page.reload();
-    await summary.click();
-    await expect(row.getByRole('status')).toContainText('Installing');
-    if (name === 'github') {
-      states[name] = 'failed';
-      await expect(row.getByRole('alert')).toHaveText('Download interrupted');
-      await row.getByRole('button', { name: 'Retry installation' }).click();
+  try {
+    await page.goto(relay.base + '/#/settings/apps');
+    for (const name of ['github', 'browser'] as const) {
+      const row = page.getByRole('listitem', { name: name === 'github' ? 'GitHub' : 'Browser', exact: true });
+      const summary = row.locator('.app-options > summary');
+      await summary.click();
+      expect(clicks[name]).toBe(0);
+      await row.getByRole('button', { name: name === 'github' ? 'Install GitHub CLI' : 'Install a browser', exact: true }).click();
       await expect(row.getByRole('status')).toContainText('Installing');
+      await page.reload();
+      await summary.click();
+      await expect(row.getByRole('status')).toContainText('Installing');
+      if (name === 'github') {
+        states[name] = 'failed';
+        await expect(row.getByRole('alert')).toHaveText('Download interrupted');
+        await row.getByRole('button', { name: 'Retry installation' }).click();
+        await expect(row.getByRole('status')).toContainText('Installing');
+      }
+      states[name] = 'ready';
+      if (name === 'github') await expect(row.getByRole('button', { name: 'Sign in to GitHub' })).toBeVisible();
+      else await expect(row.getByRole('textbox', { name: 'Browser to start' })).toHaveAttribute('placeholder', '/installed/browser');
+      expect(clicks[name]).toBe(name === 'github' ? 2 : 1);
     }
-    states[name] = 'ready';
-    if (name === 'github') await expect(row.getByRole('button', { name: 'Sign in to GitHub' })).toBeVisible();
-    else await expect(row.getByRole('textbox', { name: 'Browser to start' })).toHaveAttribute('placeholder', '/installed/browser');
-    expect(clicks[name]).toBe(name === 'github' ? 2 : 1);
+  } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   }
 });
 

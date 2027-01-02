@@ -74,12 +74,14 @@ import {
   recommendedToolById,
   validateSkillFormat,
 } from '../shared/recommendedTools';
+import { distilledSkillMatchesCwds, distilledSkillOnDemandOnActivate } from '../shared/experience';
 import type { McpServerSpec } from './agents/types';
 import type { Database } from './db';
 import { HttpError } from './errors';
 import { BREW_DIRS, findOnPath } from './executable';
 import { isGatewaySandboxedMcp } from './gateway';
 import { t } from './i18n';
+import { normalizeMemoryCwds, normalizeMemoryPath } from './memoryScope';
 import { canonicalResource } from './oauth/mcp';
 import { probeRecommendedCli, type RecommendedCliProbe } from './recommendedCliInstall';
 import { RECOMMENDED_SCRIPT_CONTENTS } from './recommendedScripts';
@@ -184,7 +186,7 @@ type StoredMemory = Record<BuiltinMemoryScope, string> & Partial<Record<CustomAc
 interface Stored {
   obsidianVaults?: ObsidianVault[];
   mcpServers: StoredServer[];
-  skills: { path: string; providers: Provider[]; onDemand?: boolean }[];
+  skills: { path: string; providers: Provider[]; onDemand?: boolean; cwd?: string; distilledId?: string }[];
   memory: StoredMemory;
   /** Harness Relay's own tool groups, by the CLIs whose agents get each (`browser` defaults to all members until changed; others start empty). */
   relayTools?: Partial<Record<RelayToolGroup, Provider[]>>;
@@ -422,6 +424,8 @@ export class ToolLibrary {
               path: s.path,
               providers,
               ...(s.onDemand === true && !providers.length ? { onDemand: true } : {}),
+              ...(typeof s.cwd === 'string' && s.cwd ? { cwd: s.cwd } : {}),
+              ...(typeof s.distilledId === 'string' && s.distilledId ? { distilledId: s.distilledId } : {}),
             };
           }),
           memory,
@@ -634,7 +638,7 @@ export class ToolLibrary {
             : {}),
         };
       }),
-      skills: this.skills().map(({ dir, providers: rawProviders, onDemand, name, description, problem }) => {
+      skills: this.skills().map(({ dir, providers: rawProviders, onDemand, cwd, distilledId, name, description, problem }) => {
         const providers = this.filterProviders(rawProviders);
         return {
           path: dir,
@@ -642,6 +646,8 @@ export class ToolLibrary {
           description,
           providers,
           ...(onDemand && !providers.length ? { onDemand: true } : {}),
+          ...(cwd ? { cwd } : {}),
+          ...(distilledId ? { distilledId } : {}),
           ...(problem ? { problem } : {}),
         };
       }),
@@ -986,17 +992,24 @@ export class ToolLibrary {
       }
     }
     if (u.skills) {
-      const known = new Set(this.data.skills.map((s) => s.path));
-      const next: { path: string; providers: Provider[]; onDemand?: boolean }[] = [];
+      const existingByPath = new Map(this.data.skills.map((s) => [s.path, s]));
+      const next: { path: string; providers: Provider[]; onDemand?: boolean; cwd?: string; distilledId?: string }[] = [];
       const seen = new Set<string>();
       for (const s of u.skills) {
-        const paths = known.has(s.path) ? [s.path] : findSkills(s.path);
+        const paths = existingByPath.has(s.path) ? [s.path] : findSkills(s.path);
         if (!paths.length) throw new HttpError(400, t().noSkillsIn(s.path));
         const providers = s.providers !== undefined ? this.filterProviders(s.providers) : this.knownProviders();
         for (const path of paths) {
           if (seen.has(path)) continue;
           seen.add(path);
-          next.push({ path, providers, ...(s.onDemand === true && !providers.length ? { onDemand: true } : {}) });
+          const prev = existingByPath.get(path);
+          next.push({
+            path,
+            providers,
+            ...(s.onDemand === true && !providers.length ? { onDemand: true } : {}),
+            ...(prev?.cwd ? { cwd: prev.cwd } : {}),
+            ...(prev?.distilledId ? { distilledId: prev.distilledId } : {}),
+          });
         }
       }
       if (next.length > TOOL_LIMITS.maxSkills) throw new HttpError(400, t().tooManySkills(TOOL_LIMITS.maxSkills));
@@ -1073,9 +1086,9 @@ export class ToolLibrary {
   }
 
   /** The skills as they are on disk now, in list order; later ones with a name taken are marked. */
-  private skills(): (SkillInfo & { providers: Provider[]; onDemand?: boolean; problem?: string })[] {
+  private skills(): (SkillInfo & { providers: Provider[]; onDemand?: boolean; cwd?: string; distilledId?: string; problem?: string })[] {
     const names = new Set<string>();
-    return this.data.skills.map(({ path, providers, onDemand }) => {
+    return this.data.skills.map(({ path, providers, onDemand, cwd, distilledId }) => {
       const skill = readSkill(path);
       const name = skill?.name ?? basename(path);
       let problem: string | undefined;
@@ -1089,9 +1102,49 @@ export class ToolLibrary {
         file: join(path, SKILL_FILE),
         providers,
         ...(onDemand && !providers.length ? { onDemand: true } : {}),
+        ...(cwd ? { cwd } : {}),
+        ...(distilledId ? { distilledId } : {}),
         problem,
       };
     });
+  }
+
+  /**
+   * Registers (or updates scope metadata for) a distilled skill in the Tool Library.
+   * Newly activated distilled skills ALWAYS register in `on-demand` mode (`providers: []`, `onDemand: true`)
+   * so they never pollute always-on agent briefings (Bend: `distilled_skill_on_demand_on_activate`).
+   */
+  registerDistilledSkill(opts: { path: string; cwd?: string; distilledId: string }): void {
+    const forceOnDemand = distilledSkillOnDemandOnActivate(true);
+    const existing = this.data.skills.find((s) => s.path === opts.path || s.distilledId === opts.distilledId);
+    if (existing) {
+      existing.path = opts.path;
+      existing.distilledId = opts.distilledId;
+      if (opts.cwd) existing.cwd = opts.cwd;
+      else delete existing.cwd;
+      if (!existing.providers.length) existing.onDemand = forceOnDemand;
+    } else {
+      if (this.data.skills.length >= TOOL_LIMITS.maxSkills) {
+        throw new HttpError(400, t().tooManySkills(TOOL_LIMITS.maxSkills));
+      }
+      this.data.skills.push({
+        path: opts.path,
+        providers: [],
+        onDemand: forceOnDemand,
+        ...(opts.cwd ? { cwd: opts.cwd } : {}),
+        distilledId: opts.distilledId,
+      });
+    }
+    this.save();
+  }
+
+  /** Removes a distilled skill from the Tool Library by folder path or distilledId. */
+  unregisterDistilledSkill(pathOrId: string): boolean {
+    const before = this.data.skills.length;
+    this.data.skills = this.data.skills.filter((s) => s.path !== pathOrId && s.distilledId !== pathOrId);
+    if (this.data.skills.length === before) return false;
+    this.save();
+    return true;
   }
 
   /** Tries again to read values the credential store would not give at startup (it may be unlocked now). */
@@ -1112,10 +1165,13 @@ export class ToolLibrary {
   /**
    * The library items `agent` gets, with the MCP servers' secret values. A server whose values
    * cannot be read is left out: started without its token it would only fail.
+   * When `convCwds` is provided, project-scoped distilled skills whose `cwd` does not match any
+   * conversation folder are excluded (Bend: `distilled_scope_matches`).
    */
-  forAgent(agent: Pick<AgentConfig, 'tools' | 'provider'>): AgentTools {
+  forAgent(agent: Pick<AgentConfig, 'tools' | 'provider'>, convCwds?: readonly string[]): AgentTools {
     this.readAgain();
     const configuredIds = this.configuredCustomIds();
+    const normConvCwds = convCwds ? normalizeMemoryCwds(convCwds) : undefined;
     const on = (key: string, providers: Provider[]) => agentHasTool(agent, key, this.filterProviders(providers).includes(agent.provider));
     const given = this.data.mcpServers.filter(
       (s) => canHandCatalogMcpToAgent(Boolean(s.app), Boolean(s.oauth), this.unreadable.has(s.id)) && on(toolKey('mcp', s.id), s.providers),
@@ -1134,7 +1190,13 @@ export class ToolLibrary {
       };
     });
     const skills = this.skills()
-      .filter((s) => !s.problem && on(toolKey('skill', s.dir), s.providers))
+      .filter((s) => {
+        if (s.problem || !on(toolKey('skill', s.dir), s.providers)) return false;
+        if (s.cwd && normConvCwds !== undefined) {
+          return distilledSkillMatchesCwds('project', normalizeMemoryPath(s.cwd), normConvCwds);
+        }
+        return true;
+      })
       .map(({ name, description, dir, file }) => ({ name, description, dir, file }));
     const scopes: MemoryScope[] = customAcpToolProviderAllowed(agent.provider, configuredIds) ? ['all', agent.provider] : ['all'];
     const memory = scopes

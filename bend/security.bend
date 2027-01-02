@@ -1031,6 +1031,161 @@ def policy_handoff_apply_action(
     case _ _ _ _ _ _ _ _:
       HandoffRefuse{}
 
+# Remote app preview domain resolution (`resolvePreviewDomain()`, src/shared/previewDomain.ts).
+# A valid saved override in Settings → Advanced wins over startup `RELAY_PREVIEW_DOMAIN`;
+# invalid stored or env values fail closed.
+type PreviewDomainSource is Data:
+  SavedDomain{}
+  EnvDomain{}
+  UnsetDomain{}
+
+def preview_domain_resolve(saved_valid: Bool, env_valid: Bool) -> PreviewDomainSource:
+  match saved_valid env_valid:
+    case True{} _:
+      SavedDomain{}
+    case False{} True{}:
+      EnvDomain{}
+    case False{} False{}:
+      UnsetDomain{}
+
+# Remote app preview access & same-site isolation gate (`remotePreviewFailureReason()`,
+# src/shared/previewDomain.ts; `previewAddress()`, src/server/previewTarget.ts).
+# Local loopback browsers always use `p-….localhost`; remote browsers require HTTPS and a
+# valid dedicated preview domain that does not share a site (eTLD+1) with the chat host.
+type RemotePreviewDecision is Data:
+  PreviewAllowLocal{}
+  PreviewAllowRemote{}
+  PreviewDenyNotHttps{}
+  PreviewDenyMissingDomain{}
+  PreviewDenySameSite{}
+
+def remote_preview_gate(
+  is_local: Bool,
+  is_https: Bool,
+  domain_valid: Bool,
+  shares_site: Bool
+) -> RemotePreviewDecision:
+  match is_local is_https domain_valid shares_site:
+    case True{} _ _ _:
+      PreviewAllowLocal{}
+    case False{} False{} _ _:
+      PreviewDenyNotHttps{}
+    case False{} True{} False{} _:
+      PreviewDenyMissingDomain{}
+    case False{} True{} True{} True{}:
+      PreviewDenySameSite{}
+    case False{} True{} True{} False{}:
+      PreviewAllowRemote{}
+
+# Remote preview domain save validation (`validatePreviewDomain()`, src/shared/previewDomain.ts;
+# `SettingsStore.setPreviewDomain()`, src/server/settings.ts).
+# Rejects invalid DNS syntax, `.localhost`, and any domain sharing a site with a remote parent host.
+def preview_domain_save_allowed(
+  syntax_valid: Bool,
+  is_localhost: Bool,
+  parent_is_local: Bool,
+  shares_site: Bool
+) -> Bool:
+  match syntax_valid is_localhost parent_is_local shares_site:
+    case True{} False{} True{} _:
+      True{}
+    case True{} False{} False{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# CSP `frame-src` remote preview domain guard (`previewFramePolicy()`, src/server/ports.ts).
+# Only syntactically valid non-localhost DNS domains may be interpolated into `frame-src`.
+def csp_includes_preview_domain(syntax_valid: Bool, is_localhost: Bool) -> Bool:
+  match syntax_valid is_localhost:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# Built-in preview-only HTTPS listener bind gate (`previewTlsBindAllowed()`, src/shared/previewDomain.ts;
+# `PreviewTlsManager.startListener()`, src/server/previewTls.ts).
+# Binds ONLY to a validated private Tailscale CGNAT IPv4 (`100.64.0.0/10`) on an unprivileged port
+# (`1024..65535`) — never `0.0.0.0`, never a public IP, and never a privileged port.
+def preview_tls_bind_allowed(is_tailscale_ipv4: Bool, port_unprivileged: Bool) -> Bool:
+  match is_tailscale_ipv4 port_unprivileged:
+    case True{} True{}:
+      True{}
+    case _ _:
+      False{}
+
+# Built-in preview-only HTTPS listener request gate (`previewTlsRequestAllowed()`, src/server/previewTls.ts).
+# Always rejects `*.localhost`; serves ONLY active managed remote preview hostnames or a valid active
+# one-time health probe whose `Host` matches `expectedHost`; never `/api/*`, `*.localhost`, or chat UI.
+def preview_tls_request_allowed(
+  is_remote_preview_host: Bool,
+  is_localhost_host: Bool,
+  is_valid_probe: Bool,
+  probe_host_matches: Bool
+) -> Bool:
+  match is_remote_preview_host is_localhost_host is_valid_probe probe_host_matches:
+    case _ True{} _ _:
+      False{}
+    case True{} False{} _ _:
+      True{}
+    case False{} False{} True{} True{}:
+      True{}
+    case False{} False{} _ _:
+      False{}
+
+# CSP `frame-src` non-443 HTTPS port suffix guard (`previewFramePolicy()`, src/server/ports.ts).
+# Emits `:<port>` only when the preview domain is valid non-localhost and `port` is a valid non-443 port.
+def csp_preview_port_suffix(
+  syntax_valid: Bool,
+  is_localhost: Bool,
+  port_unprivileged: Bool,
+  is_default_443: Bool
+) -> Bool:
+  match syntax_valid is_localhost port_unprivileged is_default_443:
+    case True{} False{} True{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Unborn nested git repository pre-skip guard (`isClearlyUnbornRepo()`, src/server/workspace.ts).
+# Pre-skips a nested folder during `git add` recovery ONLY when `dir` and `.git` are real directories
+# (not symlinks or `.git` files), `HEAD` is a regular file with a symbolic `ref:` pointing to a safe
+# `refs/...` path (walking intermediate segments without following symlinks), and neither the loose
+# ref, `packed-refs`, `reftable`, nor `commondir` exists. Conservative so committed or unusual nested
+# repositories are never falsely skipped.
+def unborn_repo_preskip_allowed(
+  dot_git_is_real_dir: Bool,
+  head_is_symbolic_ref: Bool,
+  ref_path_safe: Bool,
+  has_loose_ref: Bool,
+  has_packed_refs: Bool,
+  has_reftable: Bool,
+  has_commondir: Bool
+) -> Bool:
+  match dot_git_is_real_dir head_is_symbolic_ref ref_path_safe has_loose_ref has_packed_refs has_reftable has_commondir:
+    case True{} True{} True{} False{} False{} False{} False{}:
+      True{}
+    case _ _ _ _ _ _ _:
+      False{}
+
+# Bounded retry gate for excluding unborn nested git repositories during `stageOnce()`
+# (`shouldRetryUnbornStage()`, src/server/workspace.ts).
+# Retries ONLY when `git add` failed, attempts remain below `MAX_UNBORN_RETRIES`, stderr reported an
+# unborn nested repo, and at least one new path was added to the exclude list (strict progress & cap).
+def unborn_stage_retry_allowed(
+  exit_code_zero: Bool,
+  below_max_retries: Bool,
+  has_reported_unborn: Bool,
+  found_new: Bool
+) -> Bool:
+  match exit_code_zero below_max_retries has_reported_unborn found_new:
+    case False{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+
+
 
 
 

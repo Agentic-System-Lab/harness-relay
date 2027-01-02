@@ -288,6 +288,33 @@ def meeting_summary_keeps_opening(shape: SummaryPromptShape) -> Bool:
     case SumPrompt{keeps, _, _}:
       keeps
 
+# Transcript file upload validation (`src/shared/meeting.ts`): accepts only supported text
+# transcript types within the byte limit, non-binary, and with at least one parsed segment.
+type TranscriptUploadOutcome is Data:
+  UploadOk{}
+  UploadUnsupportedType{}
+  UploadTooLarge{}
+  UploadBinary{}
+  UploadEmpty{}
+
+def transcript_upload_gate(
+  type_ok: Bool,
+  within_size_limit: Bool,
+  is_binary: Bool,
+  has_segments: Bool
+) -> TranscriptUploadOutcome:
+  match type_ok within_size_limit is_binary has_segments:
+    case False{} _ _ _:
+      UploadUnsupportedType{}
+    case True{} False{} _ _:
+      UploadTooLarge{}
+    case True{} True{} True{} _:
+      UploadBinary{}
+    case True{} True{} False{} False{}:
+      UploadEmpty{}
+    case True{} True{} False{} True{}:
+      UploadOk{}
+
 # Voice input (`src/server/voice.ts`): local vs. cloud readiness and OpenAI-compatible API routing.
 type VoiceMode is Data:
   VoiceLocal{}
@@ -527,6 +554,7 @@ type LeadRun is Data:
   LeadDataDraft{}
   LeadProjectDraft{}
   LeadSuggest{}
+  LeadDistill{}
   LeadDoctor{}
 
 def lead_run_forced_all_off(run: LeadRun) -> Bool:
@@ -536,6 +564,8 @@ def lead_run_forced_all_off(run: LeadRun) -> Bool:
     case LeadProjectDraft{}:
       True{}
     case LeadSuggest{}:
+      True{}
+    case LeadDistill{}:
       True{}
     case _:
       False{}
@@ -1454,10 +1484,134 @@ def workspace_ask_button_status(
     case False{} WAskUnreadNone{}:
       WAskBtnIdle{}
 
+# Mirrors `workspaceAskGuideComplete()` in `src/shared/workspaceAsk.ts`:
+# the built-in Ask-the-Lead feature guide is complete iff every Settings card, Common app,
+# Tool library item, action target, and project section is covered AND every referenced route
+# passes server allowlist validation.
+def workspace_ask_guide_complete(
+  cards_ok: Bool,
+  apps_ok: Bool,
+  library_ok: Bool,
+  actions_ok: Bool,
+  sections_ok: Bool,
+  refs_valid: Bool
+) -> Bool:
+  match cards_ok apps_ok library_ok actions_ok sections_ok refs_valid:
+    case True{} True{} True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
 
+# Multi-thread global Ask-the-Lead state machine (mirrors `src/shared/workspaceAsk.ts`):
+# supports multiple independent persisted Q&A threads, per-thread follow-up/edit/delete,
+# opening target priority, post-delete selection, cross-thread delta isolation, monotonic merge,
+# and history-pill unread dots.
 
+type WorkspaceAskOpenTarget is Data:
+  WAskOpenStreaming{}
+  WAskOpenLatest{}
+  WAskOpenNew{}
 
+type WorkspaceAskAfterDelete is Data:
+  WAskAfterDeleteNext{}
+  WAskAfterDeleteNew{}
 
+type WorkspaceAskMsgStatus is Data:
+  WAskMsgStreaming{}
+  WAskMsgDone{}
+  WAskMsgError{}
+  WAskMsgAborted{}
+
+type WorkspaceAskMergeChoice is Data:
+  WAskMergeKeepPrev{}
+  WAskMergeTakeNext{}
+  WAskMergeKeepPrevText{}
+
+def workspace_ask_follow_up_allowed(
+  thread_exists: Bool,
+  is_streaming: Bool,
+  lead_paused: Bool,
+  closing: Bool
+) -> Bool:
+  match thread_exists is_streaming lead_paused closing:
+    case True{} False{} False{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+def workspace_ask_edit_allowed(
+  thread_exists: Bool,
+  target_is_user: Bool,
+  is_streaming: Bool,
+  lead_paused: Bool,
+  closing: Bool,
+  has_content: Bool
+) -> Bool:
+  match thread_exists target_is_user is_streaming lead_paused closing has_content:
+    case True{} True{} False{} False{} False{} True{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
+def workspace_ask_delete_allowed(exists: Bool, closing: Bool) -> Bool:
+  match exists closing:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+def workspace_ask_open_target(has_streaming: Bool, has_history: Bool) -> WorkspaceAskOpenTarget:
+  match has_streaming has_history:
+    case True{} _:
+      WAskOpenStreaming{}
+    case False{} True{}:
+      WAskOpenLatest{}
+    case False{} False{}:
+      WAskOpenNew{}
+
+def workspace_ask_after_delete(has_remaining: Bool) -> WorkspaceAskAfterDelete:
+  match has_remaining:
+    case True{}:
+      WAskAfterDeleteNext{}
+    case False{}:
+      WAskAfterDeleteNew{}
+
+def workspace_ask_apply_delta(
+  status: WorkspaceAskMsgStatus,
+  thread_matches: Bool,
+  id_matches: Bool
+) -> Bool:
+  match status thread_matches id_matches:
+    case WAskMsgStreaming{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+def workspace_ask_merge_message(
+  prev_status: WorkspaceAskMsgStatus,
+  next_status: WorkspaceAskMsgStatus,
+  prev_text_longer: Bool
+) -> WorkspaceAskMergeChoice:
+  match prev_status next_status prev_text_longer:
+    case WAskMsgStreaming{} WAskMsgStreaming{} True{}:
+      WAskMergeKeepPrevText{}
+    case WAskMsgStreaming{} _ _:
+      WAskMergeTakeNext{}
+    case _ WAskMsgStreaming{} _:
+      WAskMergeKeepPrev{}
+    case _ _ _:
+      WAskMergeTakeNext{}
+
+def workspace_ask_pill_unread(
+  has_terminal: Bool,
+  updated_after_seen: Bool,
+  viewing_now: Bool
+) -> Bool:
+  match has_terminal updated_after_seen viewing_now:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
 
 # --- RFC-001 (M2), RFC-003 (B7), and P1 B1 (Project Ledger) formal models ---
 
@@ -2484,4 +2638,50 @@ def hosted_codex_effective_status(
       HostedDisabled{}
     case HostedUnknown{} _ _:
       HostedUnknown{}
+
+# Cloud AI member login method ordering (`orderLoginMethods()`, `loginMethodSpecs()`, and
+# `LOGIN_METHODS` in `src/server/providers.ts`):
+# - Whenever a cloud agent offers both browser sign-in and device-code sign-in (OpenAI Codex,
+#   xAI Grok), browser sign-in is always the first option (index 0, default) and device-code
+#   sign-in is always the second option (index 1).
+# - Cloud agents that offer only device-code sign-in (GitHub Copilot, Meta Muse Code), only
+#   browser sign-in, or neither (Anthropic Claude Code, Google Antigravity) keep their own
+#   methods unchanged without inventing options.
+# - Open-source agents and custom ACP harnesses expose no sign-in methods.
+type LoginFlow is Data:
+  LoginNone{}
+  LoginBrowser{}
+  LoginDevice{}
+  LoginOther{}
+
+type LoginOrder is Data:
+  LoginOrderPair{
+    first: LoginFlow,
+    second: LoginFlow
+  }
+
+def login_method_order(
+  is_cloud: Bool,
+  has_browser: Bool,
+  has_device: Bool,
+  raw_first: LoginFlow,
+  raw_second: LoginFlow
+) -> LoginOrder:
+  match is_cloud has_browser has_device:
+    case False{} _ _:
+      LoginOrderPair{LoginNone{}, LoginNone{}}
+    case True{} True{} True{}:
+      LoginOrderPair{LoginBrowser{}, LoginDevice{}}
+    case True{} _ _:
+      LoginOrderPair{raw_first, raw_second}
+
+def login_order_first(o: LoginOrder) -> LoginFlow:
+  match o:
+    case LoginOrderPair{f, _}:
+      f
+
+def login_order_second(o: LoginOrder) -> LoginFlow:
+  match o:
+    case LoginOrderPair{_, s}:
+      s
 

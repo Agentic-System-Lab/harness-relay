@@ -123,7 +123,7 @@ describe('client routes', () => {
       'browser',
       'computer',
     ]);
-    expect(LIBRARY_ITEMS).toEqual(['mcp', 'skills', 'memory', 'jobs', 'ui', 'cost', 'hooks', 'checks']);
+    expect(LIBRARY_ITEMS).toEqual(['mcp', 'skills', 'memory', 'jobs', 'ui', 'cost', 'guard', 'hooks', 'checks']);
     expect(itemHref('computer')).toBe('#/settings/apps/computer');
     expect(itemHref('mcp')).toBe('#/settings/tools/mcp');
     expect(itemHref('jobs')).toBe('#/settings/tools/jobs');
@@ -190,7 +190,9 @@ describe('client routes', () => {
         'sandboxes',
         'limits',
         'handoffs',
+        'channels',
         'sessions',
+        'remote-preview',
         'publish',
         'shares',
         'browsers',

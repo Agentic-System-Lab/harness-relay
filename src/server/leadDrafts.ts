@@ -46,6 +46,7 @@ import { HttpError } from './errors';
 import { ORGANIZER_BRIEFING, ORGANIZE_LIMITS, ORGANIZE_SCHEMA, buildOrganizePrompt, decideOrganize } from './grouping';
 import { TurnHeartbeat } from './heartbeat';
 import { t } from './i18n';
+import { applyLeadPromptOverlay } from './leadProfile';
 import {
   TEMPLATE_BRIEFING,
   TEMPLATE_SCHEMA,
@@ -596,7 +597,7 @@ export class LeadDrafts {
     signal?: AbortSignal,
     onPartialAnswer?: (text: string) => void,
     attachments?: readonly AttachmentPart[],
-    opts: { onNotice?: (text: string) => void; onResetStream?: () => void } = {},
+    opts: { threadId?: string; onNotice?: (text: string) => void; onResetStream?: () => void } = {},
   ): Promise<WorkspaceAskReply> {
     const known = input.knownSecretValues ?? [];
     const ctx = workspaceAskContext(input);
@@ -613,8 +614,9 @@ export class LeadDrafts {
     const images = uploadsAllowed && attachments?.length ? workspaceAskImageInputs([...attachments]) : [];
     let lastStreamed = '';
     const answer = await this.run({
-      key: 'workspace-ask',
+      key: opts.threadId ? `workspace-ask.${opts.threadId}` : 'workspace-ask',
       dataOnly: policy.dataOnly,
+      ephemeralState: true,
       permission: policy.permission,
       freshState: policy.freshState,
       ...(policy.attachesHostFiles ? {} : { cwds: undefined, projectGroup: undefined }),
@@ -625,7 +627,7 @@ export class LeadDrafts {
             ...(images.length ? { images } : {}),
           }
         : {}),
-      prompt: buildWorkspaceAskPrompt(ctx, input.question, history, known, attachments),
+      prompt: buildWorkspaceAskPrompt(ctx, input.question, history, known, attachments, input.coachingStage),
       systemPrompt: policy.attachesUserUploads && uploadsAllowed ? WORKSPACE_ASK_FILES_BRIEFING : WORKSPACE_ASK_BRIEFING,
       outputSchema: WORKSPACE_ASK_SCHEMA,
       signal,
@@ -851,8 +853,11 @@ export class LeadDrafts {
                   ...(readDirs.length ? { readDirs } : {}),
                   ...(effectiveAttachmentsDir ? { attachmentsDir: effectiveAttachmentsDir } : {}),
                   ...(images.length ? { images } : {}),
-                  systemPrompt:
+                  systemPrompt: applyLeadPromptOverlay(
                     hasFiles || (hasUploads && d.filesSystemPrompt) ? (d.filesSystemPrompt ?? PROJECT_FILES_PLAN_BRIEFING) : d.systemPrompt,
+                    leadKind,
+                    { provider: lead.provider, model, effort },
+                  ),
                   ...(useToolless ? { toolless: true } : { outputSchema: d.outputSchema }),
                   cwd: d.cwds?.[0] ?? projectRootDir ?? goal?.cwd ?? own!.cwd,
                   ...(d.cwds && d.cwds.length > 1
