@@ -367,9 +367,11 @@
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
               <p>
-                Never forward <code>/</code> or <code>/api/*</code> through a public tunnel. If you already use
-                <a href="../phone/">Tailscale Serve on port 443</a> for your phone, Tailscale Funnel runs on port
-                <code>8443</code> so your private phone address and public bot routes stay completely separate.
+                Never forward <code>/</code> or <code>/api/*</code> through a public tunnel. Also note that
+                <b>Claude (<code>claude.ai</code> / Claude Duet) only connects on standard port <code>443</code></b>: use
+                <b>Cloudflare Tunnel</b> (Quick Tunnel for instant testing, or a Named Cloudflare Tunnel for a permanent
+                port-443 address) when connecting Claude. Tailscale Funnel on port <code>8443</code> avoids colliding with
+                <a href="../phone/">Tailscale Serve on port 443</a>, but Claude rejects <code>:8443</code>.
               </p>
             </div>
           </div>
@@ -377,9 +379,10 @@
           <h3 id="https-shared">Option A: Built-in shared public HTTPS tunnel</h3>
           <p>
             Fastest option — no config files or separate port setup needed, and zero conflict with Inbound channels. Right above
-            <b>External bots</b> inside the same <b>Settings → Advanced</b> card, pick <b>Auto</b>, <b>Tailscale Funnel</b>
-            (recommended for a stable <code>.ts.net:8443</code> hostname), or <b>Cloudflare Quick Tunnel</b> (great for instant
-            testing), and click <b>Enable public receiver</b>.
+            <b>External bots</b> inside the same <b>Settings → Advanced</b> card, pick <b>Auto</b> or <b>Cloudflare Quick
+            Tunnel</b> (runs on standard port <code>443</code>, works immediately with Claude Duet and all platforms; URL resets
+            on restart), or <b>Tailscale Funnel</b> (stable <code>.ts.net:8443</code> for platforms that allow non-443 ports),
+            and click <b>Enable public receiver</b>.
           </p>
           <figure class="doc-figure">
             <a href="../../assets/media/docs/ext-bots-https-0-shared-en.webp">
@@ -416,9 +419,10 @@
 
           <h3 id="https-cloudflare">Option C: Custom Cloudflare Tunnel</h3>
           <p>
-            Best option when you have your own domain managed by <a href="https://www.cloudflare.com">Cloudflare</a> (for example
-            <code>relay.example.com</code>). Install <code>cloudflared</code>, sign in, create a named tunnel, and route your
-            hostname to it:
+            Best option for a <b>permanent port-443 HTTPS address</b> (works with Claude Duet and every other platform without
+            touching Tailscale Serve on 443). With a domain managed by <a href="https://www.cloudflare.com">Cloudflare</a> (for
+            example <code>relay.example.com</code>), install <code>cloudflared</code>, sign in, create a named tunnel, and route
+            your hostname to it:
           </p>
           <div class="cmd">
             <pre id="cmd-cf-create"><span class="prompt">$ </span>cloudflared tunnel login
@@ -507,7 +511,7 @@ ingress:
           </figure>
           <ol class="doc-steps">
             <li><p>On <code>claude.ai</code>, open <b>Customize → Connectors → + Add → Add custom connector</b> (Claude Duet shares these connectors automatically).</p></li>
-            <li><p>Paste your <b>Remote MCP URL</b> (<code>https://…/mcp/external</code>). Leave authentication on <b>OAuth</b> (Harness Relay supports automatic Dynamic Client Registration — no manual Client ID needed) or use a personal Bearer token, then click <b>Add</b>.</p></li>
+            <li><p>Paste your <b>Remote MCP URL</b> (<code>https://…/mcp/external</code> on standard port <b>443</b> — Claude rejects non-443 ports such as <code>:8443</code>). Leave authentication on <b>OAuth</b> (Harness Relay supports automatic Dynamic Client Registration — no manual Client ID needed) or use a personal Bearer token, then click <b>Add</b>.</p></li>
             <li><p>Complete the <a href="#connect-approve">Harness Relay consent screen</a>, then ask Claude Duet for your attention digest or active projects.</p></li>
           </ol>
 

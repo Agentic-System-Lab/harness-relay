@@ -8368,7 +8368,7 @@ export const zhTW = {
     publicOriginInvalid: '請輸入 https:// 開頭的網域（例如 https://relay.example.com，不要包含路徑或參數）。',
     sharedTunnelActive: (url: string) => `已自動沿用上方共用的公開 HTTPS 通道（${url}），無需額外設定或搶埠。`,
     sharedTunnelInactive:
-      '需要讓雲端 Bot 連進來？直接開啟上方共用的「公開 HTTPS 隔離通道」（建議選 Tailscale Funnel 保留固定 .ts.net:8443 網址），或於下方改填自訂 HTTPS 網域。',
+      '需要讓雲端 Bot 連進來？直接開啟上方共用的「公開 HTTPS 隔離通道」（Cloudflare 走標準 443 埠，適用 Claude Duet 與所有平台；Tailscale Funnel 走 :8443），或於下方填入自訂 443 埠 HTTPS 網域。',
     safetyTitle: '安全與資源隔離',
     safetyNote:
       '外部 Bot 預設採用「替我核准」（沙盒內允許修改檔案並由首席成員預審日常指令）；外部 Bot 永遠無法代為核准指令、送出寄件匣、讀取密鑰或執行固定指令，關鍵確認仍留在 Harness Relay 由你拍板。',

@@ -8598,7 +8598,7 @@ export const en: Messages = {
     publicOriginInvalid: 'Enter an https:// origin such as https://relay.example.com (no path or query).',
     sharedTunnelActive: (url: string) => `Using the shared public HTTPS tunnel (${url}) — no extra port or tunnel setup needed.`,
     sharedTunnelInactive:
-      'Need cloud access? Turn on the shared Public HTTPS tunnel right above (Tailscale Funnel keeps a stable .ts.net:8443 address), or enter a custom HTTPS origin below.',
+      'Need cloud access? Turn on the shared Public HTTPS tunnel right above (Cloudflare Tunnel runs on port 443 for Claude Duet and all platforms; Tailscale Funnel uses :8443), or enter a custom port-443 HTTPS origin below.',
     safetyTitle: 'Safety & resource isolation',
     safetyNote:
       'External bots default to Approve for me (sandboxed edits with lead-member pre-review). They can never approve tool calls, send outbox drafts, read secrets, or run fixed commands — those confirmations always stay in Harness Relay for you.',

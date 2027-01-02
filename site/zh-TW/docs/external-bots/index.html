@@ -356,9 +356,10 @@
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
               <p>
-                請勿把 <code>/</code> 或 <code>/api/*</code> 透過公開通道對外開放。如果你已經透過
-                <a href="../phone/">Tailscale Serve（443 埠）</a>在手機使用 Harness Relay，Tailscale Funnel 會走
-                <code>8443</code> 埠，讓手機私有通道與外部 Bot 公開路徑完全分開。
+                請勿把 <code>/</code> 或 <code>/api/*</code> 透過公開通道對外開放。另請注意：<b>Claude（<code>claude.ai</code>／Claude
+                Duet）僅允許連線標準 <code>443</code> 埠</b>，會拒絕 <code>:8443</code>。要串接 Claude 時，請使用
+                <b>Cloudflare Tunnel</b>（內建 Quick Tunnel 可立刻測試，或用 Cloudflare 具名通道取得固定 443 埠網址）；Tailscale Funnel
+                走 <code>8443</code> 埠是為了避開<a href="../phone/">手機用的 Tailscale Serve（443 埠）</a>，僅適合接受非 443 埠的平台。
               </p>
             </div>
           </div>
@@ -366,8 +367,9 @@
           <h3 id="https-shared">方式 A：內建共用公開 HTTPS 隔離通道</h3>
           <p>
             最快的作法——不用寫設定檔、不用自己管連接埠，也不會跟外部事件通道衝突。就在同一張<b>設定 → 進階</b>卡片中、
-            <b>外部 Bot</b> 上方的<b>共用公開 HTTPS 隔離通道</b>區塊，選擇<b>自動偵測</b>、<b>Tailscale Funnel</b>（建議，可保留固定
-            <code>.ts.net:8443</code> 網址）或 <b>Cloudflare Quick Tunnel</b>（適合立即測試），按下<b>一鍵啟用外網接收</b>即可。
+            <b>外部 Bot</b> 上方的<b>共用公開 HTTPS 隔離通道</b>區塊，選擇<b>自動偵測</b>或 <b>Cloudflare Quick
+            Tunnel</b>（走標準 <code>443</code> 埠，可直接連上 Claude Duet 與各大平台，重啟伺服器後網址會更新），或選
+            <b>Tailscale Funnel</b>（固定 <code>.ts.net:8443</code>，適用接受非 443 埠的平台），按下<b>一鍵啟用外網接收</b>即可。
           </p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/ext-bots-https-0-shared-zh-TW.webp">
@@ -403,7 +405,8 @@
 
           <h3 id="https-cloudflare">方式 C：自架 Cloudflare Tunnel</h3>
           <p>
-            如果你有託管在 <a href="https://www.cloudflare.com">Cloudflare</a> 的自有網域（例如
+            想要<b>永久固定的 443 埠 HTTPS 網址</b>時最推薦（同時相容 Claude Duet 與所有平台，也不會碰到手機的 Tailscale Serve
+            443 埠）。若你有託管在 <a href="https://www.cloudflare.com">Cloudflare</a> 的自有網域（例如
             <code>relay.example.com</code>），可安裝 <code>cloudflared</code> 建立具名通道並綁定網域：
           </p>
           <div class="cmd">
@@ -491,7 +494,7 @@ ingress:
           </figure>
           <ol class="doc-steps">
             <li><p>前往 <code>claude.ai</code>，開啟 <b>Customize → Connectors → + Add → Add custom connector</b>（Claude Duet 會自動共用同一組連接器）。</p></li>
-            <li><p>貼上你的 <b>Remote MCP 位址</b>（<code>https://…/mcp/external</code>）。驗證保留預設 <b>OAuth</b>（Harness Relay 支援自動 DCR，不需手動填 Client ID），或改貼個人 Bearer 權杖，按 <b>Add</b>。</p></li>
+            <li><p>貼上你的 <b>Remote MCP 位址</b>（必須為標準 <b>443</b> 埠的 <code>https://…/mcp/external</code>，Claude 不接受 <code>:8443</code> 等自訂埠）。驗證保留預設 <b>OAuth</b>（Harness Relay 支援自動 DCR，不需手動填 Client ID），或改貼個人 Bearer 權杖，按 <b>Add</b>。</p></li>
             <li><p>在跳出的 <a href="#connect-approve">Harness Relay 授權頁</a>按<b>允許連線</b>，接著就能直接問 Claude Duet 待處理事項與專案進度。</p></li>
           </ol>
 
