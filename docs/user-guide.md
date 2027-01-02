@@ -35,7 +35,7 @@ The six you sign in to:
 - [Anthropic Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`; checked with 2.1.358; needs 2.1.83 or later)
 - [OpenAI Codex](https://github.com/openai/codex) (`codex`; checked with 0.180.0; needs 0.133.0 or later)
 - [xAI Grok](https://github.com/xai-org/grok-build) (`grok`; checked with 1.0.77; needs 1.0.0 or later)
-- [Google Antigravity](https://antigravity.google/download) (`agy`; checked with 1.6.4 on macOS and Linux, and 1.5.6 on Windows too; needs 1.5.0 or later), signed in with your Google account or a Gemini API key, and run on Google's own Gemini models only (see [Signing in](#signing-in))
+- [Google Antigravity](https://antigravity.google/download) (`agy`; checked with 1.6.7 on macOS and Linux, and 1.5.6 on Windows too; needs 1.5.0 or later), signed in with your Google account or a Gemini API key, and run on Google's own Gemini models only (see [Signing in](#signing-in))
 - [GitHub Copilot](https://github.com/features/copilot/cli) (`copilot`, npm `@github/copilot`; checked with 1.0.129 on macOS and Linux, and 1.0.109 on Windows too; needs 1.0.103 or later), signed in with your GitHub account or a GitHub token. Below full access on Linux its sandbox needs bubblewrap, slirp4netns and unprivileged user and network namespaces (see [OS sandboxes by platform → Linux](sandboxing.md#linux)).
 - [Meta Muse Code](https://dev.meta.ai/products/muse-code/) (`muse`; checked with 1.5.1 on macOS and Linux, and 1.4.18 on Windows too; needs 1.4.18 or later), signed in with your Meta account or a Meta API key
 
@@ -49,7 +49,7 @@ The five open-source agents, with the versions Harness Relay was checked with (o
 | [Goose](https://formulae.brew.sh/formula/block-goose-cli) (`goose`) | `brew install block-goose-cli` | 1.64.0 | 1.38.0 |
 | [Cline](https://www.npmjs.com/package/cline) (`cline`) | `npm install -g --allow-scripts=cline cline@3.0.77` | 3.0.77 | 3.0.0 |
 | [OpenHands](https://pypi.org/project/openhands/) (`openhands`) | `uv tool install --with authlib==1.9.10 openhands==1.16.0` (needs [uv](https://docs.astral.sh/uv/)) | 1.16.0 | 1.12.0 |
-| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) (`pi`) | `npm install -g @earendil-works/pi-coding-agent@1.11.0` (needs Node.js 22.19 or later) | 1.11.0 | 1.0.4 |
+| [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) (`pi`) | `npm install -g @earendil-works/pi-coding-agent@1.12.0` (needs Node.js 22.19 or later) | 1.12.0 | 1.0.4 |
 
 #### Installing a CLI from Settings
 
@@ -639,7 +639,7 @@ For Microsoft 365 in a national cloud, `RELAY_MICROSOFT_LOGIN_URL` and `RELAY_MI
 
 Each working directory can have a computer: a Linux desktop (Ubuntu with Xfce and Firefox) that the chats in that folder, their agents and you share, made with [Cua](https://github.com/trycua/cua). It is not the computer Harness Relay runs on. The agents look at it and use it with the computer tools; you watch it beside the chat and take control whenever you like.
 
-**Install Cua.** Open **Settings → Tools → Development and browsing → Computer (Cua)** and choose **Install Cua**. Harness Relay downloads Cua's own release (0.34.10) into a folder of its own, checks its checksum and shows how much is downloaded; nothing else on your computer changes. A `cua` you installed yourself, version 0.31.0 or later, is used as it is (on the `PATH`, in `~/.local/bin`, or in `%LOCALAPPDATA%\Programs\cua\bin` on Windows); an older one is named, and Settings offers its own. **Check whether this computer can run it** asks Cua (`cua runtime doctor`, a few seconds) and says what is missing. Then, under **Choose members to enable this tool**, choose the assistants that may use the computer.
+**Install Cua.** Open **Settings → Tools → Development and browsing → Computer (Cua)** and choose **Install Cua**. Harness Relay downloads Cua's own release (0.36.39) into a folder of its own, checks its checksum and shows how much is downloaded; nothing else on your computer changes. A `cua` you installed yourself, version 0.31.0 or later, is used as it is (on the `PATH`, in `~/.local/bin`, or in `%LOCALAPPDATA%\Programs\cua\bin` on Windows); an older one is named, and Settings offers its own. **Check whether this computer can run it** asks Cua (`cua runtime doctor`, a few seconds) and says what is missing. Then, under **Choose members to enable this tool**, choose the assistants that may use the computer.
 
 **Updating Cua.** Cua never updates itself here: Harness Relay installs the version it was checked with, and a newer Cua comes with a newer Harness Relay. When the Cua that Harness Relay installed is older than that version (an earlier Harness Relay installed it), the same row says so and offers **Update Cua to …**. When computers are on, it asks first: the update turns them off (their files and software stay, and they wake when next used), and until it is done neither the members nor you can use a computer. If the update fails, the version you had stays. Afterwards the desktop image is downloaded again for the new Cua (quickly when the image is the same). A `cua` you installed yourself is yours to update.
 
