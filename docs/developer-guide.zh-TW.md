@@ -629,7 +629,7 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `RELAY_UPDATES_TOKEN` | — | 建置桌面 app 時讀取，執行時絕不讀取：app 在 GitHub 的 API 上下載那些副本用的 fine-grained personal access token（`github_pat_…`，不接受其他種類），給 private 的 repository 用。它會放進 app 裡，任何拿到一份 app 的人都讀得到：只讓它能讀那個 repository 的內容，其他什麼都不行。發佈 workflow 用它的 `UPDATES_READ_TOKEN` secret 設定 |
 | `RELAY_LICENSE_API_URL` | `https://license.harnessrelay.app` | Cloudflare 授權 Worker（`licensing/worker.ts`）的基礎網址，供 `LicenseService` 執行啟用、每 24 小時刷新、停用與 Paddle 客戶入口連結 |
 | `RELAY_LICENSE_PUBLIC_KEY` | 內建 SPKI 公鑰 | 選用的 base64 DER Ed25519 SPKI 公鑰覆寫值，用於離線驗證已簽章的 `hr1` 授權 token（供 staging 或本機 Worker 測試使用） |
-| `RELAY_LICENSE_ENFORCE` | 啟用 | 設為 `off` 可在本機開發伺服器停用 Free 方案配額檢查（`src/server/index.ts`） |
+| `RELAY_LICENSE_ENFORCE` | `off` | 設為 `on` 可啟用 Free 方案工作區配額檢查（`src/server/index.ts`）；在正式 Paddle 金鑰與授權 Worker 上線前預設為 `off`（dark launch） |
 | `RELAY_BUILD_DATE` | 由 `VERSION` 推算 | 選用的 `YYYY-MM-DD` 建置日期覆寫值，用於離線判定 Pro 買斷版 `updatesUntil` 更新涵蓋範圍（`src/server/licensing.ts`） |
 | `RELAY_MAX_ACCOUNTS` | `10` | 每個 CLI 的帳號數，含預設帳號（1–100）。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
 | `RELAY_MAX_TEAM_AGENTS` | `8` | 一個隊伍最多幾位成員，不論是自己設定或由首席 agent 修改（1–32）。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |

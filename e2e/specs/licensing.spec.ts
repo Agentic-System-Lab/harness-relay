@@ -56,6 +56,34 @@ test('renders Plan & license across desktop, tablet, phone and 320px viewports w
     expect(fitsCard, `upgrade CTA fits card at ${vp.width}px`).toBe(true);
   }
 
+  // Hitting a Free-tier 402 quota limit opens the global upgrade dialog with a direct link to Plan & license.
+  const cwds = (await relay.api('/api/cwds')) as { default: string };
+  const g1 = (await relay.api('/api/groups', { method: 'POST', body: { name: 'First Project' } })) as { id: string };
+  await relay.api(`/api/groups/${encodeURIComponent(g1.id)}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: 'Existing project occupying the Free slot', root: cwds.default },
+  });
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(`${relay.base}/#/new-project`);
+  await page.locator('.new-project-fields input[required]').fill('Second Project');
+  await page.locator('.new-project-fields textarea').first().fill('Should hit the 1-project Free cap');
+  await page.locator('.creation-footer button.primary').click();
+
+  const quotaDialog = page.getByRole('dialog');
+  await expect(quotaDialog).toBeVisible();
+  await expect(quotaDialog).toContainText('Free plan limit reached');
+  await expect(quotaDialog).toContainText('1 project');
+  const dialogOverflow = await page.evaluate(() =>
+    Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+  );
+  expect(dialogOverflow, 'quota dialog overflow at 320px').toBe(0);
+
+  await quotaDialog.getByRole('button', { name: 'Open Plan & license' }).click();
+  await expect(quotaDialog).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/settings\/plan$/);
+  await expect(card).toBeVisible();
+
   // Activate an offline Ed25519 Pro Perpetual token for this server's deviceId and verify live transition to Pro.
   await page.setViewportSize({ width: 1280, height: 800 });
   const initial = (await relay.api('/api/license')) as { deviceId: string; tier: string };

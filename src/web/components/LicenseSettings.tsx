@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { LicenseView } from '../../shared/types';
 import { api } from '../api';
-import { useI18n } from '../i18n';
+import { useI18n, useT } from '../i18n';
 import { sectionId } from '../route';
+import { DialogShell } from './DialogShell';
 import { SectionTitle } from './SectionTitle';
 
 function formatDate(epochMs: number | undefined, lang: string): string {
@@ -278,5 +279,37 @@ export function LicenseCard() {
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * Global upgrade prompt shown whenever the server rejects an action with HTTP 402 (`LICENSE_QUOTA_EXCEEDED`).
+ * Explains the Free-tier limit, reassures that existing work stays accessible, and links directly to `#/settings/plan`.
+ */
+export function LicenseQuotaDialog({ message, onOpenPlan, onClose }: { message: string; onOpenPlan: () => void; onClose: () => void }) {
+  const t = useT();
+  const p = t.settings.plan;
+  return (
+    <DialogShell
+      title={p.quotaDialogTitle}
+      portal
+      className="update-offer"
+      onClose={onClose}
+      footer={() => (
+        <>
+          <button type="button" className="ghost" onClick={onClose}>
+            {t.common.close}
+          </button>
+          <button type="button" className="primary relay-dialog-primary" onClick={onOpenPlan} data-autofocus>
+            {p.openPlanSettings}
+          </button>
+        </>
+      )}
+    >
+      <p className="relay-dialog-intro" role="alert">
+        {message}
+      </p>
+      <p className="muted small">{p.quotaDialogHint}</p>
+    </DialogShell>
   );
 }

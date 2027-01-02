@@ -592,7 +592,8 @@ const licensing = new LicenseService({
   db,
   secrets,
   buildVersion: bundledVersion,
-  enforce: process.env.RELAY_LICENSE_ENFORCE !== 'off',
+  // Opt-in dark launch until production Paddle credentials & Licensing Worker are live.
+  enforce: process.env.RELAY_LICENSE_ENFORCE === 'on',
   onChange: ({ updatesUntil }) => {
     hub.emitGlobal({ type: 'license_changed', at: Date.now() });
     parent?.send({ type: 'license-updates-until', updatesUntil });

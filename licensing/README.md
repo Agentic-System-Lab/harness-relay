@@ -40,6 +40,7 @@ Set the Wrangler secrets:
 
 ```bash
 npx wrangler secret put PADDLE_WEBHOOK_SECRET --config licensing/wrangler.toml
+# Used for Paddle Customer Portal sessions and resolving customer email via GET /customers/{id} when webhooks omit inline email:
 npx wrangler secret put PADDLE_API_KEY --config licensing/wrangler.toml
 npx wrangler secret put LICENSE_SIGNING_PRIVATE_KEY_PKCS8 --config licensing/wrangler.toml
 npx wrangler secret put PADDLE_PRICE_PRO_MONTHLY --config licensing/wrangler.toml

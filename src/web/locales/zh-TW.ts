@@ -6917,6 +6917,10 @@ export const zhTW = {
       activatedNotice: '已於此裝置啟用 Pro 授權。',
       refreshedNotice: '已更新授權狀態。',
       deactivatedNotice: '已停用裝置授權。',
+      quotaDialogTitle: '已達 Free 方案上限',
+      quotaDialogHint:
+        '你既有的專案、對話、自動化與會議筆記皆可繼續閱讀與編輯。前往「設定 → 進階 → 方案與授權」升級 Pro 或輸入授權碼，即可解除所有上限。',
+      openPlanSettings: '前往方案與授權',
     },
     version: {
       title: '版本',

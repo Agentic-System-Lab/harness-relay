@@ -622,4 +622,103 @@ describe('Cloudflare Licensing Worker (Paddle Billing)', () => {
       .first<{ updates_until: string }>();
     expect(updatedPerp?.updates_until).toBe('2029-06-15');
   });
+
+  it('falls back to Paddle Customers API when transaction.completed omits inline customer.email', async () => {
+    const { env } = setupWorker();
+    env.EMAIL_WEBHOOK_URL = 'https://mailer.example.com/send';
+    const now = Date.UTC(2026, 11, 31, 12, 0, 0);
+    const ts = Math.floor(now / 1000);
+    const fetched: { url: string; method?: string; auth?: string | null; body?: string }[] = [];
+
+    const txWithoutEmail = JSON.stringify({
+      event_id: 'evt_no_inline_email',
+      event_type: 'transaction.completed',
+      occurred_at: '2026-12-31T12:00:00Z',
+      data: {
+        id: 'txn_no_inline_email',
+        customer_id: 'ctm_lookup_1',
+        items: [{ price: { id: env.PADDLE_PRICE_PRO_PERPETUAL } }],
+      },
+    });
+
+    const whRes = await handleRequest(
+      new Request('https://license.harnessrelay.app/webhooks/paddle', {
+        method: 'POST',
+        headers: { 'Paddle-Signature': paddleSig(txWithoutEmail, env.PADDLE_WEBHOOK_SECRET, ts) },
+        body: txWithoutEmail,
+      }),
+      env,
+      {
+        now: () => now,
+        fetcher: async (url, init) => {
+          const headers = new Headers(init.headers);
+          fetched.push({
+            url,
+            method: init.method,
+            auth: headers.get('Authorization'),
+            body: typeof init.body === 'string' ? init.body : undefined,
+          });
+          if (url === 'https://sandbox-api.paddle.com/customers/ctm_lookup_1') {
+            return new Response(JSON.stringify({ data: { id: 'ctm_lookup_1', email: 'Alice@Example.COM' } }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        },
+      },
+    );
+    expect(whRes.status).toBe(200);
+    expect(fetched.map((f) => `${f.method} ${f.url}`)).toEqual([
+      'GET https://sandbox-api.paddle.com/customers/ctm_lookup_1',
+      'POST https://mailer.example.com/send',
+    ]);
+    expect(fetched[0]?.auth).toBe('Bearer pdl_sdbx_apikey_test');
+
+    // Checkout claim succeeds with the resolved (lowercased) customer email.
+    const claimRes = await handleRequest(
+      new Request('https://license.harnessrelay.app/v1/checkout/claim', {
+        method: 'POST',
+        body: JSON.stringify({ transactionId: 'txn_no_inline_email', email: 'alice@example.com' }),
+      }),
+      env,
+      { now: () => now },
+    );
+    expect(claimRes.status).toBe(200);
+    const claimed = (await claimRes.json()) as { licenseKey: string; plan: string };
+    expect(claimed.licenseKey).toMatch(/^HRPRO-/);
+    expect(claimed.plan).toBe('pro_perpetual');
+    expect(JSON.parse(fetched[1]!.body!)).toMatchObject({
+      email: 'alice@example.com',
+      licenseKey: claimed.licenseKey,
+      plan: 'pro_perpetual',
+    });
+
+    // If Customers API fails, webhook still provisions the license gracefully without crashing.
+    const txLookupFail = JSON.stringify({
+      event_id: 'evt_lookup_fail',
+      event_type: 'transaction.completed',
+      occurred_at: '2026-12-31T12:01:00Z',
+      data: {
+        id: 'txn_lookup_fail',
+        customer_id: 'ctm_lookup_fail',
+        subscription_id: 'sub_lookup_fail',
+        items: [{ price: { id: env.PADDLE_PRICE_PRO_MONTHLY } }],
+      },
+    });
+    const failRes = await handleRequest(
+      new Request('https://license.harnessrelay.app/webhooks/paddle', {
+        method: 'POST',
+        headers: { 'Paddle-Signature': paddleSig(txLookupFail, env.PADDLE_WEBHOOK_SECRET, ts) },
+        body: txLookupFail,
+      }),
+      env,
+      {
+        now: () => now,
+        fetcher: async () => new Response('upstream error', { status: 503 }),
+      },
+    );
+    expect(failRes.status).toBe(200);
+    const row = await env.DB.prepare('SELECT plan, email_hash FROM licenses WHERE paddle_transaction_id = ?')
+      .bind('txn_lookup_fail')
+      .first<{ plan: string; email_hash: string | null }>();
+    expect(row).toEqual({ plan: 'pro_monthly', email_hash: null });
+  });
 });

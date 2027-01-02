@@ -253,13 +253,46 @@ function extractPeriodEnd(data: Record<string, unknown>): number | undefined {
 
 function extractEmail(data: Record<string, unknown>): string | undefined {
   const customer = data.customer && typeof data.customer === 'object' ? (data.customer as Record<string, unknown>) : undefined;
+  const billingDetails =
+    data.billing_details && typeof data.billing_details === 'object' ? (data.billing_details as Record<string, unknown>) : undefined;
   const custom = data.custom_data && typeof data.custom_data === 'object' ? (data.custom_data as Record<string, unknown>) : undefined;
   const raw =
     (typeof customer?.email === 'string' && customer.email) ||
     (typeof data.customer_email === 'string' && data.customer_email) ||
+    (typeof billingDetails?.email === 'string' && billingDetails.email) ||
     (typeof custom?.email === 'string' && custom.email) ||
     undefined;
   return raw ? raw.trim().toLowerCase() : undefined;
+}
+
+/**
+ * Resolves the buyer's email for a `transaction.completed` webhook.
+ * Standard Paddle Billing transaction webhooks often include only `customer_id` without an inline
+ * `customer.email`, so fall back to `GET /customers/{customer_id}` via the Paddle API when configured.
+ */
+async function resolveCustomerEmail(
+  data: Record<string, unknown>,
+  customerId: string | null,
+  env: Env,
+  fetcher: (url: string, init: RequestInit) => Promise<Response>,
+): Promise<string | undefined> {
+  const inline = extractEmail(data);
+  if (inline) return inline;
+  if (!customerId || !env.PADDLE_API_KEY) return undefined;
+  const base = (env.PADDLE_API_BASE_URL || 'https://api.paddle.com').replace(/\/+$/, '');
+  try {
+    const res = await fetcher(`${base}/customers/${encodeURIComponent(customerId)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${env.PADDLE_API_KEY}` },
+    });
+    if (!res.ok) return undefined;
+    const parsed = (await res.json()) as { data?: { email?: unknown } };
+    const raw = typeof parsed.data?.email === 'string' ? parsed.data.email.trim().toLowerCase() : '';
+    return raw || undefined;
+  } catch {
+    // Do not fail license provisioning if the optional customer lookup is transiently unavailable.
+    return undefined;
+  }
 }
 
 function extractCustomLicenseKey(data: Record<string, unknown>): string | undefined {
@@ -394,9 +427,6 @@ async function handlePaddleWebhook(req: Request, env: Env, deps: Required<Worker
       const txId = typeof data.id === 'string' ? data.id : undefined;
       const customerId = typeof data.customer_id === 'string' ? data.customer_id : null;
       const subscriptionId = typeof data.subscription_id === 'string' ? data.subscription_id : null;
-      const email = extractEmail(data);
-      const emailHash = email ? await sha256Hex(email) : null;
-      const emailHint = maskEmail(email) ?? null;
       const priceIds = extractPriceIds(data);
       const periodEnd = extractPeriodEnd(data) ?? null;
 
@@ -425,6 +455,9 @@ async function handlePaddleWebhook(req: Request, env: Env, deps: Required<Worker
       } else if (priceIds.includes(env.PADDLE_PRICE_PRO_PERPETUAL)) {
         const existing = txId ? await env.DB.prepare('SELECT id FROM licenses WHERE paddle_transaction_id = ?').bind(txId).first() : null;
         if (!existing) {
+          const email = await resolveCustomerEmail(data, customerId, env, deps.fetcher);
+          const emailHash = email ? await sha256Hex(email) : null;
+          const emailHint = maskEmail(email) ?? null;
           const licenseKey = generateLicenseKey(deps.randomBytes);
           const keyHash = await sha256Hex(licenseKey);
           const keyHint = maskLicenseKey(licenseKey);
@@ -470,6 +503,9 @@ async function handlePaddleWebhook(req: Request, env: Env, deps: Required<Worker
             .bind(customerId, periodEnd, now, existing.id)
             .run();
         } else {
+          const email = await resolveCustomerEmail(data, customerId, env, deps.fetcher);
+          const emailHash = email ? await sha256Hex(email) : null;
+          const emailHint = maskEmail(email) ?? null;
           const licenseKey = generateLicenseKey(deps.randomBytes);
           const keyHash = await sha256Hex(licenseKey);
           const keyHint = maskLicenseKey(licenseKey);

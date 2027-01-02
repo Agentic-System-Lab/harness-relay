@@ -7109,6 +7109,10 @@ export const en: Messages = {
       activatedNotice: 'Pro license activated on this device.',
       refreshedNotice: 'License status refreshed.',
       deactivatedNotice: 'Device deactivated.',
+      quotaDialogTitle: 'Free plan limit reached',
+      quotaDialogHint:
+        'Your existing projects, chats, automations and meeting notes remain readable and editable. Upgrade to Pro or activate a license key in Settings → Advanced → Plan & license to lift all caps.',
+      openPlanSettings: 'Open Plan & license',
     },
     version: {
       title: 'Version',
