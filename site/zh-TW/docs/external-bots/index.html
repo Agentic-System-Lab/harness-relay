@@ -260,13 +260,26 @@
               <summary>設定公開 HTTPS 網域</summary>
               <ol>
                 <li><a href="#external-bots-https" aria-label="設定公開 HTTPS 網域概覽">概覽</a></li>
-                <li><a href="#https-tailscale">方式 A：Tailscale Funnel</a></li>
-                <li><a href="#https-cloudflare">方式 B：Cloudflare Tunnel</a></li>
-                <li><a href="#https-save">在 Harness Relay 填入並儲存</a></li>
+                <li><a href="#https-shared">方式 A：內建共用公開 HTTPS 隔離通道</a></li>
+                <li><a href="#https-tailscale">方式 B：手動設定 Tailscale Funnel</a></li>
+                <li><a href="#https-cloudflare">方式 C：自架 Cloudflare Tunnel</a></li>
+                <li><a href="#https-save">填入自訂公開 HTTPS 網域</a></li>
               </ol>
             </details>
           </li>
-          <li><a href="#connect-bot">在外部 Bot 貼上位址並完成授權</a></li>
+          <li>
+            <details>
+              <summary>依平台完成串接與授權</summary>
+              <ol>
+                <li><a href="#connect-bot" aria-label="依平台完成串接與授權概覽">概覽</a></li>
+                <li><a href="#platform-claude-duet">Claude Duet</a></li>
+                <li><a href="#platform-grok-bot">Grok Bot</a></li>
+                <li><a href="#platform-openai-dot">OpenAI Dot</a></li>
+                <li><a href="#platform-meta-muse">Meta Muse</a></li>
+                <li><a href="#connect-approve">在 Harness Relay 確認授權</a></li>
+              </ol>
+            </details>
+          </li>
           <li>
             <details>
               <summary>設定主動回推 HTTPS Webhook</summary>
@@ -303,17 +316,19 @@
           </p>
           <ol class="doc-steps">
             <li>
-              <p>打開<b>設定 → 進階 → 外部 Bot</b>，勾選<b>啟用外部 Bot 串接</b>。</p>
+              <p>
+                打開<b>設定 → 進階</b>，在同一張<b>外部事件與外部 Bot</b> 卡片中勾選<b>啟用外部 Bot 串接</b>。
+              </p>
               <figure class="doc-figure">
                 <a href="../../../assets/media/docs/ext-bots-https-1-enable-zh-TW.webp">
-                  <img src="../../../assets/media/docs/ext-bots-https-1-enable-zh-TW.webp" width="720" height="456" alt="設定 → 進階 → 外部 Bot 畫面，橘框標示勾選「啟用外部 Bot 串接」，下方顯示本機 Remote MCP 位址。" loading="lazy" />
+                  <img src="../../../assets/media/docs/ext-bots-https-1-enable-zh-TW.webp" width="702" height="466" alt="設定 → 進階 → 外部 Bot 畫面，橘框標示勾選「啟用外部 Bot 串接」，下方顯示連線位址與共用公開 HTTPS 通道提示。" loading="lazy" />
                 </a>
                 <figcaption>在「設定 → 進階 → 外部 Bot」勾選啟用外部 Bot 串接。</figcaption>
               </figure>
             </li>
             <li>
               <p>
-                在<b>安全與資源隔離</b>區塊預設即為<b>替我核准</b>（沙盒內允許修改檔案並由首席成員預審日常指令，避免一直跳出確認）；可視需要改為<b>允許修改檔案</b>或<b>唯讀</b>（並可選擇超出權限時自動拒絕），或經風險確認後開放<b>完全存取</b>，最後按<b>儲存設定</b>。
+                在<b>安全與資源隔離</b>區塊預設即為<b>替我核准</b>（沙盒內允許修改檔案並由首席成員預審日常指令，避免一直跳出確認）；可視需要改為<b>允許修改檔案</b>或<b>唯讀</b>（並可選擇超出權限時自動拒絕），或經風險確認後開放<b>完全存取</b>，最後按<b>儲存設定</b>（按鈕旁會即時顯示綠色已儲存確認）。
               </p>
             </li>
           </ol>
@@ -326,32 +341,50 @@
             Bot、OpenAI Dot、Meta Muse 等雲端 Bot 都在網際網路上執行，需要一個公開的 <b>HTTPS</b> 網域才連得進來。
           </p>
           <p>
-            你<b>不需要</b>把整個 Harness Relay 公開到網路上；只要建立一條「只轉發特定路徑」的 HTTPS 通道，把
-            <code>/mcp/external</code> 與 <code>/.well-known/oauth-*</code> 轉到本機 <code>http://127.0.0.1:8787</code>，
-            Web UI（<code>/</code>）與 <code>/api/*</code> 則繼續留在私有環境（本機或 Tailnet）。
+            你<b>不需要</b>把整個 Harness Relay 公開到網路上。Harness Relay 在同一張設定卡片的上方內建了<b>共用公開 HTTPS
+            隔離通道</b>：它同時服務<b>外部事件與通訊通道</b>（<code>POST /api/channels/:id/ingest</code>）與<b>外部
+            Bot</b>（<code>/mcp/external*</code> 與 <code>/.well-known/oauth-*</code>），兩邊路徑完全互斥不打架，而主介面
+            （<code>/</code>）與其餘 <code>/api/*</code> 一律回傳 <code>404</code> 維持私有。
           </p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/ext-bots-https-2-tunnel-zh-TW.webp">
-              <img src="../../../assets/media/docs/ext-bots-https-2-tunnel-zh-TW.webp" width="760" height="373" alt="分流通道架構圖：雲端外部 Bot 經由 Tailscale Funnel（8443 埠）或 Cloudflare Tunnel 只轉發 /mcp/external 與 /.well-known/oauth-* 到本機 127.0.0.1:8787，Web UI 與 /api/* 不對外公開。" loading="lazy" />
+              <img src="../../../assets/media/docs/ext-bots-https-2-tunnel-zh-TW.webp" width="760" height="423" alt="共用隔離 HTTPS 通道架構圖：Cloudflare Tunnel 或 Tailscale Funnel（8443 埠）僅放行 /mcp/external*、/.well-known/oauth-* 與 POST /api/channels/:id/ingest，Web UI（/）與 /api/* 一律回傳 404。" loading="lazy" />
             </a>
-            <figcaption>只將外部 Bot 專用路徑對外轉發，本機介面（/）與 /api/* 維持私有。</figcaption>
+            <figcaption>一條共用隔離 HTTPS 通道同時服務外部 Bot 與外部事件，本機介面（/）與 /api/* 永不對外暴露。</figcaption>
           </figure>
           <div class="doc-note is-warn">
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
               <p>
                 請勿把 <code>/</code> 或 <code>/api/*</code> 透過公開通道對外開放。如果你已經透過
-                <a href="../phone/">Tailscale Serve（443 埠）</a>在手機使用 Harness Relay，請讓 Tailscale Funnel 走
+                <a href="../phone/">Tailscale Serve（443 埠）</a>在手機使用 Harness Relay，Tailscale Funnel 會走
                 <code>8443</code> 埠，讓手機私有通道與外部 Bot 公開路徑完全分開。
               </p>
             </div>
           </div>
 
-          <h3 id="https-tailscale">方式 A：Tailscale Funnel</h3>
+          <h3 id="https-shared">方式 A：內建共用公開 HTTPS 隔離通道</h3>
           <p>
-            沒有自備網域時最快。先在這台電腦安裝並登入 <a href="https://tailscale.com">Tailscale</a>，並確認 Tailscale
-            管理後台已開啟 <b>MagicDNS</b>、<b>HTTPS Certificates</b> 與 <b>Funnel</b>，然後在終端機貼上以下指令
-            （若 Harness Relay 使用其他連接埠，把 <code>8787</code> 換掉即可）：
+            最快的作法——不用寫設定檔、不用自己管連接埠，也不會跟外部事件通道衝突。就在同一張<b>設定 → 進階</b>卡片中、
+            <b>外部 Bot</b> 上方的<b>共用公開 HTTPS 隔離通道</b>區塊，選擇<b>自動偵測</b>、<b>Tailscale Funnel</b>（建議，可保留固定
+            <code>.ts.net:8443</code> 網址）或 <b>Cloudflare Quick Tunnel</b>（適合立即測試），按下<b>一鍵啟用外網接收</b>即可。
+          </p>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-https-0-shared-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-https-0-shared-zh-TW.webp" width="678" height="213" alt="設定 → 進階卡片內的共用公開 HTTPS 隔離通道區塊，橘框標示通道選擇下拉選單與「一鍵啟用外網接收」按鈕。" loading="lazy" />
+            </a>
+            <figcaption>一鍵啟用共用公開 HTTPS 隔離通道後，下方外部 Bot 的 Remote MCP 位址會自動同步更新。</figcaption>
+          </figure>
+          <p>
+            通道啟動後，下方外部 Bot 的 <b>Remote MCP 位址</b>與 <b>OAuth 2.1 中繼資料</b>會自動切換成該 HTTPS 網址；
+            <b>自訂公開 HTTPS 網域</b>保持留空即可，直接進入下一步<a href="#connect-bot">依平台完成串接與授權</a>。
+          </p>
+
+          <h3 id="https-tailscale">方式 B：手動設定 Tailscale Funnel</h3>
+          <p>
+            若偏好在終端機自行管理 Tailscale Funnel（不透過內建共用開關），請先安裝並登入
+            <a href="https://tailscale.com">Tailscale</a>，確認管理後台已開啟 <b>MagicDNS</b>、<b>HTTPS Certificates</b> 與
+            <b>Funnel</b>，再貼上以下指令（若 Harness Relay 使用其他連接埠，把 <code>8787</code> 換掉即可）：
           </p>
           <div class="cmd">
             <pre id="cmd-tailscale-funnel"><span class="prompt">$ </span>tailscale funnel --bg --https=8443 --set-path=/mcp/external http://127.0.0.1:8787/mcp/external
@@ -368,9 +401,9 @@
             <code>https://my-computer.tail1234.ts.net:8443</code>），並且確認 8443 埠只列出上述三個路徑。
           </p>
 
-          <h3 id="https-cloudflare">方式 B：Cloudflare Tunnel</h3>
+          <h3 id="https-cloudflare">方式 C：自架 Cloudflare Tunnel</h3>
           <p>
-            如果你有託管在 <a href="https://www.cloudflare.com">Cloudflare</a> 的網域（例如
+            如果你有託管在 <a href="https://www.cloudflare.com">Cloudflare</a> 的自有網域（例如
             <code>relay.example.com</code>），可安裝 <code>cloudflared</code> 建立具名通道並綁定網域：
           </p>
           <div class="cmd">
@@ -412,23 +445,24 @@ ingress:
             </button>
           </div>
 
-          <h3 id="https-save">在 Harness Relay 填入並儲存</h3>
+          <h3 id="https-save">填入自訂公開 HTTPS 網域</h3>
+          <p>只有改用方式 B 或方式 C（不使用上方內建共用通道）時才需要填寫：</p>
           <ol class="doc-steps">
             <li>
               <p>
-                回到<b>設定 → 進階 → 外部 Bot</b>，把你的公開 HTTPS 網域（例如 <code>https://relay.example.com</code> 或
+                在<b>設定 → 進階 → 外部 Bot</b>，把你的公開 HTTPS 網域（例如 <code>https://relay.example.com</code> 或
                 <code>https://my-computer.tail1234.ts.net:8443</code>，只填協定、主機與選填連接埠，不要包含路徑）貼進
-                <b>公開 HTTPS 網域（選填）</b>。
+                <b>自訂公開 HTTPS 網域（選填覆寫）</b>。
               </p>
             </li>
             <li>
               <p>
-                往下捲按<b>儲存設定</b>。Harness Relay 會自動放行該網域連線到外部 Bot 端點（不需重啟伺服器），
-                並即時更新上方的 <b>Remote MCP 位址</b> 與 <b>OAuth 2.1 中繼資料</b>。
+                往下按<b>儲存設定</b>。Harness Relay 會自動放行該網域連線到外部 Bot 端點（不需重啟伺服器），
+                並即時更新上方的 <b>Remote MCP 位址</b>與 <b>OAuth 2.1 中繼資料</b>。
               </p>
               <figure class="doc-figure">
                 <a href="../../../assets/media/docs/ext-bots-https-3-origin-zh-TW.webp">
-                  <img src="../../../assets/media/docs/ext-bots-https-3-origin-zh-TW.webp" width="720" height="318" alt="在「公開 HTTPS 網域（選填）」填入 https://relay.example.com 並儲存後，上方的 Remote MCP 位址同步更新，兩處皆以橘框標示。" loading="lazy" />
+                  <img src="../../../assets/media/docs/ext-bots-https-3-origin-zh-TW.webp" width="678" height="295" alt="在「自訂公開 HTTPS 網域（選填覆寫）」填入 https://relay.example.com 並儲存後，上方的 Remote MCP 位址同步更新，兩處皆以橘框標示。" loading="lazy" />
                 </a>
                 <figcaption>儲存後，上方的 Remote MCP 位址會自動更新為公開 HTTPS 網址，點右側「複製」即可使用。</figcaption>
               </figure>
@@ -437,35 +471,81 @@ ingress:
         </section>
 
         <section id="connect-bot" aria-labelledby="connect-bot-title">
-          <h2 id="connect-bot-title">在外部 Bot 貼上位址並完成授權</h2>
+          <h2 id="connect-bot-title">依平台完成串接與授權</h2>
+          <p>
+            先在<b>設定 → 進階 → 外部 Bot</b>點選 <b>Remote MCP 位址</b>右側的<b>複製</b>，再依你使用的平台對照下方圖解步驟完成串接（設定頁內的四張平台卡片也會直接連到對應段落）：
+          </p>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-https-4-connect-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-https-4-connect-zh-TW.webp" width="678" height="216" alt="外部 Bot 設定頁的「四大平台串接步驟」區塊，橘框標示 Claude Duet、Grok Bot、OpenAI Dot 與 Meta Muse 四張直連文件卡片。" loading="lazy" />
+            </a>
+            <figcaption>在設定頁點選任一平台卡片，即可直接跳到下方的對應圖文教學。</figcaption>
+          </figure>
+
+          <h3 id="platform-claude-duet">Claude Duet</h3>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-platform-claude-duet-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-platform-claude-duet-zh-TW.webp" width="760" height="364" alt="Claude Duet 三步驟圖解串接：在 claude.ai 打開 Connectors 新增自訂連接器、貼上公開 HTTPS Remote MCP 位址並採自動 OAuth，最後於 Harness Relay 同意頁允許連線。" loading="lazy" />
+            </a>
+            <figcaption>在 claude.ai 加好連接器後，Claude Duet 會自動共用並直接在對話內顯示互動卡片。</figcaption>
+          </figure>
           <ol class="doc-steps">
-            <li>
-              <p>
-                按 <b>Remote MCP 位址</b> 右側的<b>複製</b>，接著在<b>四大平台串接步驟</b>切換到你的平台分頁
-                （<b>Claude Duet</b>、<b>Grok Bot</b>、<b>OpenAI Dot</b> 或 <b>Meta Muse</b>），依指示將網址貼入該平台的自訂 MCP
-                連接器。
-              </p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/ext-bots-https-4-connect-zh-TW.webp">
-                  <img src="../../../assets/media/docs/ext-bots-https-4-connect-zh-TW.webp" width="720" height="181" alt="「四大平台串接步驟」分頁切換與三個設定步驟，以橘框標示。" loading="lazy" />
-                </a>
-                <figcaption>切換到對應平台分頁，對照該平台的自訂連接器選單路徑貼上位址。</figcaption>
-              </figure>
-            </li>
-            <li>
-              <p>
-                外部 Bot 發起 OAuth 2.1 登入時，請在已登入的 Harness Relay 瀏覽器檢視授權頁（若 Web UI
-                維持私有，授權端點會顯示一鍵連結，點開即可回到本機或 Tailnet 的授權畫面）。確認權限範圍與安全邊界後，按
-                <b>允許連線</b>。
-              </p>
-              <figure class="doc-figure">
-                <a href="../../../assets/media/docs/ext-bots-https-5-consent-zh-TW.webp">
-                  <img src="../../../assets/media/docs/ext-bots-https-5-consent-zh-TW.webp" width="572" height="516" alt="Grok Bot 的 OAuth 2.1 授權畫面，顯示權限範圍選擇、四條永久安全邊界，並以橘框標示「允許連線」按鈕。" loading="lazy" />
-                </a>
-                <figcaption>確認權限與安全邊界後，按下「允許連線」完成串接。</figcaption>
-              </figure>
-            </li>
+            <li><p>前往 <code>claude.ai</code>，開啟 <b>Customize → Connectors → + Add → Add custom connector</b>（Claude Duet 會自動共用同一組連接器）。</p></li>
+            <li><p>貼上你的 <b>Remote MCP 位址</b>（<code>https://…/mcp/external</code>）。驗證保留預設 <b>OAuth</b>（Harness Relay 支援自動 DCR，不需手動填 Client ID），或改貼個人 Bearer 權杖，按 <b>Add</b>。</p></li>
+            <li><p>在跳出的 <a href="#connect-approve">Harness Relay 授權頁</a>按<b>允許連線</b>，接著就能直接問 Claude Duet 待處理事項與專案進度。</p></li>
           </ol>
+
+          <h3 id="platform-grok-bot">Grok Bot</h3>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-platform-grok-bot-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-platform-grok-bot-zh-TW.webp" width="760" height="383" alt="Grok Bot 三步驟圖解串接：在 Connect apps 或對話中新增自訂遠端 MCP、完成 OAuth 2.1 授權，並可選填主動回推 HTTPS Webhook 觸發網址。" loading="lazy" />
+            </a>
+            <figcaption>Grok Bot 除了支援 Remote MCP 查詢與派工，還可選配入站 HTTPS Webhook 實現完成自動通知。</figcaption>
+          </figure>
+          <ol class="doc-steps">
+            <li><p>在 Grok Bot 開啟 <b>Connect apps / Plugins → Add custom remote MCP server</b>（或直接在對話中請 Grok Bot 建立自訂 Remote MCP 連接器）。</p></li>
+            <li><p>貼上你的 <b>Remote MCP 位址</b>（<code>https://…/mcp/external</code>），並在 <a href="#connect-approve">Harness Relay 授權頁</a>完成 OAuth 2.1 登入（或貼入個人權杖）。</p></li>
+            <li><p><i>選配主動推播</i>：複製 Grok Bot 的入站 HTTPS Webhook Trigger 網址，貼到 Harness Relay 該 Bot 列的<a href="#external-bots-webhook">設定 Webhook</a>，任務完成或需要確認時就會自動叫醒 Grok Bot。</p></li>
+          </ol>
+
+          <h3 id="platform-openai-dot">OpenAI Dot</h3>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-platform-openai-dot-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-platform-openai-dot-zh-TW.webp" width="760" height="364" alt="OpenAI Dot 三步驟圖解串接：在 ChatGPT 開啟開發者模式並新增自訂 MCP、填入 Remote MCP 位址與 OAuth，最後在 Harness Relay 同意頁允許連線並測試。" loading="lazy" />
+            </a>
+            <figcaption>在 ChatGPT 帳號加入自訂 MCP 後，OpenAI Dot 會自動繼承授權的工具。</figcaption>
+          </figure>
+          <ol class="doc-steps">
+            <li><p>打開 <code>chatgpt.com</code>，若看不到自訂連接器，先在帳號設定開啟 <b>Developer mode（開發者模式）</b>，再進入 <b>Connectors / Plugins → + Add custom MCP server</b>。</p></li>
+            <li><p>名稱填入 <b>Harness Relay</b>、貼上 <b>Remote MCP 位址</b>（<code>https://…/mcp/external</code>）、驗證選擇 <b>OAuth</b>，勾選確認提示後按下建立。</p></li>
+            <li><p>在 <a href="#connect-approve">Harness Relay 授權頁</a>點選<b>允許連線</b>（建議初次先選<b>唯讀</b>測試 <code>relay_get_attention</code>，順暢後再開放<b>讀寫</b>派發任務）。</p></li>
+          </ol>
+
+          <h3 id="platform-meta-muse">Meta Muse</h3>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-platform-meta-muse-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-platform-meta-muse-zh-TW.webp" width="760" height="364" alt="Meta Muse 三步驟圖解串接：打開 Settings Connectors 或直接請 Muse 建立自訂連接器、貼上 Remote MCP 位址並用 OAuth 2.1 或安全憑證庫個人權杖驗證，最後安全委派工作。" loading="lazy" />
+            </a>
+            <figcaption>Meta Muse 支援 OAuth 2.1 自訂連接器，也可在安全憑證庫中保存一次性個人 Bearer 權杖。</figcaption>
+          </figure>
+          <ol class="doc-steps">
+            <li><p>打開 Meta Muse（網頁、App 或 WhatsApp）前往 <b>Settings → Connectors → Custom connector</b>，或直接在對話中請 Muse 建立自訂遠端 MCP 連接器。</p></li>
+            <li><p>貼上你的 <b>Remote MCP 位址</b>（<code>https://…/mcp/external</code>）並完成 <a href="#connect-approve">OAuth 2.1 授權</a>；若你的 Muse 環境採靜態權杖，可在 Harness Relay 下方建立一次性個人 Bearer 權杖（<code>hrb_…</code>）並存進 Muse 的 <b>Secure Credentials Store</b>。</p></li>
+            <li><p>完成後即可請 Muse 檢視專案狀態或草擬任務規劃，人工核准、寄件匣與專案資料夾分享仍留在 Harness Relay 內。</p></li>
+          </ol>
+
+          <h3 id="connect-approve">在 Harness Relay 確認授權</h3>
+          <p>
+            外部 Bot 發起 OAuth 2.1 登入時，請在已登入的 Harness Relay 瀏覽器檢視授權頁（走共用通道或分流通道、Web UI
+            維持私有時，授權端點會顯示一鍵連結，點開即可回到本機或 Tailnet 的授權畫面）。確認權限範圍與安全邊界後，按
+            <b>允許連線</b>。
+          </p>
+          <figure class="doc-figure">
+            <a href="../../../assets/media/docs/ext-bots-https-5-consent-zh-TW.webp">
+              <img src="../../../assets/media/docs/ext-bots-https-5-consent-zh-TW.webp" width="572" height="516" alt="Grok Bot 的 OAuth 2.1 授權畫面，顯示權限範圍選擇、四條永久安全邊界，並以橘框標示「允許連線」按鈕。" loading="lazy" />
+            </a>
+            <figcaption>確認權限與安全邊界後，按下「允許連線」完成串接。</figcaption>
+          </figure>
         </section>
 
         <section id="external-bots-webhook" aria-labelledby="external-bots-webhook-title">

@@ -8627,6 +8627,7 @@ export const en: Messages = {
     saving: 'Saving…',
     saved: 'External bot settings saved.',
     guideTitle: 'Quick setup by platform',
+    guideHint: 'Open the illustrated step-by-step setup guide for your platform:',
     presets: {
       'claude-duet': 'Claude Duet',
       'grok-bot': 'Grok Bot',
@@ -8634,27 +8635,11 @@ export const en: Messages = {
       'meta-muse': 'Meta Muse',
       custom: 'Custom MCP',
     },
-    guides: {
-      'claude-duet': [
-        'On claude.ai, open Customize → Connectors → + Add → Add custom connector (Claude Duet shares these connectors).',
-        'Paste the Remote MCP URL above and pick OAuth (automatic DCR) or enter a personal Bearer token.',
-        'Approve the connection in Harness Relay, then ask Claude Duet for your attention digest or to start an async team task.',
-      ],
-      'grok-bot': [
-        'In Grok Bot, open Settings → Plugins → Add custom remote MCP server.',
-        'Paste the Remote MCP URL above and finish OAuth 2.1 sign-in (or paste a Bearer token).',
-        'To wake Grok Bot automatically when a task finishes or needs you, add its HTTPS Webhook Trigger URL on that bot row below.',
-      ],
-      'openai-dot': [
-        'In ChatGPT, open Plugins / Connectors and add a custom MCP connector (OpenAI Dot shares its permissions).',
-        'Paste the Remote MCP URL above and approve the OAuth 2.1 consent prompt in Harness Relay.',
-        'Try asking your Dot for relay_get_attention first, then grant write scope if you want it to start team tasks.',
-      ],
-      'meta-muse': [
-        'In Meta Muse, open Settings → Connectors → Add custom connector.',
-        'Paste the Remote MCP URL above and review the requested scope on Harness Relay’s consent screen.',
-        'Once connected, Muse can check project status or delegate tasks while confirmations remain in Harness Relay.',
-      ],
+    guideSummaries: {
+      'claude-duet': 'claude.ai → Connectors → Add custom connector',
+      'grok-bot': 'Grok Bot → Connect apps / Plugins → Custom MCP',
+      'openai-dot': 'ChatGPT → Developer mode → Add custom MCP',
+      'meta-muse': 'Meta Muse → Settings → Connectors → Custom',
     },
     createTitle: 'Create personal token (or configure webhook)',
     botName: 'Bot name',

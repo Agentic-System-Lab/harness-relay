@@ -29,6 +29,14 @@ describe("the app's links to the website's docs", () => {
     expect(siteDocUrl('zh-TW', 'externalBotHttpsSetup')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/external-bots/#external-bots-https`);
     expect(siteDocUrl('en', 'externalBotWebhookSetup')).toBe(`${HARNESS_RELAY_URL}docs/external-bots/#external-bots-webhook`);
     expect(siteDocUrl('zh-TW', 'externalBotWebhookSetup')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/external-bots/#external-bots-webhook`);
+    expect(siteDocUrl('en', 'externalBotClaudeDuet')).toBe(`${HARNESS_RELAY_URL}docs/external-bots/#platform-claude-duet`);
+    expect(siteDocUrl('zh-TW', 'externalBotClaudeDuet')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/external-bots/#platform-claude-duet`);
+    expect(siteDocUrl('en', 'externalBotGrokBot')).toBe(`${HARNESS_RELAY_URL}docs/external-bots/#platform-grok-bot`);
+    expect(siteDocUrl('zh-TW', 'externalBotGrokBot')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/external-bots/#platform-grok-bot`);
+    expect(siteDocUrl('en', 'externalBotOpenaiDot')).toBe(`${HARNESS_RELAY_URL}docs/external-bots/#platform-openai-dot`);
+    expect(siteDocUrl('zh-TW', 'externalBotOpenaiDot')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/external-bots/#platform-openai-dot`);
+    expect(siteDocUrl('en', 'externalBotMetaMuse')).toBe(`${HARNESS_RELAY_URL}docs/external-bots/#platform-meta-muse`);
+    expect(siteDocUrl('zh-TW', 'externalBotMetaMuse')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/external-bots/#platform-meta-muse`);
     expect(siteDocUrl('en', 'remotePreview')).toBe(`${HARNESS_RELAY_URL}docs/phone/#app-previews`);
     expect(siteDocUrl('zh-TW', 'remotePreview')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/phone/#app-previews`);
     expect(siteDocUrl('en', 'aiCollaboration')).toBe(`${HARNESS_RELAY_URL}docs/ai-collaboration/#mindset-shift`);

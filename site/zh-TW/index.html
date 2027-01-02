@@ -3352,45 +3352,44 @@
       <section class="section" id="external-bots" aria-labelledby="external-bots-title">
         <div class="wrap">
           <div class="section-head">
-            <h2 id="external-bots-title">連結你自己的個人助理</h2>
+            <h2 id="external-bots-title">把手機上的個人助理，變成家裡 AI 團隊的遙控器</h2>
             <p class="lead">
-              不在電腦前也沒關係。透過標準 Remote MCP 與 OAuth 2.1 串接 <b>Grok Bot</b>、<b>Claude Duet</b>、<b>OpenAI Dot</b>、<b>Meta Muse</b>
-              或其他個人助理，隨時查看待辦、讀專案看板、派發受控任務（預設「替我核准」），同時把核准權與密鑰留在 Harness Relay 內。
-              <a href="docs/external-bots/">查看外部 Bot 串接指南</a>
+              人不在電腦前，工作一樣往前走。連上你平常在用的 <b>Grok Bot</b>、<b>Claude Duet</b>、<b>OpenAI Dot</b> 或 <b>Meta Muse</b>，搭車時問一句就知道哪件事在等你、隨手交辦任務、跑完主動傳訊通知你——真正要改重要檔案、寄信或動到敏感權限時，還是留回你電腦上的 Harness Relay 由你拍板。
+              <a href="docs/external-bots/">看圖文串接步驟</a>
             </p>
           </div>
 
           <div class="bots-bar">
             <div class="bots-platforms-row">
-              <label class="bot-client-label" for="bot-client-select">個人助理</label>
+              <label class="bot-client-label" for="bot-client-select">你的個人助理</label>
               <div class="bot-client-select-wrap">
                 <select id="bot-client-select" class="bot-client-select" data-bot-client-select>
                   <option
                     value="grok-bot"
                     selected
                     data-bot-label="Grok Bot"
-                    data-bot-hint="設定 → Plugins → 新增自訂 Remote MCP（/mcp/external）。支援 OAuth 2.1、範圍 Bearer 權杖與簽章 HTTPS Webhook（task.done / task.needs_user）。"
+                    data-bot-hint="在 Grok Bot 連上一次後，隨時就能查進度、派工作，任務做完或卡關時還能主動傳訊叫醒你。"
                   >
                     Grok Bot
                   </option>
                   <option
                     value="claude-duet"
                     data-bot-label="Claude Duet"
-                    data-bot-hint="claude.ai → Customize → Connectors → Add custom connector（/mcp/external）。支援自動 OAuth 2.1（PKCE + DCR）或個人 Bearer 權杖。"
+                    data-bot-hint="在 claude.ai 加好一次連接器，Claude Duet 就會自動連上，並直接在對話裡顯示專案看板與任務狀態卡片。"
                   >
                     Claude Duet
                   </option>
                   <option
                     value="openai-dot"
                     data-bot-label="OpenAI Dot"
-                    data-bot-hint="ChatGPT Plugins / Connectors → 新增自訂 MCP 連接器（/mcp/external），並在已登入的 Harness Relay 瀏覽器確認 OAuth 2.1 授權。"
+                    data-bot-hint="在 ChatGPT 連上一次後，OpenAI Dot 就能隨時回報電腦上的專案進度，或在你的安全範圍內開跑新任務。"
                   >
                     OpenAI Dot
                   </option>
                   <option
                     value="meta-muse"
                     data-bot-label="Meta Muse"
-                    data-bot-hint="Settings → Connectors → Add custom connector（/mcp/external），於 Harness Relay 授權同意頁確認唯讀或讀寫範圍。"
+                    data-bot-hint="在 Meta Muse 連上後，就能隨時追進度、把靈感加進看板，重要決定一樣留回電腦等你確認。"
                   >
                     Meta Muse
                   </option>
@@ -3399,11 +3398,11 @@
               <span class="bots-also">＋ 其他支援 Remote MCP 的個人助理</span>
             </div>
             <p class="bots-platform-note" data-bot-hint-out>
-              設定 → Plugins → 新增自訂 Remote MCP（<code>/mcp/external</code>）。支援 OAuth 2.1、範圍 Bearer 權杖與簽章 HTTPS Webhook（<code>task.done</code> / <code>task.needs_user</code>）。
+              在 Grok Bot 連上一次後，隨時就能查進度、派工作，任務做完或卡關時還能主動傳訊叫醒你。
             </p>
           </div>
 
-          <div class="bots-stage" data-bots data-picker-label="選擇使用場景">
+          <div class="bots-stage" data-bots data-picker-label="選擇生活場景">
             <div class="bots-rail" role="tablist" aria-label="個人助理使用場景">
               <button
                 class="bot-tab"
@@ -3415,8 +3414,8 @@
                 tabindex="0"
                 data-bot-tab="commute"
               >
-                <span class="bot-tab-name">出門通勤，先掃一眼工作區</span>
-                <span class="bot-tab-tag">0 token</span>
+                <span class="bot-tab-name">搭車前問一句：今天哪裡卡住？</span>
+                <span class="bot-tab-tag">免費秒查</span>
               </button>
               <button
                 class="bot-tab"
@@ -3428,8 +3427,8 @@
                 tabindex="-1"
                 data-bot-tab="project-inspect"
               >
-                <span class="bot-tab-name">查看板並背景問專案首席</span>
-                <span class="bot-tab-tag">不吵醒團隊</span>
+                <span class="bot-tab-name">開會空檔，偷看專案進度</span>
+                <span class="bot-tab-tag">不打斷團隊</span>
               </button>
               <button
                 class="bot-tab"
@@ -3441,8 +3440,8 @@
                 tabindex="-1"
                 data-bot-tab="single-task"
               >
-                <span class="bot-tab-name">臨時小事，開單一任務</span>
-                <span class="bot-tab-tag">Webhook</span>
+                <span class="bot-tab-name">想到小事，順手丟去查</span>
+                <span class="bot-tab-tag">做好通知你</span>
               </button>
               <button
                 class="bot-tab"
@@ -3454,8 +3453,8 @@
                 tabindex="-1"
                 data-bot-tab="project-extend"
               >
-                <span class="bot-tab-name">現有專案加卡與派任務</span>
-                <span class="bot-tab-tag">Worktree</span>
+                <span class="bot-tab-name">靈光一閃，直接加進現有專案</span>
+                <span class="bot-tab-tag">獨立複本</span>
               </button>
               <button
                 class="bot-tab"
@@ -3467,8 +3466,8 @@
                 tabindex="-1"
                 data-bot-tab="new-project"
               >
-                <span class="bot-tab-name">從零起新專案，擬好規劃</span>
-                <span class="bot-tab-tag">等你拍板</span>
+                <span class="bot-tab-name">人在外面先起案，回電腦直接開工</span>
+                <span class="bot-tab-tag">等你點頭</span>
               </button>
             </div>
 
@@ -3481,61 +3480,61 @@
                 data-bot-panel="commute"
               >
                 <div class="bot-panel-bar">
-                  <span class="bot-panel-crumb">場景 1 · 出門通勤，先掃一眼工作區</span>
-                  <span class="chip">read 權限 · 完全不花 agent 額度</span>
+                  <span class="bot-panel-crumb">場景 1 · 還沒開電腦，先掌握全域</span>
+                  <span class="chip">1 秒回覆 · 不消耗任何 agent 額度</span>
                 </div>
                 <div class="bot-panel-head">
-                  <h3>還沒開電腦，先掌握所有待核准與專案進度</h3>
-                  <p>一次取得脫敏後的精簡待辦清單與各專案完成度，完全不消耗 coding agent 額度。</p>
+                  <h3>問一句，就知道哪件事在等你點頭</h3>
+                  <p>手機隨手一問，立刻列出所有等待核准的動作、待寄草稿與每個專案的完成度。</p>
                 </div>
                 <div class="bot-prompt">
-                  <span class="bot-prompt-who">你 → <b data-bot-name>Grok Bot</b></span>
-                  <p>「幫我看 Harness Relay 現在有沒有卡在等我核准或回問題的，順便報一下所有專案進度。」</p>
+                  <span class="bot-prompt-who">你對 <b data-bot-name>Grok Bot</b> 說</span>
+                  <p>「我等等要開會，幫我看一下電腦上有沒有任務卡在等我確認，順便報各個專案現在做到哪了。」</p>
                 </div>
                 <div class="bot-flow">
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label"><span data-bot-name>Grok Bot</span> 做什麼</p>
+                    <p class="bot-flow-label"><span data-bot-name>Grok Bot</span> 怎麼幫你查</p>
                     <ol class="bot-calls">
                       <li>
-                        <span class="bot-call-head"><code>relay_get_attention</code></span>
-                        <span class="bot-call-desc">讀取確定性待處理摘要（工具核准、提問、待送出匣草稿、交回與專案審閱）與深連結。</span>
+                        <span class="bot-call-head">整理待你確認的清單 <code>relay_get_attention</code></span>
+                        <span class="bot-call-desc">一次抓出待核准操作、提問與待寄草稿，附上回到 Harness Relay 的直達連結。</span>
                       </li>
                       <li>
-                        <span class="bot-call-head"><code>relay_list_projects</code></span>
-                        <span class="bot-call-desc">回傳所有專案的 done/total 進度、執行中任務數、規劃狀態與專案深連結。</span>
+                        <span class="bot-call-head">匯報每個專案進度 <code>relay_list_projects</code></span>
+                        <span class="bot-call-desc">直接讀取本機進度狀態，1 秒回覆，完全不花 coding agent 的額度。</span>
                       </li>
                     </ol>
                   </div>
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">你拿到什麼</p>
+                    <p class="bot-flow-label">你手機上立刻看到</p>
                     <div class="bot-card">
                       <div class="bot-card-row">
                         <span class="bot-dot is-decide" aria-hidden="true"></span>
                         <div class="bot-card-main">
                           <b>Payment 重構</b>
-                          <span>1 筆工具核准、1 則待送出匣草稿待確認——附深連結回到 Harness Relay 親自核准</span>
+                          <span>1 個指令等你核准、1 封郵件草稿等你確認——點連結回 Harness Relay 決定</span>
                         </div>
                       </div>
                       <div class="bot-card-row">
                         <span class="bot-dot is-info" aria-hidden="true"></span>
                         <div class="bot-card-main">
                           <b>API v2 遷移</b>
-                          <span>4 / 6 已完成 · 1 執行中 · 專案看板深連結</span>
+                          <span>已完成 4 / 6 個任務 · 1 個正在進行中</span>
                         </div>
                       </div>
                       <div class="bot-card-row">
                         <span class="bot-dot is-ok" aria-hidden="true"></span>
                         <div class="bot-card-main">
                           <b>App v2</b>
-                          <span>3 / 5 已完成 · 目前無待處理項目</span>
+                          <span>已完成 3 / 5 個任務 · 目前一路順暢</span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="bot-takeaway">
-                  <p>全程確定性讀取本機狀態並自動遮蔽機密，完全沒花 coding agent 額度，也不會打斷進行中的任務。</p>
-                  <a href="docs/external-bots/">設定與工具清單</a>
+                  <p>秒回、不花額度，也不會打斷正在跑的團隊；真正要寄信或放行，都等你回到 Harness Relay 親自拍板。</p>
+                  <a href="docs/external-bots/">看圖文串接步驟</a>
                 </div>
               </article>
 
@@ -3547,54 +3546,54 @@
                 data-bot-panel="project-inspect"
               >
                 <div class="bot-panel-bar">
-                  <span class="bot-panel-crumb">場景 2 · 查專案細節，不吵醒正在跑的團隊</span>
-                  <span class="chip">免費讀看板 ＋ 唯讀問首席</span>
+                  <span class="bot-panel-crumb">場景 2 · 開會空檔，快速掌握重點</span>
+                  <span class="chip">不吵醒正在趕工的成員</span>
                 </div>
                 <div class="bot-panel-head">
-                  <h3>先秒讀完整看板，需要綜合推理再請首席成員作答</h3>
-                  <p>把「免費查進度」與「跨執行緒問專案首席」拆開，既省額度又不喚醒執行中的任務。</p>
+                  <h3>翻開專案看板，順便問負責人哪裡有風險</h3>
+                  <p>先秒看還剩哪些卡片，需要跨對話歸納時只問專案首席，不打斷手邊正在執行的團隊。</p>
                 </div>
                 <div class="bot-prompt">
-                  <span class="bot-prompt-who">你 → <b data-bot-name>Grok Bot</b></span>
-                  <p>「打開『API v2 遷移』專案看板看有哪些卡片還沒做，再問專案首席目前哪些 API 還有相容性風險。」</p>
+                  <span class="bot-prompt-who">你對 <b data-bot-name>Grok Bot</b> 說</span>
+                  <p>「『API v2 遷移』看板還剩什麼沒做？順便問一下專案負責人，哪幾個介面最容易出相容性問題。」</p>
                 </div>
                 <div class="bot-flow">
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label"><span data-bot-name>Grok Bot</span> 做什麼</p>
+                    <p class="bot-flow-label"><span data-bot-name>Grok Bot</span> 怎麼幫你查</p>
                     <ol class="bot-calls">
                       <li>
-                        <span class="bot-call-head"><code>relay_get_project</code></span>
-                        <span class="bot-call-desc">免費秒讀完整看板：執行緒、依賴、卡住原因、卡片、Ledger 與待辦項目。</span>
+                        <span class="bot-call-head">翻開專案看板 <code>relay_get_project</code></span>
+                        <span class="bot-call-desc">免費秒看未完成卡片、卡關項目與最新進展，所有密碼與金鑰自動遮蔽。</span>
                       </li>
                       <li>
-                        <span class="bot-call-head"><code>relay_ask_project</code><span class="bot-call-sep" aria-hidden="true">→</span><code>relay_get_project_ask</code></span>
-                        <span class="bot-call-desc">請專案首席成員在背景作答，稍後讀回已脫敏的跨執行緒綜合結論。</span>
+                        <span class="bot-call-head">安靜請教專案首席 <code>relay_ask_project</code><span class="bot-call-sep" aria-hidden="true">→</span><code>relay_get_project_ask</code></span>
+                        <span class="bot-call-desc">只請專案首席成員整理跨對話結論，不改檔、也不驚動正在跑的任務。</span>
                       </li>
                     </ol>
                   </div>
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">你拿到什麼</p>
+                    <p class="bot-flow-label">你手機上立刻看到</p>
                     <div class="bot-card">
                       <div class="bot-card-row">
                         <span class="bot-dot is-info" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>看板快照 · 2 張未完成卡片</b>
-                          <span>「v2 OAuth token 相容層」（進行中）·「Webhook payload 轉換」（等待 schema 確認）</span>
+                          <b>看板還有 2 張未完成卡片</b>
+                          <span>「v2 登入相容層」（進行中）·「Webhook 格式轉換」（等待規格確認）</span>
                         </div>
                       </div>
                       <div class="bot-card-row">
                         <span class="bot-dot is-ok" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>專案首席綜合結論（已脫敏）</b>
-                          <span>彙整 3 個跨執行緒的破壞性欄位差異與建議驗證順序，執行中的任務完全未被喚醒。</span>
+                          <b>專案首席重點提醒</b>
+                          <span>幫你點出 3 個可能影響舊版客戶端的欄位與建議上線順序，原本的工作完全沒被打斷。</span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="bot-takeaway">
-                  <p>查清單與進度用 <code>relay_get_project</code> 免費秒回；需要跨執行緒綜合推理才用 <code>relay_ask_project</code>，只動首席成員、不喚醒執行任務也不改檔。</p>
-                  <a href="docs/external-bots/">設定與工具清單</a>
+                  <p>像隨時帶著一位懂全局的專案特助，走到哪都能聽簡報，又不干擾電腦裡的團隊繼續產出。</p>
+                  <a href="docs/external-bots/">看圖文串接步驟</a>
                 </div>
               </article>
 
@@ -3606,54 +3605,54 @@
                 data-bot-panel="single-task"
               >
                 <div class="bot-panel-bar">
-                  <span class="bot-panel-crumb">場景 3 · 臨時冒出獨立小事，用「單一任務」別開專案</span>
-                  <span class="chip">write 權限 · External Bots 群組</span>
+                  <span class="bot-panel-crumb">場景 3 · 走在路上想到一件小事</span>
+                  <span class="chip">收在專屬群組 · 查完主動通知</span>
                 </div>
                 <div class="bot-panel-head">
-                  <h3>快速派單排查、隨時追問或煞車，跑完主動推播</h3>
-                  <p>對話自動收進 External Bots 群組並標示來源標籤，完全不弄亂你原本的對話清單。</p>
+                  <h3>順手交辦一件排查，查好自動傳摘要給你</h3>
+                  <p>開一個乾淨的獨立任務去跑，想補充說明或中途喊停一句話就行，完全不弄亂你原本的對話列表。</p>
                 </div>
                 <div class="bot-prompt">
-                  <span class="bot-prompt-who">你 → <b data-bot-name>Grok Bot</b></span>
-                  <p>「幫我在 <code>/work/my-app</code> 開一個唯讀任務，找出為什麼昨天 CI 的 Playwright 測試逾時，好了通知我。」</p>
+                  <span class="bot-prompt-who">你對 <b data-bot-name>Grok Bot</b> 說</span>
+                  <p>「幫我查一下 <code>my-app</code> 昨天為什麼自動測試逾時，查完再把結論告訴我。」</p>
                 </div>
                 <div class="bot-flow">
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label"><span data-bot-name>Grok Bot</span> 做什麼</p>
+                    <p class="bot-flow-label"><span data-bot-name>Grok Bot</span> 怎麼幫你辦</p>
                     <ol class="bot-calls">
                       <li>
-                        <span class="bot-call-head"><code>relay_start_task</code></span>
-                        <span class="bot-call-desc">不帶 <code>groupId</code>：對話自動收進 <b>External Bots</b> 群組並標上 <span data-bot-name>Grok Bot</span> 來源標籤。</span>
+                        <span class="bot-call-head">開啟獨立小任務 <code>relay_start_task</code></span>
+                        <span class="bot-call-desc">自動收進 <b>External Bots</b> 群組並標上 <span data-bot-name>Grok Bot</span> 來源標籤，不混進你的日常對話。</span>
                       </li>
                       <li>
-                        <span class="bot-call-head"><code>relay_send_message</code><span class="bot-call-sep" aria-hidden="true">/</span><code>relay_stop_task</code></span>
-                        <span class="bot-call-desc">想補一句「順便比對上一版 commit」或發現方向不對立刻中止——僅能操作同一助理建立的任務。</span>
+                        <span class="bot-call-head">隨時補問或喊停 <code>relay_send_message</code><span class="bot-call-sep" aria-hidden="true">/</span><code>relay_stop_task</code></span>
+                        <span class="bot-call-desc">想多補一句條件或直接中止都行，而且助理只能動它自己開的任務。</span>
                       </li>
                     </ol>
                   </div>
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">你拿到什麼</p>
+                    <p class="bot-flow-label">你手機上立刻看到</p>
                     <div class="bot-card">
                       <div class="bot-card-row">
                         <span class="bot-dot is-info" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>External Bots · CI Playwright 逾時排查</b>
-                          <span>來源：<span data-bot-name>Grok Bot</span> · 唯讀權限 · 套用軟預算上限</span>
+                          <b>已啟動 · 自動測試逾時排查</b>
+                          <span>歸類於 External Bots · 來源 <span data-bot-name>Grok Bot</span> · 套用安全權限與預算上限</span>
                         </div>
                       </div>
                       <div class="bot-card-row">
                         <span class="bot-dot is-ok" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>主動 <code>task.done</code> Webhook 回報</b>
-                          <span>跑完自動叫醒助理把重點摘要與深連結丟給你（若你正看著 Harness Relay 則自動靜默）。</span>
+                          <b>查完了！自動把摘要傳給你</b>
+                          <span>任務一結束就主動推播重點與連結（如果你人就在電腦前看畫面，則貼心靜音不打擾）。</span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="bot-takeaway">
-                  <p>獨立小事不必開專案；外部助理永遠無法寫入或中止你手動建立的對話。</p>
-                  <a href="docs/external-bots/">設定與工具清單</a>
+                  <p>你手動開的對話完全不受影響——外部助理永遠無法插手或中止你自己的工作。</p>
+                  <a href="docs/external-bots/">看圖文串接步驟</a>
                 </div>
               </article>
 
@@ -3665,54 +3664,54 @@
                 data-bot-panel="project-extend"
               >
                 <div class="bot-panel-bar">
-                  <span class="bot-panel-crumb">場景 4 · 幫現有專案加卡片或派新分支任務</span>
-                  <span class="chip">Worktree 隔離 · 雙重權限夾制</span>
+                  <span class="bot-panel-crumb">場景 4 · 靈感來了，立刻記進專案</span>
+                  <span class="chip">獨立工作複本 · 不動你的原始檔案</span>
                 </div>
                 <div class="bot-panel-head">
-                  <h3>把新點子補進現有專案看板，並在隔離工作樹開分支排查</h3>
-                  <p>Bot 署名新增卡片不覆蓋你手寫的項目，派進專案的任務自動建立獨立 git worktree。</p>
+                  <h3>把新點子加上看板，同時派人先在安全複本裡檢查</h3>
+                  <p>助理加的卡片都會清楚署名，派進專案的工作也會在獨立複本裡執行，絕不偷偷覆蓋你本來的程式碼。</p>
                 </div>
                 <div class="bot-prompt">
-                  <span class="bot-prompt-who">你 → <b data-bot-name>Grok Bot</b></span>
-                  <p>「在『App v2』專案看板加一張 todo 卡片『補齊 320px 暗黑模式截圖』，再在同一個專案裡開一個任務去檢查 <code>styles.css</code> 的水平捲軸。」</p>
+                  <span class="bot-prompt-who">你對 <b data-bot-name>Grok Bot</b> 說</span>
+                  <p>「幫我在『App v2』專案加一張待辦『補齊手機暗黑模式截圖』，順便開個任務先檢查 <code>styles.css</code> 有沒有破版。」</p>
                 </div>
                 <div class="bot-flow">
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label"><span data-bot-name>Grok Bot</span> 做什麼</p>
+                    <p class="bot-flow-label"><span data-bot-name>Grok Bot</span> 怎麼幫你辦</p>
                     <ol class="bot-calls">
                       <li>
-                        <span class="bot-call-head"><code>relay_add_project_card</code></span>
-                        <span class="bot-call-desc">新增署名 <span data-bot-name>Grok Bot</span> 的 <code>todo</code> 卡片，絕不會覆蓋或核准你手寫的卡片。</span>
+                        <span class="bot-call-head">新增署名待辦卡 <code>relay_add_project_card</code></span>
+                        <span class="bot-call-desc">加上標明 <span data-bot-name>Grok Bot</span> 新增的待辦卡，絕不覆蓋或更動你手寫的卡片。</span>
                       </li>
                       <li>
-                        <span class="bot-call-head"><code>relay_start_task</code><span class="bot-call-arg">groupId · purpose</span></span>
-                        <span class="bot-call-desc">專案綁定資料夾時自動建立獨立 git worktree，權限同時受「外部 Bot 上限」與「專案權限」夾制。</span>
+                        <span class="bot-call-head">在獨立複本開跑 <code>relay_start_task</code></span>
+                        <span class="bot-call-desc">自動建立專案資料夾的隔離複本來檢查，並遵守你設下的較嚴格權限。</span>
                       </li>
                     </ol>
                   </div>
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">你拿到什麼</p>
+                    <p class="bot-flow-label">你手機上立刻看到</p>
                     <div class="bot-card">
                       <div class="bot-card-row">
                         <span class="bot-dot is-ok" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>已新增卡片 · App v2 看板</b>
-                          <span>「補齊 320px 暗黑模式截圖」· 狀態：todo · 署名 <span data-bot-name>Grok Bot</span></span>
+                          <b>App v2 看板多了新卡片</b>
+                          <span>「補齊手機暗黑模式截圖」· 清楚標註由 <span data-bot-name>Grok Bot</span> 新增</span>
                         </div>
                       </div>
                       <div class="bot-card-row">
                         <span class="bot-dot is-info" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>專案新分支任務 · styles.css 水平捲軸檢查</b>
-                          <span>獨立 git worktree · 若專案設為唯讀，即使 Bot 上限開到允許修改檔案也會自動夾成唯讀</span>
+                          <b>版面檢查已在獨立複本開跑</b>
+                          <span>原始專案資料夾原封不動，等你回電腦看過沒問題再決定要不要套用</span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="bot-takeaway">
-                  <p>分支任務的修改不會直接寫入專案資料夾——將變更分享回主資料夾始終保留給你在 Harness Relay 介面親自確認。</p>
-                  <a href="docs/external-bots/">設定與工具清單</a>
+                  <p>好點子不會走到一半忘記，而把修改合併回主資料夾永遠留給你親手按確認。</p>
+                  <a href="docs/external-bots/">看圖文串接步驟</a>
                 </div>
               </article>
 
@@ -3724,54 +3723,54 @@
                 data-bot-panel="new-project"
               >
                 <div class="bot-panel-bar">
-                  <span class="bot-panel-crumb">場景 5 · 從零起新專案，先做準備等你回電腦拍板</span>
-                  <span class="chip">planMode: review · 人工拍板啟動</span>
+                  <span class="bot-panel-crumb">場景 5 · 人在外面，先把明天的工作排好</span>
+                  <span class="chip">先擬草案 · 回電腦一鍵開跑</span>
                 </div>
                 <div class="bot-panel-head">
-                  <h3>人在外面先起案擬規劃，回到電腦直接檢視並啟動</h3>
-                  <p>建立帶來源標籤與軟預算上限的專案，請首席成員在背景擬出提案放到看板上等你確認。</p>
+                  <h3>回到座位時，完整的專案計畫已經排在看板上等你</h3>
+                  <p>在手機上說出目標，讓團隊先把執行步驟拆好放上看板，不會趁你不在就自己亂開一堆任務。</p>
                 </div>
                 <div class="bot-prompt">
-                  <span class="bot-prompt-who">你 → <b data-bot-name>Grok Bot</b></span>
-                  <p>「開一個叫『結帳效能健檢』的專案，目標是把結帳 API P95 壓到 200ms 內，綁定 <code>/work/checkout</code>，權限 edit、review 設 manual，先請首席擬一份規劃。」</p>
+                  <span class="bot-prompt-who">你對 <b data-bot-name>Grok Bot</b> 說</span>
+                  <p>「幫我開一個『結帳速度優化』新專案，目標是把結帳回應壓到 200ms 內，先請團隊擬一份計畫放著等我回來確認。」</p>
                 </div>
                 <div class="bot-flow">
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label"><span data-bot-name>Grok Bot</span> 做什麼</p>
+                    <p class="bot-flow-label"><span data-bot-name>Grok Bot</span> 怎麼幫你辦</p>
                     <ol class="bot-calls">
                       <li>
-                        <span class="bot-call-head"><code>relay_create_project</code><span class="bot-call-arg">planMode: 'review'</span></span>
-                        <span class="bot-call-desc">建立帶 <span data-bot-name>Grok Bot</span> 標籤、權限夾制與軟預算上限的專案，並請首席成員於背景擬出任務規劃。</span>
+                        <span class="bot-call-head">起案並請首席擬計畫 <code>relay_create_project</code></span>
+                        <span class="bot-call-desc">建好帶預算上限的新專案，請首席先把拆好的任務草案放上看板等待審閱。</span>
                       </li>
                       <li>
-                        <span class="bot-call-head"><code>relay_plan_project</code><span class="bot-call-sep" aria-hidden="true">/</span><code>relay_post_project_message</code></span>
-                        <span class="bot-call-desc">想微調方向時帶 <code>request</code> 重擬，或在這個 Bot 專案看板留言、喚醒同一助理開啟的執行緒。</span>
+                        <span class="bot-call-head">調整方向或留備註 <code>relay_plan_project</code><span class="bot-call-sep" aria-hidden="true">/</span><code>relay_post_project_message</code></span>
+                        <span class="bot-call-desc">想微調計畫或補充備註隨時可說，回到電腦直接檢視一鍵啟動。</span>
                       </li>
                     </ol>
                   </div>
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">你拿到什麼</p>
+                    <p class="bot-flow-label">你手機上立刻看到</p>
                     <div class="bot-card">
                       <div class="bot-card-row">
                         <span class="bot-dot is-ok" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>結帳效能健檢</b>
-                          <span>標籤：<span data-bot-name>Grok Bot</span> · 允許修改檔案 · 手動審閱 · 軟預算上限保護</span>
+                          <b>新專案已就緒 · 結帳速度優化</b>
+                          <span>標記來源 <span data-bot-name>Grok Bot</span> · 已套用安全權限與預算上限</span>
                         </div>
                       </div>
                       <div class="bot-card-row">
                         <span class="bot-dot is-decide" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>提案已放到看板，等你回電腦拍板</b>
-                          <span>一律採 review 模式待你審閱，不會背景自動亂開一堆執行緒消耗額度</span>
+                          <b>任務草案已排好，等你點頭開工</b>
+                          <span>團隊先擬完規劃就暫停，絕不會趁你不在背景偷偷狂開任務燒額度</span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="bot-takeaway">
-                  <p>規劃提案永遠等你拍板才展開執行；修改專案目標與合併專案資料夾同樣僅限本人操作。</p>
-                  <a href="docs/external-bots/">設定與工具清單</a>
+                  <p>省下等規劃的時間，又把真正開工與改目標的決定權牢牢握在你手裡。</p>
+                  <a href="docs/external-bots/">看圖文串接步驟</a>
                 </div>
               </article>
             </div>
@@ -3779,22 +3778,21 @@
 
           <ul class="bots-points">
             <li>
-              <h3>預設關閉，開箱即用「替我核准」</h3>
+              <h3>預設關閉，你點頭才開啟</h3>
               <p>
-                在 <b>設定 → 進階 → 外部 Bot</b> 開啟前，所有 <code>/mcp/external</code> 與 <code>/.well-known/oauth-*</code> 端點一律回傳
-                <code>404</code>。任務預設採用<b>替我核准</b>（沙盒內允許修改檔案並由首席成員預審日常指令，不會一直跳出確認請求），可視需要調整權限上限或經風險確認開放完全存取；而 Bot 本身絕不能代為核准指令或寄出待送出匣訊息。
+                沒在 <b>設定 → 進階</b> 開啟前，完全不對外開放連線；開啟後預設採用<b>替我核准</b>，日常工作順順跑，寄信、密鑰與重要放行還是得回到你電腦親自按下確認。
               </p>
             </li>
             <li>
-              <h3>零側邊欄干擾與額度隔離</h3>
+              <h3>不亂你的畫面，也不燒光額度</h3>
               <p>
-                單一任務自動歸入可收合的 <b>External Bots</b> 側邊欄群組並附安靜來源標記，套用獨立同時執行上限（<code>1–5</code>）與每任務軟預算上限；當本機瀏覽器正開著 Harness Relay 時，非緊急 webhook 會自動靜默。
+                助理開的任務乖乖收在專屬 <b>External Bots</b> 群組，並有同時執行上限與每任務預算保護；當你人就在電腦前看 Harness Relay，推播通知也會貼心安靜。
               </p>
             </li>
             <li>
-              <h3>機密遮蔽，隨時一鍵撤銷</h3>
+              <h3>機密自動遮蔽，想斷一鍵就斷</h3>
               <p>
-                所有回傳文字與 HMAC 簽章 HTTPS webhook（DNS 鎖定防 SSRF、不跟隨重導向）皆先經機密遮蔽。Web UI 留在 localhost 或 Tailscale，僅對外開放 MCP 與 OAuth 路徑，隨時一鍵撤銷憑證。
+                傳給雲端助理的摘要都會自動遮掉密碼與金鑰；你的工作介面與檔案留在電腦裡，哪天不想連了，在設定頁按一下<b>撤銷</b>立刻斷開。
               </p>
             </li>
           </ul>

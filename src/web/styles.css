@@ -22260,37 +22260,55 @@ mark.side-follow-up-mark:focus-visible {
   color: var(--text);
 }
 
-.ext-bots-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.ext-bots-tab {
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.25;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.ext-bots-tab.is-active {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--primary-contrast);
-}
-
-.ext-bots-steps {
+.ext-bots-guide-hint {
   margin: 0;
-  padding-left: 20px;
+}
+
+.ext-bots-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .ext-bots-guide-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ext-bots-guide-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
   color: var(--text);
+  text-decoration: none;
+  min-width: 0;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.ext-bots-guide-card:hover {
+  border-color: var(--text);
+  background: var(--surface-2, var(--surface));
+}
+
+.ext-bots-guide-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.ext-bots-guide-arrow {
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .ext-bots-secret-box {
@@ -22446,7 +22464,7 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 @media (pointer: coarse) {
-  .ext-bots-tab,
+  .ext-bots-guide-card,
   .ext-bots-field input,
   .ext-bots-field select,
   .ext-bots-webhook-edit input,

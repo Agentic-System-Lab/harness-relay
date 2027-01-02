@@ -263,13 +263,26 @@
               <summary>Set up a public HTTPS address</summary>
               <ol>
                 <li><a href="#external-bots-https" aria-label="Set up a public HTTPS address overview">Overview</a></li>
-                <li><a href="#https-tailscale">Option A: Tailscale Funnel</a></li>
-                <li><a href="#https-cloudflare">Option B: Cloudflare Tunnel</a></li>
-                <li><a href="#https-save">Save the address in Harness Relay</a></li>
+                <li><a href="#https-shared">Option A: Built-in shared public HTTPS tunnel</a></li>
+                <li><a href="#https-tailscale">Option B: Manual Tailscale Funnel</a></li>
+                <li><a href="#https-cloudflare">Option C: Custom Cloudflare Tunnel</a></li>
+                <li><a href="#https-save">Save a custom HTTPS origin</a></li>
               </ol>
             </details>
           </li>
-          <li><a href="#connect-bot">Connect your bot and approve access</a></li>
+          <li>
+            <details>
+              <summary>Connect your platform and approve access</summary>
+              <ol>
+                <li><a href="#connect-bot" aria-label="Connect your platform and approve access overview">Overview</a></li>
+                <li><a href="#platform-claude-duet">Claude Duet</a></li>
+                <li><a href="#platform-grok-bot">Grok Bot</a></li>
+                <li><a href="#platform-openai-dot">OpenAI Dot</a></li>
+                <li><a href="#platform-meta-muse">Meta Muse</a></li>
+                <li><a href="#connect-approve">Approve access in Harness Relay</a></li>
+              </ol>
+            </details>
+          </li>
           <li>
             <details>
               <summary>Set up an outbound HTTPS webhook</summary>
@@ -307,10 +320,13 @@
           </p>
           <ol class="doc-steps">
             <li>
-              <p>Open <b>Settings → Advanced → External bots</b> and check <b>Enable external bot connections</b>.</p>
+              <p>
+                Open <b>Settings → Advanced</b> and scroll to the unified <b>Inbound channels &amp; External bots</b> card, then
+                check <b>Enable external bot connections</b>.
+              </p>
               <figure class="doc-figure">
                 <a href="../../assets/media/docs/ext-bots-https-1-enable-en.webp">
-                  <img src="../../assets/media/docs/ext-bots-https-1-enable-en.webp" width="720" height="456" alt="Settings, Advanced, External bots with Enable external bot connections checked and outlined in orange, showing the local Remote MCP URL below." loading="lazy" />
+                  <img src="../../assets/media/docs/ext-bots-https-1-enable-en.webp" width="702" height="466" alt="Settings, Advanced, External bots with Enable external bot connections checked and outlined in orange, showing the connection endpoints and shared tunnel hint below." loading="lazy" />
                 </a>
                 <figcaption>Turn on External bots in Settings → Advanced → External bots.</figcaption>
               </figure>
@@ -320,7 +336,8 @@
                 Under <b>Safety &amp; resource isolation</b>, keep the default <b>Approve for me</b> ceiling (sandboxed edits with
                 lead-member pre-review so routine commands do not spam approval prompts), lower it to <b>Allow file edits</b> or
                 <b>Read-only</b> (optionally refusing actions beyond the permission automatically), or explicitly confirm
-                <b>Full access</b> if you want unsandboxed runs — then click <b>Save settings</b>.
+                <b>Full access</b> if you want unsandboxed runs — then click <b>Save settings</b> (a green confirmation appears
+                right beside the button).
               </p>
             </li>
           </ol>
@@ -334,32 +351,53 @@
             public <b>HTTPS</b> address.
           </p>
           <p>
-            You do <b>not</b> publish your whole Harness Relay app. Instead, run a path-scoped tunnel that forwards <b>only</b>
-            <code>/mcp/external</code> and <code>/.well-known/oauth-*</code> to <code>http://127.0.0.1:8787</code> while keeping
-            the Web UI (<code>/</code>) and <code>/api/*</code> private on your computer or tailnet.
+            You do <b>not</b> publish your whole Harness Relay app. Harness Relay includes a <b>shared isolated public HTTPS
+            tunnel</b> right above External bots in the same Settings card: it serves both <b>Inbound channels</b>
+            (<code>POST /api/channels/:id/ingest</code>) and <b>External bots</b> (<code>/mcp/external*</code> and
+            <code>/.well-known/oauth-*</code>) on strictly disjoint paths while keeping the Web UI (<code>/</code>) and
+            <code>/api/*</code> returning <code>404</code>.
           </p>
           <figure class="doc-figure">
             <a href="../../assets/media/docs/ext-bots-https-2-tunnel-en.webp">
-              <img src="../../assets/media/docs/ext-bots-https-2-tunnel-en.webp" width="760" height="397" alt="Split-tunnel routing diagram showing cloud bots reaching Harness Relay over HTTPS through Tailscale Funnel on port 8443 or Cloudflare Tunnel, forwarding only /mcp/external and /.well-known/oauth-* while keeping the Web UI and /api/* private." loading="lazy" />
+              <img src="../../assets/media/docs/ext-bots-https-2-tunnel-en.webp" width="760" height="433" alt="Shared isolated HTTPS tunnel architecture diagram showing Cloudflare Tunnel or Tailscale Funnel on port 8443 routing only /mcp/external*, /.well-known/oauth-*, and POST /api/channels/:id/ingest while returning 404 on / and /api/*." loading="lazy" />
             </a>
-            <figcaption>Only the bot endpoints are exposed over HTTPS; the Web UI and /api/* stay private.</figcaption>
+            <figcaption>One shared isolated HTTPS tunnel serves both External bots and Inbound channels; / and /api/* stay private.</figcaption>
           </figure>
           <div class="doc-note is-warn">
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
               <p>
                 Never forward <code>/</code> or <code>/api/*</code> through a public tunnel. If you already use
-                <a href="../phone/">Tailscale Serve on port 443</a> for your phone, run Tailscale Funnel on port
+                <a href="../phone/">Tailscale Serve on port 443</a> for your phone, Tailscale Funnel runs on port
                 <code>8443</code> so your private phone address and public bot routes stay completely separate.
               </p>
             </div>
           </div>
 
-          <h3 id="https-tailscale">Option A: Tailscale Funnel</h3>
+          <h3 id="https-shared">Option A: Built-in shared public HTTPS tunnel</h3>
           <p>
-            Fastest option when you do not own a custom domain. Install <a href="https://tailscale.com">Tailscale</a> on this
-            computer, sign in, and make sure <b>MagicDNS</b>, <b>HTTPS Certificates</b>, and <b>Funnel</b> are enabled in the
-            Tailscale admin console. Then run these commands (replace <code>8787</code> if Harness Relay runs on another port):
+            Fastest option — no config files or separate port setup needed, and zero conflict with Inbound channels. Right above
+            <b>External bots</b> inside the same <b>Settings → Advanced</b> card, pick <b>Auto</b>, <b>Tailscale Funnel</b>
+            (recommended for a stable <code>.ts.net:8443</code> hostname), or <b>Cloudflare Quick Tunnel</b> (great for instant
+            testing), and click <b>Enable public receiver</b>.
+          </p>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/ext-bots-https-0-shared-en.webp">
+              <img src="../../assets/media/docs/ext-bots-https-0-shared-en.webp" width="678" height="213" alt="Shared public HTTPS tunnel box inside Settings, Advanced with the provider selector and Enable public receiver button outlined in orange." loading="lazy" />
+            </a>
+            <figcaption>Turn on the shared public HTTPS tunnel in one click — External bots picks up the HTTPS URL automatically.</figcaption>
+          </figure>
+          <p>
+            As soon as the tunnel starts, the <b>Remote MCP URL</b> and <b>OAuth 2.1 metadata</b> rows in External bots update to
+            that HTTPS address automatically. You can leave <b>Custom public HTTPS origin</b> blank and jump straight to
+            <a href="#connect-bot">Connect your platform and approve access</a>.
+          </p>
+
+          <h3 id="https-tailscale">Option B: Manual Tailscale Funnel</h3>
+          <p>
+            If you prefer managing Tailscale Funnel yourself from the terminal instead of the built-in shared toggle, install
+            <a href="https://tailscale.com">Tailscale</a>, enable <b>MagicDNS</b>, <b>HTTPS Certificates</b>, and <b>Funnel</b> in
+            the Tailscale admin console, and run (replace <code>8787</code> if Harness Relay runs on another port):
           </p>
           <div class="cmd">
             <pre id="cmd-tailscale-funnel"><span class="prompt">$ </span>tailscale funnel --bg --https=8443 --set-path=/mcp/external http://127.0.0.1:8787/mcp/external
@@ -376,9 +414,9 @@
             <code>https://my-computer.tail1234.ts.net:8443</code>, with only those three paths listed under port 8443.
           </p>
 
-          <h3 id="https-cloudflare">Option B: Cloudflare Tunnel</h3>
+          <h3 id="https-cloudflare">Option C: Custom Cloudflare Tunnel</h3>
           <p>
-            Best option when you have a domain managed by <a href="https://www.cloudflare.com">Cloudflare</a> (for example
+            Best option when you have your own domain managed by <a href="https://www.cloudflare.com">Cloudflare</a> (for example
             <code>relay.example.com</code>). Install <code>cloudflared</code>, sign in, create a named tunnel, and route your
             hostname to it:
           </p>
@@ -422,23 +460,24 @@ ingress:
             </button>
           </div>
 
-          <h3 id="https-save">Save the address in Harness Relay</h3>
+          <h3 id="https-save">Save a custom HTTPS origin</h3>
+          <p>Only needed when using Option B or Option C instead of the built-in shared tunnel:</p>
           <ol class="doc-steps">
             <li>
               <p>
-                Back in <b>Settings → Advanced → External bots</b>, paste your public origin (for example
+                In <b>Settings → Advanced → External bots</b>, paste your public origin (for example
                 <code>https://relay.example.com</code> or <code>https://my-computer.tail1234.ts.net:8443</code> — scheme, host,
-                and optional port only, with no path) into <b>Public HTTPS origin (optional)</b>.
+                and optional port only, with no path) into <b>Custom public HTTPS origin (optional override)</b>.
               </p>
             </li>
             <li>
               <p>
-                Scroll down and click <b>Save settings</b>. Harness Relay automatically allows that hostname on the bot endpoints
-                (no restart needed) and updates the <b>Remote MCP URL</b> and <b>OAuth 2.1 metadata</b> rows above.
+                Click <b>Save settings</b>. Harness Relay automatically allows that hostname on the bot endpoints (no restart
+                needed) and updates the <b>Remote MCP URL</b> and <b>OAuth 2.1 metadata</b> rows above.
               </p>
               <figure class="doc-figure">
                 <a href="../../assets/media/docs/ext-bots-https-3-origin-en.webp">
-                  <img src="../../assets/media/docs/ext-bots-https-3-origin-en.webp" width="720" height="318" alt="Settings, Advanced, External bots after saving https://relay.example.com as Public HTTPS origin, with the updated Remote MCP URL row and Public HTTPS origin field outlined in orange." loading="lazy" />
+                  <img src="../../assets/media/docs/ext-bots-https-3-origin-en.webp" width="678" height="295" alt="Settings, Advanced, External bots after saving https://relay.example.com as Custom public HTTPS origin, with the updated Remote MCP URL row and custom origin field outlined in orange." loading="lazy" />
                 </a>
                 <figcaption>After saving, Remote MCP URL updates to your HTTPS domain with a one-click Copy button.</figcaption>
               </figure>
@@ -447,35 +486,83 @@ ingress:
         </section>
 
         <section id="connect-bot" aria-labelledby="connect-bot-title">
-          <h2 id="connect-bot-title">Connect your bot and approve access</h2>
+          <h2 id="connect-bot-title">Connect your platform and approve access</h2>
+          <p>
+            First, click <b>Copy</b> beside <b>Remote MCP URL</b> in <b>Settings → Advanced → External bots</b>. You can also jump
+            directly to any platform guide below from the four link cards inside Settings:
+          </p>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/ext-bots-https-4-connect-en.webp">
+              <img src="../../assets/media/docs/ext-bots-https-4-connect-en.webp" width="678" height="216" alt="Quick setup by platform section in External bots settings showing direct guide link cards for Claude Duet, Grok Bot, OpenAI Dot, and Meta Muse outlined in orange." loading="lazy" />
+            </a>
+            <figcaption>Click any platform card in Settings → Advanced → External bots to jump straight to its visual guide.</figcaption>
+          </figure>
+
+          <h3 id="platform-claude-duet">Claude Duet</h3>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/ext-bots-platform-claude-duet-en.webp">
+              <img src="../../assets/media/docs/ext-bots-platform-claude-duet-en.webp" width="760" height="383" alt="Three-step visual setup diagram for Claude Duet: open Connectors on claude.ai, paste the HTTPS Remote MCP URL with automatic OAuth, and approve access in Harness Relay." loading="lazy" />
+            </a>
+            <figcaption>Claude Duet inherits custom connectors added on claude.ai and displays Harness Relay MCP App cards inline.</figcaption>
+          </figure>
           <ol class="doc-steps">
-            <li>
-              <p>
-                Click <b>Copy</b> beside <b>Remote MCP URL</b>, then pick your platform tab under <b>Quick setup by platform</b>
-                (<b>Claude Duet</b>, <b>Grok Bot</b>, <b>OpenAI Dot</b>, or <b>Meta Muse</b>) and follow its three steps to add
-                the custom MCP connector.
-              </p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/ext-bots-https-4-connect-en.webp">
-                  <img src="../../assets/media/docs/ext-bots-https-4-connect-en.webp" width="720" height="201" alt="Quick setup by platform section in External bots settings with Claude Duet, Grok Bot, OpenAI Dot, and Meta Muse tabs and numbered steps outlined in orange." loading="lazy" />
-                </a>
-                <figcaption>Pick your bot platform tab for its exact connector menu path.</figcaption>
-              </figure>
-            </li>
-            <li>
-              <p>
-                When your bot opens OAuth 2.1 authorization, Harness Relay shows the consent screen in your signed-in browser
-                (on a split tunnel where <code>/</code> is private, the authorization page shows a one-click handoff link to open
-                the approval screen on your local or tailnet address). Check the requested scope and click <b>Allow connection</b>.
-              </p>
-              <figure class="doc-figure">
-                <a href="../../assets/media/docs/ext-bots-https-5-consent-en.webp">
-                  <img src="../../assets/media/docs/ext-bots-https-5-consent-en.webp" width="572" height="575" alt="External bot OAuth 2.1 consent screen for Grok Bot showing scope selection, four permanent security boundaries, and the Allow connection button outlined in orange." loading="lazy" />
-                </a>
-                <figcaption>Review the scope and security boundaries, then click Allow connection.</figcaption>
-              </figure>
-            </li>
+            <li><p>On <code>claude.ai</code>, open <b>Customize → Connectors → + Add → Add custom connector</b> (Claude Duet shares these connectors automatically).</p></li>
+            <li><p>Paste your <b>Remote MCP URL</b> (<code>https://…/mcp/external</code>). Leave authentication on <b>OAuth</b> (Harness Relay supports automatic Dynamic Client Registration — no manual Client ID needed) or use a personal Bearer token, then click <b>Add</b>.</p></li>
+            <li><p>Complete the <a href="#connect-approve">Harness Relay consent screen</a>, then ask Claude Duet for your attention digest or active projects.</p></li>
           </ol>
+
+          <h3 id="platform-grok-bot">Grok Bot</h3>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/ext-bots-platform-grok-bot-en.webp">
+              <img src="../../assets/media/docs/ext-bots-platform-grok-bot-en.webp" width="760" height="397" alt="Three-step visual setup diagram for Grok Bot: add a custom remote MCP server in Plugins or chat, complete OAuth 2.1 consent, and optionally add an incoming HTTPS Webhook Trigger." loading="lazy" />
+            </a>
+            <figcaption>Grok Bot supports Remote MCP queries plus optional incoming HTTPS Webhook Triggers for proactive push alerts.</figcaption>
+          </figure>
+          <ol class="doc-steps">
+            <li><p>In Grok Bot, open <b>Connect apps / Plugins → Add custom remote MCP server</b> (or ask Grok Bot directly in chat to add your custom Remote MCP connector).</p></li>
+            <li><p>Paste your <b>Remote MCP URL</b> (<code>https://…/mcp/external</code>) and complete the <a href="#connect-approve">OAuth 2.1 consent screen</a> (or paste a personal Bearer token).</p></li>
+            <li><p><i>Optional push alerts</i>: copy Grok Bot’s incoming HTTPS Webhook Trigger URL and add it via <a href="#external-bots-webhook">Set webhook</a> on Grok Bot’s row in Harness Relay so finished tasks wake Grok Bot automatically.</p></li>
+          </ol>
+
+          <h3 id="platform-openai-dot">OpenAI Dot</h3>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/ext-bots-platform-openai-dot-en.webp">
+              <img src="../../assets/media/docs/ext-bots-platform-openai-dot-en.webp" width="760" height="383" alt="Three-step visual setup diagram for OpenAI Dot: enable Developer mode in ChatGPT Connectors, enter the HTTPS Remote MCP URL with OAuth, and approve access in Harness Relay." loading="lazy" />
+            </a>
+            <figcaption>Custom MCP connectors added to your ChatGPT account are automatically available inside OpenAI Dot.</figcaption>
+          </figure>
+          <ol class="doc-steps">
+            <li><p>Open <code>chatgpt.com</code>, turn on <b>Developer mode</b> under account settings if custom connectors are hidden, then open <b>Connectors / Plugins → + Add custom MCP server</b>.</p></li>
+            <li><p>Name the connector <b>Harness Relay</b>, paste your <b>Remote MCP URL</b> (<code>https://…/mcp/external</code>), select <b>OAuth</b>, acknowledge the confirmation prompt, and click <b>Create</b>.</p></li>
+            <li><p>Approve access on the <a href="#connect-approve">Harness Relay consent screen</a> (start with <b>Read-only</b> to test <code>relay_get_attention</code>, then reconnect with <b>Read &amp; write</b> when ready to start tasks).</p></li>
+          </ol>
+
+          <h3 id="platform-meta-muse">Meta Muse</h3>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/ext-bots-platform-meta-muse-en.webp">
+              <img src="../../assets/media/docs/ext-bots-platform-meta-muse-en.webp" width="760" height="383" alt="Three-step visual setup diagram for Meta Muse: open Settings Connectors or ask Muse in chat, paste the HTTPS Remote MCP URL using OAuth 2.1 or a personal Bearer token, and delegate safely." loading="lazy" />
+            </a>
+            <figcaption>Meta Muse connects over OAuth 2.1 or with a personal Bearer token saved in its Secure Credentials Store.</figcaption>
+          </figure>
+          <ol class="doc-steps">
+            <li><p>Open Meta Muse (Web, App, or WhatsApp) and go to <b>Settings → Connectors → Custom connector</b>, or tell Muse directly in chat to create a custom connector for your Remote MCP URL.</p></li>
+            <li><p>Paste your <b>Remote MCP URL</b> (<code>https://…/mcp/external</code>) and complete <a href="#connect-approve">OAuth 2.1 approval</a>. If your Muse environment prefers a static header, create a one-time personal Bearer token (<code>hrb_…</code>) below in Harness Relay and store it in Muse’s <b>Secure Credentials Store</b>.</p></li>
+            <li><p>Ask Muse to inspect project status or draft a task plan — approvals, outgoing messages, and folder sharing remain inside Harness Relay.</p></li>
+          </ol>
+
+          <h3 id="connect-approve">Approve access in Harness Relay</h3>
+          <p>
+            When any bot starts OAuth 2.1 authorization, Harness Relay shows the consent screen in your signed-in browser (over
+            the shared tunnel or split tunnel where <code>/</code> is private, the authorization page displays a one-click handoff
+            link to open the approval screen on your local or tailnet address). Check the requested scope and click <b>Allow
+            connection</b>.
+          </p>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/ext-bots-https-5-consent-en.webp">
+              <img src="../../assets/media/docs/ext-bots-https-5-consent-en.webp" width="572" height="575" alt="External bot OAuth 2.1 consent screen for Grok Bot showing scope selection, four permanent security boundaries, and the Allow connection button outlined in orange." loading="lazy" />
+            </a>
+            <figcaption>Review the scope and security boundaries, then click Allow connection.</figcaption>
+          </figure>
         </section>
 
         <section id="external-bots-webhook" aria-labelledby="external-bots-webhook-title">

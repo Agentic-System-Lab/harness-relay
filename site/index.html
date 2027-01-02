@@ -3363,60 +3363,60 @@
       <section class="section" id="external-bots" aria-labelledby="external-bots-title">
         <div class="wrap">
           <div class="section-head">
-            <h2 id="external-bots-title">Connect your own personal assistant</h2>
+            <h2 id="external-bots-title">Turn your personal assistant into a remote for your AI team</h2>
             <p class="lead">
-              Away from your desk? Connect <b>Grok Bot</b>, <b>Claude Duet</b>, <b>OpenAI Dot</b>, <b>Meta Muse</b> or any Remote MCP
-              personal assistant to your local Harness Relay over OAuth 2.1 — check what needs you, inspect project boards and kick off
-              bounded work (Approve for me by default) while keeping approvals and secrets inside Harness Relay.
-              <a href="docs/external-bots/">Set up an external bot</a>
+              Keep work moving even when your laptop is closed. Connect <b>Grok Bot</b>, <b>Claude Duet</b>, <b>OpenAI Dot</b>, or
+              <b>Meta Muse</b> to ask what needs your attention on the train, hand off a quick job, and get a message back when it is
+              done — while final approvals, outgoing mail, and secrets stay safely on your computer.
+              <a href="docs/external-bots/">Illustrated setup guide</a>
             </p>
           </div>
 
           <div class="bots-bar">
             <div class="bots-platforms-row">
-              <label class="bot-client-label" for="bot-client-select">Personal assistant</label>
+              <label class="bot-client-label" for="bot-client-select">Your personal assistant</label>
               <div class="bot-client-select-wrap">
                 <select id="bot-client-select" class="bot-client-select" data-bot-client-select>
                   <option
                     value="grok-bot"
                     selected
                     data-bot-label="Grok Bot"
-                    data-bot-hint="Settings → Plugins → Add custom remote MCP server (/mcp/external). Supports OAuth 2.1, scoped Bearer token, and signed HTTPS webhooks (task.done / task.needs_user)."
+                    data-bot-hint="Connect once in Grok Bot to ask for updates, hand off tasks, and get pinged automatically when a job finishes or needs your decision."
                   >
                     Grok Bot
                   </option>
                   <option
                     value="claude-duet"
                     data-bot-label="Claude Duet"
-                    data-bot-hint="claude.ai → Customize → Connectors → Add custom connector (/mcp/external). Supports automatic OAuth 2.1 (PKCE + DCR) or a personal Bearer token."
+                    data-bot-hint="Add Harness Relay on claude.ai once — Claude Duet picks it up automatically, showing interactive project and status cards right inside your chat."
                   >
                     Claude Duet
                   </option>
                   <option
                     value="openai-dot"
                     data-bot-label="OpenAI Dot"
-                    data-bot-hint="ChatGPT Plugins / Connectors → Add custom MCP connector (/mcp/external) and approve OAuth 2.1 in your signed-in Harness Relay browser."
+                    data-bot-hint="Connect through ChatGPT once so OpenAI Dot can check your projects on the go and kick off safe tasks within your permission limit."
                   >
                     OpenAI Dot
                   </option>
                   <option
                     value="meta-muse"
                     data-bot-label="Meta Muse"
-                    data-bot-hint="Settings → Connectors → Add custom connector (/mcp/external) and confirm read or write scope on the Harness Relay consent screen."
+                    data-bot-hint="Connect in Meta Muse to check project boards and drop new ideas into your team’s queue, while big decisions still wait for you on your computer."
                   >
                     Meta Muse
                   </option>
                 </select>
               </div>
-              <span class="bots-also">+ any Remote MCP bot</span>
+              <span class="bots-also">+ any Remote MCP assistant</span>
             </div>
             <p class="bots-platform-note" data-bot-hint-out>
-              Settings → Plugins → Add custom remote MCP server (<code>/mcp/external</code>). Supports OAuth 2.1, scoped Bearer token, and
-              signed HTTPS webhooks (<code>task.done</code> / <code>task.needs_user</code>).
+              Connect once in Grok Bot to ask for updates, hand off tasks, and get pinged automatically when a job finishes or needs your
+              decision.
             </p>
           </div>
 
-          <div class="bots-stage" data-bots data-picker-label="Choose a scenario">
+          <div class="bots-stage" data-bots data-picker-label="Choose a moment">
             <div class="bots-rail" role="tablist" aria-label="Personal assistant scenarios">
               <button
                 class="bot-tab"
@@ -3428,8 +3428,8 @@
                 tabindex="0"
                 data-bot-tab="commute"
               >
-                <span class="bot-tab-name">Commute workspace check</span>
-                <span class="bot-tab-tag">0 tokens</span>
+                <span class="bot-tab-name">On the train: what’s waiting on me?</span>
+                <span class="bot-tab-tag">Free check</span>
               </button>
               <button
                 class="bot-tab"
@@ -3441,8 +3441,8 @@
                 tabindex="-1"
                 data-bot-tab="project-inspect"
               >
-                <span class="bot-tab-name">Read board &amp; ask Lead</span>
-                <span class="bot-tab-tag">Quiet read</span>
+                <span class="bot-tab-name">Check a project without interrupting</span>
+                <span class="bot-tab-tag">Quiet check</span>
               </button>
               <button
                 class="bot-tab"
@@ -3454,8 +3454,8 @@
                 tabindex="-1"
                 data-bot-tab="single-task"
               >
-                <span class="bot-tab-name">Spin up a one-off task</span>
-                <span class="bot-tab-tag">Webhook</span>
+                <span class="bot-tab-name">Hand off a quick job on the go</span>
+                <span class="bot-tab-tag">Ping when done</span>
               </button>
               <button
                 class="bot-tab"
@@ -3467,8 +3467,8 @@
                 tabindex="-1"
                 data-bot-tab="project-extend"
               >
-                <span class="bot-tab-name">Add card &amp; task to project</span>
-                <span class="bot-tab-tag">Worktree</span>
+                <span class="bot-tab-name">Drop a new idea into a project</span>
+                <span class="bot-tab-tag">Safe copy</span>
               </button>
               <button
                 class="bot-tab"
@@ -3480,8 +3480,8 @@
                 tabindex="-1"
                 data-bot-tab="new-project"
               >
-                <span class="bot-tab-name">Draft a new project plan</span>
-                <span class="bot-tab-tag">Review mode</span>
+                <span class="bot-tab-name">Have a new plan ready when you’re back</span>
+                <span class="bot-tab-tag">Waits for you</span>
               </button>
             </div>
 
@@ -3494,64 +3494,64 @@
                 data-bot-panel="commute"
               >
                 <div class="bot-panel-bar">
-                  <span class="bot-panel-crumb">Scenario 1 · Commute check-in</span>
-                  <span class="chip">read scope · zero agent tokens</span>
+                  <span class="bot-panel-crumb">Moment 1 · Before you open your laptop</span>
+                  <span class="chip">Instant · Uses zero coding-agent quota</span>
                 </div>
                 <div class="bot-panel-head">
-                  <h3>Scan your whole workspace before you open your laptop</h3>
-                  <p>Check pending approvals, outbox drafts and every project’s progress in one deterministic, secret-redacted call.</p>
+                  <h3>See everything waiting on you in one message</h3>
+                  <p>Ask from your phone and get a clear summary of pending approvals, waiting email drafts, and every project’s progress.</p>
                 </div>
                 <div class="bot-prompt">
-                  <span class="bot-prompt-who">You → <b data-bot-name>Grok Bot</b></span>
+                  <span class="bot-prompt-who">You say to <b data-bot-name>Grok Bot</b></span>
                   <p>
-                    “Check if anything in Harness Relay is waiting on my approval or reply, and give me a quick progress rollup across all
+                    “Before my meeting starts, is anything on my computer waiting for my OK? Also give me a quick status check on all my
                     projects.”
                   </p>
                 </div>
                 <div class="bot-flow">
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">What <span data-bot-name>Grok Bot</span> calls</p>
+                    <p class="bot-flow-label">How <span data-bot-name>Grok Bot</span> checks</p>
                     <ol class="bot-calls">
                       <li>
-                        <span class="bot-call-head"><code>relay_get_attention</code></span>
-                        <span class="bot-call-desc">Reads the deterministic Attention Digest (approvals, questions, outbox drafts, handbacks, project reviews) with deep links.</span>
+                        <span class="bot-call-head">Checks your waiting list <code>relay_get_attention</code></span>
+                        <span class="bot-call-desc">Pulls pending confirmations, questions, and outgoing drafts with direct links back to Harness Relay.</span>
                       </li>
                       <li>
-                        <span class="bot-call-head"><code>relay_list_projects</code></span>
-                        <span class="bot-call-desc">Lists every project’s done/total progress, running count, plan state and deep link.</span>
+                        <span class="bot-call-head">Reads project progress <code>relay_list_projects</code></span>
+                        <span class="bot-call-desc">Collects each project’s completed count and live status straight from local state — no AI tokens spent.</span>
                       </li>
                     </ol>
                   </div>
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">What you get back</p>
+                    <p class="bot-flow-label">What lands in your chat</p>
                     <div class="bot-card">
                       <div class="bot-card-row">
                         <span class="bot-dot is-decide" aria-hidden="true"></span>
                         <div class="bot-card-main">
                           <b>Payment refactor</b>
-                          <span>1 tool approval · 1 outbox draft waiting — deep link to confirm in Harness Relay</span>
+                          <span>1 command waiting for your OK · 1 email draft ready to review in Harness Relay</span>
                         </div>
                       </div>
                       <div class="bot-card-row">
                         <span class="bot-dot is-info" aria-hidden="true"></span>
                         <div class="bot-card-main">
                           <b>API v2 migration</b>
-                          <span>4 / 6 tasks done · 1 running · direct project link</span>
+                          <span>4 of 6 tasks done · 1 actively running</span>
                         </div>
                       </div>
                       <div class="bot-card-row">
                         <span class="bot-dot is-ok" aria-hidden="true"></span>
                         <div class="bot-card-main">
                           <b>App v2</b>
-                          <span>3 / 5 tasks done · 0 items waiting</span>
+                          <span>3 of 5 tasks done · nothing stuck</span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="bot-takeaway">
-                  <p>Spends zero coding-agent quota and never wakes running tasks — approvals and outbox sends stay inside Harness Relay.</p>
-                  <a href="docs/external-bots/">Setup &amp; tools</a>
+                  <p>Fast and completely free of agent usage — and nothing gets sent or approved until you confirm on your computer.</p>
+                  <a href="docs/external-bots/">Illustrated setup guide</a>
                 </div>
               </article>
 
@@ -3563,57 +3563,56 @@
                 data-bot-panel="project-inspect"
               >
                 <div class="bot-panel-bar">
-                  <span class="bot-panel-crumb">Scenario 2 · Project board &amp; Ask the Lead</span>
-                  <span class="chip">read + ask · execution stays quiet</span>
+                  <span class="bot-panel-crumb">Moment 2 · Catching up between meetings</span>
+                  <span class="chip">Running team stays undisturbed</span>
                 </div>
                 <div class="bot-panel-head">
-                  <h3>Inspect project details without waking the running team</h3>
-                  <p>Read the full board for free, then ask only the project’s lead member when you need cross-thread synthesis.</p>
+                  <h3>Peek at a project board and ask the lead what’s risky</h3>
+                  <p>See open tasks instantly, and ask the project’s lead member for a big-picture summary without disturbing the workers.</p>
                 </div>
                 <div class="bot-prompt">
-                  <span class="bot-prompt-who">You → <b data-bot-name>Grok Bot</b></span>
+                  <span class="bot-prompt-who">You say to <b data-bot-name>Grok Bot</b></span>
                   <p>
-                    “Open the ‘API v2 migration’ project board to see which cards are still open, then ask the project lead which APIs
-                    still carry compatibility risk.”
+                    “What’s left on the ‘API v2 migration’ board? Ask the project lead which endpoints are most likely to break old clients.”
                   </p>
                 </div>
                 <div class="bot-flow">
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">What <span data-bot-name>Grok Bot</span> calls</p>
+                    <p class="bot-flow-label">How <span data-bot-name>Grok Bot</span> checks</p>
                     <ol class="bot-calls">
                       <li>
-                        <span class="bot-call-head"><code>relay_get_project</code></span>
-                        <span class="bot-call-desc">Fetches the full redacted board instantly: threads, dependencies, stalled flags, cards, ledger and pending items.</span>
+                        <span class="bot-call-head">Reads the board <code>relay_get_project</code></span>
+                        <span class="bot-call-desc">Instantly lists open cards, stuck threads, and recent progress with passwords and keys scrubbed out.</span>
                       </li>
                       <li>
-                        <span class="bot-call-head"><code>relay_ask_project</code><span class="bot-call-sep" aria-hidden="true">→</span><code>relay_get_project_ask</code></span>
-                        <span class="bot-call-desc">Asks the project’s lead member in the background, then reads back the redacted answer.</span>
+                        <span class="bot-call-head">Asks only the lead <code>relay_ask_project</code><span class="bot-call-sep" aria-hidden="true">→</span><code>relay_get_project_ask</code></span>
+                        <span class="bot-call-desc">The project lead reads across all threads and replies quietly in the background without editing files.</span>
                       </li>
                     </ol>
                   </div>
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">What you get back</p>
+                    <p class="bot-flow-label">What lands in your chat</p>
                     <div class="bot-card">
                       <div class="bot-card-row">
                         <span class="bot-dot is-info" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>Board snapshot · 2 open cards</b>
-                          <span>“v2 OAuth token shim” (doing) · “Webhook payload adapter” (blocked on schema sign-off)</span>
+                          <b>2 cards still open on the board</b>
+                          <span>“v2 OAuth token shim” (in progress) · “Webhook payload adapter” (waiting on schema sign-off)</span>
                         </div>
                       </div>
                       <div class="bot-card-row">
                         <span class="bot-dot is-ok" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>Lead synthesis · Ask the Project</b>
-                          <span>Flags 3 breaking response fields across active threads with suggested rollout order (secrets redacted).</span>
+                          <b>Summary from your project lead</b>
+                          <span>Highlights 3 breaking response fields and suggests the safest rollout order — zero running tasks interrupted.</span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="bot-takeaway">
-                  <p>Fast board lookups stay zero-token via <code>relay_get_project</code>; <code>relay_ask_project</code> invokes only the lead member and never wakes execution tasks or edits files.</p>
-                  <a href="docs/external-bots/">Setup &amp; tools</a>
+                  <p>Your team keeps shipping undisturbed while you get a clear briefing right inside your personal assistant.</p>
+                  <a href="docs/external-bots/">Illustrated setup guide</a>
                 </div>
               </article>
 
@@ -3625,57 +3624,57 @@
                 data-bot-panel="single-task"
               >
                 <div class="bot-panel-bar">
-                  <span class="bot-panel-crumb">Scenario 3 · One-off standalone task</span>
-                  <span class="chip">write scope · External Bots group</span>
+                  <span class="bot-panel-crumb">Moment 3 · A quick thought while away</span>
+                  <span class="chip">Neat separate group · Pings you when done</span>
                 </div>
                 <div class="bot-panel-head">
-                  <h3>Dispatch a quick investigation without opening a project</h3>
-                  <p>Start a bounded standalone chat, steer or stop it later, and get a signed webhook summary as soon as it finishes.</p>
+                  <h3>Send a one-off task from your phone and get the answer back</h3>
+                  <p>Kick off a focused investigation, follow up or stop it anytime, and get a short summary the moment your team finishes.</p>
                 </div>
                 <div class="bot-prompt">
-                  <span class="bot-prompt-who">You → <b data-bot-name>Grok Bot</b></span>
+                  <span class="bot-prompt-who">You say to <b data-bot-name>Grok Bot</b></span>
                   <p>
-                    “Start a read-only task in <code>/work/my-app</code> to figure out why yesterday’s CI Playwright test timed out, and
-                    notify me when it finishes.”
+                    “Check my <code>my-app</code> folder to see why yesterday’s Playwright test timed out, and ping me when you have an
+                    answer.”
                   </p>
                 </div>
                 <div class="bot-flow">
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">What <span data-bot-name>Grok Bot</span> calls</p>
+                    <p class="bot-flow-label">How <span data-bot-name>Grok Bot</span> handles it</p>
                     <ol class="bot-calls">
                       <li>
-                        <span class="bot-call-head"><code>relay_start_task</code></span>
-                        <span class="bot-call-desc">Called without <code>groupId</code>: files the chat into the <b>External Bots</b> sidebar group with a quiet <span data-bot-name>Grok Bot</span> badge.</span>
+                        <span class="bot-call-head">Starts a tidy chat <code>relay_start_task</code></span>
+                        <span class="bot-call-desc">Places the task in its own <b>External Bots</b> sidebar group tagged <span data-bot-name>Grok Bot</span> so your main chats stay tidy.</span>
                       </li>
                       <li>
-                        <span class="bot-call-head"><code>relay_send_message</code><span class="bot-call-sep" aria-hidden="true">/</span><code>relay_stop_task</code></span>
-                        <span class="bot-call-desc">Add “also compare the previous commit” or halt the run immediately — scoped strictly to tasks this bot opened.</span>
+                        <span class="bot-call-head">Follows up or stops <code>relay_send_message</code><span class="bot-call-sep" aria-hidden="true">/</span><code>relay_stop_task</code></span>
+                        <span class="bot-call-desc">Send an extra hint or tell it to stop — your assistant can only touch tasks it started itself.</span>
                       </li>
                     </ol>
                   </div>
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">What you get back</p>
+                    <p class="bot-flow-label">What lands in your chat</p>
                     <div class="bot-card">
                       <div class="bot-card-row">
                         <span class="bot-dot is-info" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>External Bots · CI Playwright timeout</b>
-                          <span>Source: <span data-bot-name>Grok Bot</span> · Read-only · soft USD budget cap active</span>
+                          <b>Running in External Bots · CI test timeout</b>
+                          <span>Started by <span data-bot-name>Grok Bot</span> · safe permission cap &amp; spending limit active</span>
                         </div>
                       </div>
                       <div class="bot-card-row">
                         <span class="bot-dot is-ok" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>Proactive <code>task.done</code> webhook</b>
-                          <span>Wakes your bot with a redacted summary and deep link (stays quiet if Harness Relay is already open in front of you).</span>
+                          <b>Done — summary sent back to you</b>
+                          <span>Sends a clean summary and link when finished (and stays quiet if Harness Relay is already open in front of you).</span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="bot-takeaway">
-                  <p>Regular chats stay untouched, and the bot can never send messages to or stop conversations you started manually.</p>
-                  <a href="docs/external-bots/">Setup &amp; tools</a>
+                  <p>Your personal chats stay completely separate — an external assistant can never read into or interrupt chats you started yourself.</p>
+                  <a href="docs/external-bots/">Illustrated setup guide</a>
                 </div>
               </article>
 
@@ -3687,57 +3686,57 @@
                 data-bot-panel="project-extend"
               >
                 <div class="bot-panel-bar">
-                  <span class="bot-panel-crumb">Scenario 4 · Extend an existing project</span>
-                  <span class="chip">worktree isolated · double-clamped</span>
+                  <span class="bot-panel-crumb">Moment 4 · Capturing a sudden idea</span>
+                  <span class="chip">Works in a safe copy · Never overwrites your files</span>
                 </div>
                 <div class="bot-panel-head">
-                  <h3>Add a board card or branch a task inside a project</h3>
-                  <p>Append bot-attributed cards without touching your own, and run project tasks in isolated git worktrees.</p>
+                  <h3>Add a to-do card and start a safe test run in an existing project</h3>
+                  <p>Drop a new idea onto your project board and let the team inspect it in an isolated copy of your project folder.</p>
                 </div>
                 <div class="bot-prompt">
-                  <span class="bot-prompt-who">You → <b data-bot-name>Grok Bot</b></span>
+                  <span class="bot-prompt-who">You say to <b data-bot-name>Grok Bot</b></span>
                   <p>
-                    “Add a todo card ‘Capture 320px dark-mode screenshots’ to the ‘App v2’ project board, and start a task in the same
-                    project to check <code>styles.css</code> for horizontal overflow.”
+                    “Add a card ‘Check 320px dark-mode screenshots’ to my ‘App v2’ project, and start a task there to look for horizontal
+                    overflow in <code>styles.css</code>.”
                   </p>
                 </div>
                 <div class="bot-flow">
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">What <span data-bot-name>Grok Bot</span> calls</p>
+                    <p class="bot-flow-label">How <span data-bot-name>Grok Bot</span> handles it</p>
                     <ol class="bot-calls">
                       <li>
-                        <span class="bot-call-head"><code>relay_add_project_card</code></span>
-                        <span class="bot-call-desc">Adds a <code>todo</code> card signed by <span data-bot-name>Grok Bot</span> — can never overwrite or approve your own cards.</span>
+                        <span class="bot-call-head">Adds a signed card <code>relay_add_project_card</code></span>
+                        <span class="bot-call-desc">Adds a clearly labeled <span data-bot-name>Grok Bot</span> card without ever overwriting or changing cards you wrote.</span>
                       </li>
                       <li>
-                        <span class="bot-call-head"><code>relay_start_task</code><span class="bot-call-arg">groupId · purpose</span></span>
-                        <span class="bot-call-desc">Creates an isolated git worktree when the project binds a folder, clamping permission to the stricter of the bot cap and project setting.</span>
+                        <span class="bot-call-head">Starts an isolated task <code>relay_start_task</code></span>
+                        <span class="bot-call-desc">Runs inside a separate copy of your project folder and respects whichever permission limit is stricter.</span>
                       </li>
                     </ol>
                   </div>
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">What you get back</p>
+                    <p class="bot-flow-label">What lands in your chat</p>
                     <div class="bot-card">
                       <div class="bot-card-row">
                         <span class="bot-dot is-ok" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>Card added · App v2 board</b>
-                          <span>“Capture 320px dark-mode screenshots” · status: todo · attributed to <span data-bot-name>Grok Bot</span></span>
+                          <b>New card on App v2</b>
+                          <span>“Check 320px dark-mode screenshots” · marked as added by <span data-bot-name>Grok Bot</span></span>
                         </div>
                       </div>
                       <div class="bot-card-row">
                         <span class="bot-dot is-info" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>Branch task · styles.css overflow check</b>
-                          <span>Isolated git worktree · read-only project clamps an edit-capable bot down to read-only automatically</span>
+                          <b>Layout check running in an isolated copy</b>
+                          <span>Your main project folder stays untouched until you review and apply changes in Harness Relay</span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="bot-takeaway">
-                  <p>Worktree edits never touch the project folder on their own — sharing work back into the project folder remains human-only in Harness Relay.</p>
-                  <a href="docs/external-bots/">Setup &amp; tools</a>
+                  <p>Great ideas never slip away — and merging finished edits back into your real folder always waits for your click.</p>
+                  <a href="docs/external-bots/">Illustrated setup guide</a>
                 </div>
               </article>
 
@@ -3749,57 +3748,57 @@
                 data-bot-panel="new-project"
               >
                 <div class="bot-panel-bar">
-                  <span class="bot-panel-crumb">Scenario 5 · Prepare a new project from scratch</span>
-                  <span class="chip">planMode: review · human sign-off</span>
+                  <span class="bot-panel-crumb">Moment 5 · Preparing tomorrow’s work</span>
+                  <span class="chip">Drafts the plan · Waits for your green light</span>
                 </div>
                 <div class="bot-panel-head">
-                  <h3>Have the project plan waiting on the board when you get back</h3>
-                  <p>Spin up a bot-tagged project with a soft spending cap and let the lead draft a review-mode plan before any execution starts.</p>
+                  <h3>Walk back to your desk with a complete project plan ready to go</h3>
+                  <p>Describe a new goal from your phone — your lead member breaks it down on the board and pauses until you say start.</p>
                 </div>
                 <div class="bot-prompt">
-                  <span class="bot-prompt-who">You → <b data-bot-name>Grok Bot</b></span>
+                  <span class="bot-prompt-who">You say to <b data-bot-name>Grok Bot</b></span>
                   <p>
-                    “Create a project called ‘Checkout latency audit’ to get checkout API P95 under 200ms, bind <code>/work/checkout</code>,
-                    set permission to edit and review to manual, and have the lead draft a plan.”
+                    “Create a new project called ‘Faster checkout’ for my checkout folder to get API latency under 200ms, and have the lead
+                    draft a plan for me to review.”
                   </p>
                 </div>
                 <div class="bot-flow">
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">What <span data-bot-name>Grok Bot</span> calls</p>
+                    <p class="bot-flow-label">How <span data-bot-name>Grok Bot</span> handles it</p>
                     <ol class="bot-calls">
                       <li>
-                        <span class="bot-call-head"><code>relay_create_project</code><span class="bot-call-arg">planMode: 'review'</span></span>
-                        <span class="bot-call-desc">Creates a <span data-bot-name>Grok Bot</span>-tagged project with clamped permission, soft budget cap and a background lead proposal.</span>
+                        <span class="bot-call-head">Creates the project <code>relay_create_project</code></span>
+                        <span class="bot-call-desc">Sets up the board with a spending cap and asks your lead member to draft a step-by-step plan in review mode.</span>
                       </li>
                       <li>
-                        <span class="bot-call-head"><code>relay_plan_project</code><span class="bot-call-sep" aria-hidden="true">/</span><code>relay_post_project_message</code></span>
-                        <span class="bot-call-desc">Send a <code>request</code> to revise the draft plan, or post on this bot project’s board and wake threads opened by the same bot.</span>
+                        <span class="bot-call-head">Refines or notes <code>relay_plan_project</code><span class="bot-call-sep" aria-hidden="true">/</span><code>relay_post_project_message</code></span>
+                        <span class="bot-call-desc">Ask for revisions or leave a note on the board before you sit down at your computer.</span>
                       </li>
                     </ol>
                   </div>
                   <div class="bot-flow-col">
-                    <p class="bot-flow-label">What you get back</p>
+                    <p class="bot-flow-label">What lands in your chat</p>
                     <div class="bot-card">
                       <div class="bot-card-row">
                         <span class="bot-dot is-ok" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>Checkout latency audit</b>
-                          <span>Tag: <span data-bot-name>Grok Bot</span> · Allow file changes · Manual review · soft budget cap</span>
+                          <b>Project created · Faster checkout</b>
+                          <span>Tagged <span data-bot-name>Grok Bot</span> · safe permissions &amp; budget cap enabled</span>
                         </div>
                       </div>
                       <div class="bot-card-row">
                         <span class="bot-dot is-decide" aria-hidden="true"></span>
                         <div class="bot-card-main">
-                          <b>Plan waiting for your sign-off</b>
-                          <span>Lead drafted subtask breakdown on the board — no tasks auto-spawn until you approve on your computer</span>
+                          <b>Draft plan waiting for your green light</b>
+                          <span>No background tasks launch until you review the plan and press start in Harness Relay</span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="bot-takeaway">
-                  <p>Plans always pause in review mode so bots never spawn unbounded background tasks, and editing a project’s goal stays human-only.</p>
-                  <a href="docs/external-bots/">Setup &amp; tools</a>
+                  <p>Save the planning wait time without ever letting a cloud bot launch runaway work behind your back.</p>
+                  <a href="docs/external-bots/">Illustrated setup guide</a>
                 </div>
               </article>
             </div>
@@ -3807,27 +3806,25 @@
 
           <ul class="bots-points">
             <li>
-              <h3>Off by default, Approve for me out of the box</h3>
+              <h3>Off until you say so, safe by default</h3>
               <p>
-                Every <code>/mcp/external</code> and <code>/.well-known/oauth-*</code> route returns <code>404</code> until you opt in under
-                <b>Settings → Advanced → External bots</b>. Tasks default to <b>Approve for me</b> (sandboxed edits with lead-member
-                pre-review so routine commands do not spam approval prompts), with configurable ceilings up to explicitly confirmed Full
-                access — while bots can still never approve tool calls or send outbox drafts themselves.
+                External assistants stay completely off until you flip the switch in <b>Settings → Advanced</b>. Once on, tasks default to
+                <b>Approve for me</b> so routine work flows smoothly while outgoing emails, secrets, and sensitive approvals stay strictly
+                in your hands.
               </p>
             </li>
             <li>
-              <h3>Zero workspace clutter</h3>
+              <h3>Tidy sidebar, clear budget limits</h3>
               <p>
-                Standalone bot tasks go into their own collapsible <b>External Bots</b> sidebar group with a quiet source tag, obey a
-                dedicated concurrency limit (<code>1–5</code>) and soft USD budget, and mute non-urgent webhooks while Harness Relay is open
-                in front of you.
+                Assistant-started tasks stay tucked in their own <b>External Bots</b> sidebar group with a concurrency cap and per-task
+                spending limit — and push alerts stay quiet whenever Harness Relay is already open in front of you.
               </p>
             </li>
             <li>
-              <h3>Redacted and one-click revocable</h3>
+              <h3>Private by design, one click to disconnect</h3>
               <p>
-                All MCP responses and HMAC-signed HTTPS webhooks (DNS-pinned against SSRF, no redirects) pass through secret redaction. Keep
-                the Web UI private on localhost or Tailscale, expose only the MCP/OAuth paths, and revoke any bot in one click.
+                Passwords and API keys are automatically scrubbed from replies before leaving your computer. Your Harness Relay interface
+                and files stay private, and one click on <b>Revoke</b> disconnects any assistant immediately.
               </p>
             </li>
           </ul>

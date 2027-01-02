@@ -8396,6 +8396,7 @@ export const zhTW = {
     saving: '儲存中…',
     saved: '已儲存外部 Bot 設定。',
     guideTitle: '四大平台串接步驟',
+    guideHint: '點選對應平台，開啟附圖的一步步串接教學：',
     presets: {
       'claude-duet': 'Claude Duet',
       'grok-bot': 'Grok Bot',
@@ -8403,27 +8404,11 @@ export const zhTW = {
       'meta-muse': 'Meta Muse',
       custom: '自訂 MCP',
     },
-    guides: {
-      'claude-duet': [
-        '在 claude.ai 開啟「Customize → Connectors → + Add → Add custom connector」（Claude Duet 會共用同一組連接器）。',
-        '貼上上方的 Remote MCP 位址，選擇 OAuth（自動註冊 DCR）或貼入個人權杖。',
-        '在瀏覽器中點選「允許」授權後，即可在 Claude Duet 查詢待處理事項或交辦非同步任務。',
-      ],
-      'grok-bot': [
-        '在 Grok Bot 開啟「Settings → Plugins → Add custom remote MCP server」。',
-        '貼上上方的 Remote MCP 位址並完成 OAuth 2.1 授權（或貼入 Bearer 權杖）。',
-        '若想在任務完成或需要核准時主動喚醒 Grok Bot，在下方對應的 Bot 列填入 Grok Bot 的 HTTPS Webhook Trigger 位址。',
-      ],
-      'openai-dot': [
-        '在 ChatGPT 開啟「Plugins / Connectors」新增自訂 MCP 連接器（OpenAI Dot 會共用同一套權限）。',
-        '貼上上方的 Remote MCP 位址，使用 OAuth 2.1 登入並於本機瀏覽器確認授權。',
-        '在 Dot 對話中先試問待辦摘要（relay_get_attention），再視需要開放寫入權限啟動團隊任務。',
-      ],
-      'meta-muse': [
-        '在 Meta Muse 開啟「Settings → Connectors → Add custom connector」。',
-        '貼上上方的 Remote MCP 位址，於跳出的 Harness Relay 授權頁確認權限範圍。',
-        '完成後即可請 Muse 檢視專案狀態或委派任務，重要操作仍會回到 Harness Relay 由你確認。',
-      ],
+    guideSummaries: {
+      'claude-duet': 'claude.ai → Connectors → Add custom connector',
+      'grok-bot': 'Grok Bot → Connect apps / Plugins → 自訂 MCP',
+      'openai-dot': 'ChatGPT → 開發者模式 → 新增自訂 MCP',
+      'meta-muse': 'Meta Muse → Settings → Connectors → 自訂連接器',
     },
     createTitle: '建立個人權杖（或預先設定 Webhook）',
     botName: 'Bot 名稱',

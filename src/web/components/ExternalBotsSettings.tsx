@@ -12,12 +12,18 @@ import type {
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { sectionId } from '../route';
-import { siteDocUrl } from '../siteDocs';
+import { SITE_DOCS, siteDocUrl } from '../siteDocs';
 import { Loading } from './Loading';
 import { SectionTitle } from './SectionTitle';
 
 type GuidePlatform = Exclude<ExternalBotPreset, 'custom'>;
 const GUIDE_PLATFORMS: readonly GuidePlatform[] = ['claude-duet', 'grok-bot', 'openai-dot', 'meta-muse'];
+const PLATFORM_GUIDE_DOCS: Record<GuidePlatform, keyof typeof SITE_DOCS> = {
+  'claude-duet': 'externalBotClaudeDuet',
+  'grok-bot': 'externalBotGrokBot',
+  'openai-dot': 'externalBotOpenaiDot',
+  'meta-muse': 'externalBotMetaMuse',
+};
 
 /**
  * Settings → Advanced → External bots (Remote MCP + OAuth 2.1 + Outbound Webhooks).
@@ -47,9 +53,6 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
   const [defaultBudgetUsd, setDefaultBudgetUsd] = useState('');
   const [groupName, setGroupName] = useState<string>(EXTERNAL_BOT_LIMITS.defaultGroupName);
   const [quietWhenBrowserActive, setQuietWhenBrowserActive] = useState(true);
-
-  // Platform setup guide tab
-  const [guideTab, setGuideTab] = useState<GuidePlatform>('claude-duet');
 
   // Create personal token form
   const [botName, setBotName] = useState('');
@@ -477,25 +480,26 @@ export function ExternalBotsCard({ embedded = false, tunnelKey }: { embedded?: b
 
               <div className="ext-bots-section">
                 <h3 className="ext-bots-subhead">{eb.guideTitle}</h3>
-                <div className="ext-bots-tabs" role="tablist" aria-label={eb.guideTitle}>
+                <p className="muted small ext-bots-guide-hint">{eb.guideHint}</p>
+                <div className="ext-bots-guide-grid">
                   {GUIDE_PLATFORMS.map((p) => (
-                    <button
+                    <a
                       key={p}
-                      type="button"
-                      role="tab"
-                      aria-selected={guideTab === p}
-                      className={guideTab === p ? 'ext-bots-tab is-active' : 'ext-bots-tab'}
-                      onClick={() => setGuideTab(p)}
+                      className="ext-bots-guide-card"
+                      href={siteDocUrl(lang, PLATFORM_GUIDE_DOCS[p])}
+                      target="_blank"
+                      rel="noreferrer"
                     >
-                      {eb.presets[p]}
-                    </button>
+                      <span className="ext-bots-guide-card-head">
+                        <strong>{eb.presets[p]}</strong>
+                        <span className="ext-bots-guide-arrow" aria-hidden="true">
+                          ↗
+                        </span>
+                      </span>
+                      <span className="muted small">{eb.guideSummaries[p]}</span>
+                    </a>
                   ))}
                 </div>
-                <ol className="ext-bots-steps small">
-                  {eb.guides[guideTab].map((step, idx) => (
-                    <li key={idx}>{step}</li>
-                  ))}
-                </ol>
               </div>
 
               <div className="ext-bots-section">

@@ -31,11 +31,17 @@ test.describe('External bots (Remote MCP + OAuth 2.1)', () => {
       'https://harnessrelay.app/docs/external-bots/#external-bots-webhook',
     );
 
-    // Switch platform quick-setup tabs (Claude Duet, Grok Bot, OpenAI Dot, Meta Muse)
-    for (const label of ['Claude Duet', 'Grok Bot', 'OpenAI Dot', 'Meta Muse']) {
-      const tab = card.getByRole('tab', { name: label });
-      await tab.click();
-      await expect(tab).toHaveAttribute('aria-selected', 'true');
+    // Direct site docs links for each of the four supported personal bot platforms
+    for (const [label, anchor] of [
+      ['Claude Duet', 'platform-claude-duet'],
+      ['Grok Bot', 'platform-grok-bot'],
+      ['OpenAI Dot', 'platform-openai-dot'],
+      ['Meta Muse', 'platform-meta-muse'],
+    ] as const) {
+      await expect(card.getByRole('link', { name: new RegExp(label, 'i') })).toHaveAttribute(
+        'href',
+        `https://harnessrelay.app/docs/external-bots/#${anchor}`,
+      );
     }
 
     // Default permission ceiling is Approve for me ('auto')
